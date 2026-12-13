@@ -1,0 +1,39 @@
+#! ::  Project Path  ->  HermesAgent :: crates/app/Cargo.toml :: Cargo
+#! ::  Created User  ->  Studio :: Ep
+#! ::  Created Time  ->  2026-10-25 21:50:00 Sun
+
+[ package ]
+name = "app"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[ dependencies ]
+base64.workspace = true
+hermes_core.workspace = true
+hermes_store.workspace = true
+hermes_runtime.workspace = true
+axum.workspace = true
+clap.workspace = true
+futures-util.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tokio-stream.workspace = true
+tokio-util.workspace = true
+uuid.workspace = true
+crossterm.workspace = true
+ratatui.workspace = true
+unicode-width.workspace = true
+reqwest.workspace = true
+regex.workspace = true
+
+[ dev-dependencies ]
+async-trait.workspace = true
+rusqlite.workspace = true
+portable-pty.workspace = true
+
+[ lints ]
+workspace = true

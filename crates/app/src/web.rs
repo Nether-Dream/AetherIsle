@@ -1,0 +1,722 @@
+//! ::  Project Path  ->  HermesAgent :: crates/app/src/web.rs :: main
+//! ::  Created User  ->  Studio :: Ep
+//! ::  Created Time  ->  2026-10-25 21:50:00 Sun
+
+use std::{ collections::HashMap, convert::Infallible, net::{ IpAddr, Ipv4Addr, SocketAddr }, pin::Pin, sync::Arc, task::{ Context, Poll }, time::Duration };
+
+use axum::{
+	extract::{ DefaultBodyLimit, Path, Query, Request, State },
+	http::{ HeaderMap, HeaderValue, StatusCode, header },
+	middleware::{ self, Next },
+	response::{ Html, IntoResponse, Response, Sse, sse::{ Event, KeepAlive } },
+	routing::{ get, post },
+	Json, Router,
+};
+use futures_util::Stream;
+use hermes_core::{ AgentError, AgentEvent, Engine, InputAttachment, SessionId, SessionStore };
+use hermes_runtime::RuntimeConfig;
+use hermes_store::SqliteStore;
+use serde::Deserialize;
+use serde_json::json;
+use tokio::{ net::TcpListener, sync::{ Mutex, mpsc } };
+use tokio_stream::wrappers::ReceiverStream;
+use tokio_util::{ sync::CancellationToken, task::TaskTracker };
+use uuid::Uuid;
+
+const INDEX: &str = include_str!( concat!( env!( "OUT_DIR" ), "/index.html" ) );
+const CSS: &str = include_str!( concat!( env!( "OUT_DIR" ), "/app.css" ) );
+const JAVASCRIPT: &str = include_str!( concat!( env!( "OUT_DIR" ), "/app.js" ) );
+const WORKBENCH_JS: &str = include_str!( concat!( env!( "OUT_DIR" ), "/workbench.js" ) );
+const WORKBENCH_CSS: &str = include_str!( concat!( env!( "OUT_DIR" ), "/workbench.css" ) );
+const MARKDOWN: &str = include_str!( concat!( env!( "OUT_DIR" ), "/markdown.js" ) );
+const MARKDOWN_IT: &str = include_str!( concat!( env!( "OUT_DIR" ), "/markdown-it.js" ) );
+const MARKDOWN_IT_LICENSE: &str = include_str!( concat!( env!( "OUT_DIR" ), "/markdown-it.LICENSE" ) );
+
+struct ActiveTurn {
+	identity: Uuid,
+	cancel: CancellationToken,
+}
+
+struct WebState {
+	engine: Arc< Engine >,
+	store: Arc< SqliteStore >,
+	model: String,
+	workspace: String,
+	active: Mutex< HashMap< SessionId, ActiveTurn > >,
+	shutdown: CancellationToken,
+	tasks: TaskTracker,
+	interactions: Arc< hermes_runtime::InteractionHub >,
+	home: std::path::PathBuf,
+	profile_root: std::path::PathBuf,
+	profile_name: String,
+	accounts: hermes_runtime::AccountService,
+	models: Option< Arc< hermes_runtime::ModelSettings > >,
+}
+
+#[ derive( Clone ) ]
+struct RequestPolicy { authorities: Vec< String > }
+
+struct ApiError( AgentError );
+
+impl IntoResponse for ApiError {
+	fn into_response( self ) -> Response {
+		let status = match self.0 {
+			AgentError::InvalidInput( _ ) => StatusCode::BAD_REQUEST,
+			AgentError::NotFound( _ ) => StatusCode::NOT_FOUND,
+			AgentError::Busy( _ ) => StatusCode::CONFLICT,
+			AgentError::LimitExceeded( _ ) | AgentError::ContextWindowExceeded => StatusCode::PAYLOAD_TOO_LARGE,
+			AgentError::Cancelled => StatusCode::CONFLICT,
+			AgentError::Provider( _ ) => StatusCode::BAD_GATEWAY,
+			_ => StatusCode::INTERNAL_SERVER_ERROR,
+		};
+		( status, Json( json!( { "error": self.0.to_string() } ) ) ).into_response()
+	}
+}
+
+#[ derive( Deserialize ) ]
+#[ serde( deny_unknown_fields ) ]
+struct CreateSession { title: Option< String > }
+
+#[ derive( Deserialize ) ]
+#[ serde( deny_unknown_fields ) ]
+struct TurnRequest { text: String, #[ serde( default ) ] attachments: Vec< InputAttachment > }
+
+#[ derive( Deserialize ) ]
+#[ serde( deny_unknown_fields ) ]
+struct RenameRequest { title: String }
+
+#[ derive( Deserialize ) ]
+#[ serde( deny_unknown_fields ) ]
+struct ArchiveRequest { archived: bool }
+
+#[ derive( Deserialize ) ]
+#[ serde( deny_unknown_fields ) ]
+struct ForkRequest { title: String, through: Option< usize > }
+
+pub async fn serve( engine: Arc< Engine >, store: Arc< SqliteStore >, services: Arc< hermes_runtime::RuntimeServices >, config: &RuntimeConfig, host: &str, port: u16 ) -> Result< (), AgentError > {
+	let interactions = services.interactions.clone();
+	let _attached = interactions.attach();
+	let ip: IpAddr = if host == "localhost" {
+		IpAddr::V4( Ipv4Addr::LOCALHOST )
+	} else {
+		match host.parse() { Ok( ip ) => ip, Err( _ ) => return Err( AgentError::InvalidInput( "WebUI 只接受本机回环 IP 或 localhost".into() ) ) }
+	};
+	if !ip.is_loopback() { return Err( AgentError::InvalidInput( "WebUI 仅允许绑定本机回环地址，例如 127.0.0.1 或 ::1".into() ) ); }
+	let listener = match TcpListener::bind( SocketAddr::new( ip, port ) ).await {
+		Ok( listener ) => listener,
+		Err( error ) => return Err( AgentError::Io( format!( "启动 WebUI：{error}" ) ) ),
+	};
+	let address = match listener.local_addr() { Ok( address ) => address, Err( error ) => return Err( AgentError::Io( error.to_string() ) ) };
+	let shutdown = CancellationToken::new();
+	let accounts = match hermes_runtime::AccountService::new( config.home.clone() ) { Ok( accounts ) => accounts, Err( error ) => return Err( error ) };
+	let state = Arc::new( WebState {
+		engine, store, model: config.model.clone(), workspace: config.workspace.to_string_lossy().into_owned(),
+		active: Mutex::new( HashMap::new() ), shutdown: shutdown.clone(), tasks: TaskTracker::new(),
+		interactions, home: config.home.clone(), profile_root: config.profile_root.clone(), profile_name: config.profile_name.clone(), accounts, models: Some( services.models.clone() ),
+	} );
+	let policy = RequestPolicy { authorities: vec![ address.to_string().to_lowercase(), format!( "localhost:{}", address.port() ) ] };
+	let application = routes( state.clone(), policy );
+	eprintln!( "HermesAgent WebUI：http://{address}\n模型：{}\n按 Ctrl+C 关闭服务并停止活动回合。", config.model );
+	let signal = shutdown.clone();
+	let result = axum::serve( listener, application ).with_graceful_shutdown( async move {
+		tokio::select! {
+			_ = signal.cancelled() => {},
+			result = tokio::signal::ctrl_c() => { if let Err( error ) = result { eprintln!( "停止信号监听失败：{error}" ); } },
+		}
+		signal.cancel();
+	} ).await;
+	shutdown.cancel();
+	state.tasks.close();
+	state.tasks.wait().await;
+	match result { Ok( () ) => Ok( () ), Err( error ) => Err( AgentError::Io( error.to_string() ) ) }
+}
+
+fn routes( state: Arc< WebState >, policy: RequestPolicy ) -> Router {
+	Router::new()
+		.route( "/", get( || async { Html( INDEX ) } ) )
+		.route( "/app.css", get( || async { ( [ ( header::CONTENT_TYPE, "text/css; charset=utf-8" ) ], CSS ) } ) )
+		.route( "/app.js", get( || async { ( [ ( header::CONTENT_TYPE, "text/javascript; charset=utf-8" ) ], JAVASCRIPT ) } ) )
+		.route( "/workbench.js", get( || async { ( [ ( header::CONTENT_TYPE, "text/javascript; charset=utf-8" ) ], WORKBENCH_JS ) } ) )
+		.route( "/workbench.css", get( || async { ( [ ( header::CONTENT_TYPE, "text/css; charset=utf-8" ) ], WORKBENCH_CSS ) } ) )
+		.route( "/markdown.js", get( || async { ( [ ( header::CONTENT_TYPE, "text/javascript; charset=utf-8" ) ], MARKDOWN ) } ) )
+		.route( "/markdown-it.js", get( || async { ( [ ( header::CONTENT_TYPE, "text/javascript; charset=utf-8" ) ], MARKDOWN_IT ) } ) )
+		.route( "/markdown-it.LICENSE", get( || async { ( [ ( header::CONTENT_TYPE, "text/plain; charset=utf-8" ) ], MARKDOWN_IT_LICENSE ) } ) )
+		.route( "/api/status", get( status ) )
+		.route( "/api/sessions", get( list_sessions ).post( create_session ) )
+		.route( "/api/sessions/import", post( import_session ).layer( DefaultBodyLimit::max( 65 * 1024 * 1024 ) ) )
+		.route( "/api/sessions/search", post( search_sessions ) )
+		.route( "/api/sessions/{id}/messages", get( messages ) )
+		.route( "/api/sessions/{id}/turns", post( run_turn ) )
+		.route( "/api/sessions/{id}/cancel", post( cancel_turn ) )
+		.route( "/api/sessions/{id}/rename", post( rename_session ) )
+		.route( "/api/sessions/{id}/archive", post( archive_session ) )
+		.route( "/api/sessions/{id}/fork", post( fork_session ) )
+		.route( "/api/sessions/{id}/usage", get( session_usage ) )
+		.route( "/api/sessions/{id}/export", get( export_session ) )
+		.route( "/api/sessions/{id}/close", post( close_session ) )
+		.route( "/api/sessions/{id}/notifications", get( notifications ) )
+		.route( "/api/interactions", get( pending_interactions ) )
+		.route( "/api/sessions/{id}/interactions/{request}", post( reply_interaction ) )
+		.route( "/api/context-sources", get( context_sources ) )
+		.route( "/api/tools", get( tool_catalog ) )
+		.route( "/api/sessions/{id}/tool", post( operator_tool ) )
+		.route( "/api/sessions/{id}/context", get( inspect_context ) )
+		.route( "/api/sessions/{id}/compact", post( compact_context ) )
+		.route( "/api/sessions/{id}/todos", get( todos ) )
+		.route( "/api/sessions/{id}/undo", post( undo_session ) )
+		.route( "/api/sessions/{id}/revisions", get( session_revisions ) )
+		.route( "/api/sessions/{id}/queue", get( queue_list ).post( queue_add ) )
+		.route( "/api/profiles", get( profile_list ).post( profile_action ) )
+		.route( "/api/snapshots", post( snapshot_action ) )
+		.route( "/api/backups", post( backup_action ) )
+		.route( "/api/worktrees", post( worktree_action ) )
+		.route( "/api/sessions/{id}/checkpoints", get( checkpoints_list ).post( checkpoint_restore ) )
+		.route( "/api/sessions/{id}/queue/clear", post( queue_clear ) )
+		.route( "/api/sessions/{id}/queue/{entry}/edit", post( queue_edit ) )
+		.route( "/api/sessions/{id}/queue/{entry}/move", post( queue_move ) )
+		.route( "/api/sessions/{id}/queue/{entry}/remove", post( queue_remove ) )
+		.route( "/api/sessions/{id}/queue/{entry}/run", post( run_queued ) )
+		.route( "/api/settings", get( settings_read ).post( settings_save ) )
+		.route( "/api/providers", get( provider_presets ) )
+		.route( "/api/models", get( models ) )
+		.route( "/api/accounts", get( accounts ) )
+		.route( "/api/auth/start", post( auth_start ) )
+		.route( "/api/auth/poll", post( auth_poll ) )
+		.route( "/api/auth/finish", post( auth_finish ) )
+		.route( "/api/auth/logout", post( auth_logout ) )
+		.layer( DefaultBodyLimit::max( 4 * 1024 * 1024 ) )
+		.layer( middleware::from_fn_with_state( policy, protect_requests ) )
+		.with_state( state )
+}
+
+fn header_text< 'a >( headers: &'a HeaderMap, name: &str ) -> Option< &'a str > {
+	match headers.get( name ) { Some( value ) => match value.to_str() { Ok( text ) => Some( text ), Err( _ ) => None }, None => None }
+}
+
+fn request_allowed( headers: &HeaderMap, policy: &RequestPolicy ) -> bool {
+	let authority = match header_text( headers, "host" ) { Some( authority ) => authority.to_lowercase(), None => return false };
+	if !policy.authorities.contains( &authority ) { return false; }
+	if let Some( origin ) = header_text( headers, "origin" ) && origin.to_lowercase() != format!( "http://{authority}" ) { return false; }
+	if let Some( site ) = header_text( headers, "sec-fetch-site" ) && !matches!( site, "same-origin" | "none" ) { return false; }
+	true
+}
+
+async fn protect_requests( State( policy ): State< RequestPolicy >, request: Request, next: Next ) -> Response {
+	if !request_allowed( request.headers(), &policy ) {
+		return ( StatusCode::FORBIDDEN, Json( json!( { "error": "只允许从本机 WebUI 的同一地址访问" } ) ) ).into_response();
+	}
+	let mut response = next.run( request ).await;
+	let headers = response.headers_mut();
+	headers.insert( header::CONTENT_SECURITY_POLICY, HeaderValue::from_static( "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; frame-ancestors 'none'; form-action 'self'" ) );
+	headers.insert( header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static( "nosniff" ) );
+	headers.insert( header::REFERRER_POLICY, HeaderValue::from_static( "no-referrer" ) );
+	headers.insert( header::CACHE_CONTROL, HeaderValue::from_static( "no-store" ) );
+	response
+}
+
+async fn status( State( state ): State< Arc< WebState > > ) -> Json< serde_json::Value > {
+	let info = match state.engine.runtime_info() { Ok( value ) => value, Err( _ ) => serde_json::Value::Null };
+	let model = match info[ "model" ].as_str() { Some( value ) => value, None => &state.model };
+	Json( json!( { "model": model, "workspace": state.workspace, "active_sessions": state.active.lock().await.keys().collect::< Vec< _ > >(), "shutting_down": state.shutdown.is_cancelled() } ) )
+}
+
+async fn list_sessions( State( state ): State< Arc< WebState > > ) -> Result< Json< serde_json::Value >, ApiError > {
+	let sessions = match state.store.list_sessions().await { Ok( sessions ) => sessions, Err( error ) => return Err( ApiError( error ) ) };
+	let archived = match state.store.archived_ids().await { Ok( ids ) => ids, Err( error ) => return Err( ApiError( error ) ) };
+	let links = match state.store.session_links().await { Ok( links ) => links, Err( error ) => return Err( ApiError( error ) ) };
+	Ok( Json( json!( { "sessions": sessions, "archived": archived, "links": links } ) ) )
+}
+
+async fn rename_session( State( state ): State< Arc< WebState > >, Path( id ): Path< SessionId >, Json( request ): Json< RenameRequest > ) -> Result< Json< serde_json::Value >, ApiError > {
+	let active = state.active.lock().await;
+	if active.contains_key( &id ) { return Err( ApiError( AgentError::Busy( "会话正在运行".into() ) ) ); }
+	if let Err( error ) = state.store.rename_session( id, &request.title ).await { return Err( ApiError( error ) ); }
+	Ok( Json( json!( { "renamed": id } ) ) )
+}
+
+async fn archive_session( State( state ): State< Arc< WebState > >, Path( id ): Path< SessionId >, Json( request ): Json< ArchiveRequest > ) -> Result< Json< serde_json::Value >, ApiError > {
+	let active = state.active.lock().await;
+	if active.contains_key( &id ) { return Err( ApiError( AgentError::Busy( "会话正在运行".into() ) ) ); }
+	if request.archived && let Err( error ) = state.engine.close_session( id, hermes_core::SessionEndReason::Archive ).await { return Err( ApiError( error ) ); }
+	if let Err( error ) = state.store.archive_session( id, request.archived ).await { return Err( ApiError( error ) ); }
+	Ok( Json( json!( { "session": id, "archived": request.archived } ) ) )
+}
+
+async fn close_session( State( state ): State< Arc< WebState > >, Path( id ): Path< SessionId > ) -> Result< Json< serde_json::Value >, ApiError > {
+	let active = state.active.lock().await;
+	if active.contains_key( &id ) { return Err( ApiError( AgentError::Busy( "会话正在运行".into() ) ) ); }
+	match state.engine.close_session( id, hermes_core::SessionEndReason::Close ).await { Ok( () ) => Ok( Json( json!( { "closed": id } ) ) ), Err( error ) => Err( ApiError( error ) ) }
+}
+
+async fn notifications( State( state ): State< Arc< WebState > >, Path( id ): Path< SessionId > ) -> Result< Json< serde_json::Value >, ApiError > {
+	if let Err( error ) = state.store.load_messages( id ).await { return Err( ApiError( error ) ); }
+	match state.engine.notifications( id ).await { Ok( notifications ) => Ok( Json( json!( { "notifications": notifications } ) ) ), Err( error ) => Err( ApiError( error ) ) }
+}
+
+async fn pending_interactions( State( state ): State< Arc< WebState > > ) -> Result< Json< serde_json::Value >, ApiError > { match state.interactions.pending( None ) { Ok( requests ) => Ok( Json( json!( requests ) ) ), Err( error ) => Err( ApiError( error ) ) } }
+
+async fn reply_interaction( State( state ): State< Arc< WebState > >, Path( ( session, request ) ): Path< ( SessionId, Uuid ) >, Json( answer ): Json< serde_json::Value > ) -> Result< Json< serde_json::Value >, ApiError > { match state.interactions.reply( session, request, answer ) { Ok( () ) => Ok( Json( json!( { "accepted": true } ) ) ), Err( error ) => Err( ApiError( error ) ) } }
+
+async fn context_sources( State( state ): State< Arc< WebState > > ) -> Result< Json< serde_json::Value >, ApiError > { match hermes_runtime::context_sources( &state.home, std::path::Path::new( &state.workspace ) ).await { Ok( sources ) => Ok( Json( json!( sources ) ) ), Err( error ) => Err( ApiError( error ) ) } }
+
+async fn tool_catalog( State( state ): State< Arc< WebState > > ) -> Json< serde_json::Value > { Json( json!( state.engine.tool_specifications() ) ) }
+
+async fn inspect_context( State( state ): State< Arc< WebState > >, Path( id ): Path< SessionId > ) -> Result< Json< serde_json::Value >, ApiError > { match state.engine.inspect_context( id ).await { Ok( context ) => Ok( Json( context ) ), Err( error ) => Err( ApiError( error ) ) } }
+
+async fn todos( State( state ): State< Arc< WebState > >, Path( id ): Path< SessionId > ) -> Result< Json< serde_json::Value >, ApiError > { match state.store.session_todos( id, None ).await { Ok( todos ) => Ok( Json( todos ) ), Err( error ) => Err( ApiError( error ) ) } }
+
+#[ derive( Deserialize ) ]
+#[ serde( deny_unknown_fields ) ]
+struct UndoRequest { turns: usize }
+#[ derive( Deserialize ) ]
+#[ serde( deny_unknown_fields ) ]
+struct SearchRequest { query: String, limit: Option< usize > }
+#[ derive( Deserialize ) ]
+#[ serde( deny_unknown_fields ) ]
+struct ImportRequest { archive: serde_json::Value, title: Option< String > }
+
+async fn undo_session( State( state ): State< Arc< WebState > >, Path( id ): Path< SessionId >, Json( request ): Json< UndoRequest > ) -> Result< Json< serde_json::Value >, ApiError > {
+	let active = state.active.lock().await;
+	if active.contains_key( &id ) { return Err( ApiError( AgentError::Busy( "会话正在运行，不能撤销".into() ) ) ); }
+	match state.store.undo_session( id, request.turns ).await { Ok( value ) => Ok( Json( value ) ), Err( error ) => Err( ApiError( error ) ) }
+}
+async fn session_revisions( State( state ): State< Arc< WebState > >, Path( id ): Path< SessionId > ) -> Result< Json< serde_json::Value >, ApiError > { match state.store.session_revisions( id ).await { Ok( value ) => Ok( Json( value ) ), Err( error ) => Err( ApiError( error ) ) } }
+async fn search_sessions( State( state ): State< Arc< WebState > >, Json( request ): Json< SearchRequest > ) -> Result< Json< serde_json::Value >, ApiError > { match state.store.search_sessions( &request.query, match request.limit { Some( value ) => value, None => 50 } ).await { Ok( value ) => Ok( Json( value ) ), Err( error ) => Err( ApiError( error ) ) } }
+async fn import_session( State( state ): State< Arc< WebState > >, Json( request ): Json< ImportRequest > ) -> Result< Json< serde_json::Value >, ApiError > {
+	if state.shutdown.is_cancelled() { return Err( ApiError( AgentError::Busy( "服务正在关闭".into() ) ) ); }
+	if request.archive[ "format" ] != "hermes-rust-session-v1" { return Err( ApiError( AgentError::InvalidInput( "不是Hermes Rust会话导出文件".into() ) ) ); }
+	let title = match request.title { Some( title ) => title, None => match request.archive[ "session" ][ "title" ].as_str() { Some( title ) => title.to_owned(), None => "导入会话".into() } };
+	let messages = match serde_json::from_value( request.archive[ "messages" ].clone() ) { Ok( value ) => value, Err( _ ) => return Err( ApiError( AgentError::InvalidInput( "会话导出的messages结构无效".into() ) ) ) };
+	match state.store.import_session( &state.workspace, &title, messages ).await { Ok( value ) => Ok( Json( json!( value ) ) ), Err( error ) => Err( ApiError( error ) ) }
+}
+
+#[ derive( Deserialize ) ]
+#[ serde( deny_unknown_fields ) ]
+struct QueueRequest { text: String, #[ serde( default ) ] attachments: Vec< InputAttachment >, mode: hermes_store::QueuedInputMode }
+async fn queue_add( State( state ): State< Arc< WebState > >, Path( id ): Path< SessionId >, Json( request ): Json< QueueRequest > ) -> Result< Json< serde_json::Value >, ApiError > {
+	if state.shutdown.is_cancelled() { return Err( ApiError( AgentError::Busy( "服务正在关闭".into() ) ) ); }
+	if let Err( error ) = state.engine.validate_input( &request.text, &request.attachments ) { return Err( ApiError( error ) ); }
+	if let Err( error ) = crate::attachments::validate_size( &request.attachments ) { return Err( ApiError( error ) ); }
+	let message = if request.attachments.is_empty() { hermes_core::Message::User { content: request.text } } else { hermes_core::Message::UserRich { content: request.text, attachments: request.attachments } };
+	match state.store.queue_add( id, message, request.mode ).await { Ok( value ) => Ok( Json( value ) ), Err( error ) => Err( ApiError( error ) ) }
+}
+async fn queue_list( State( state ): State< Arc< WebState > >, Path( id ): Path< SessionId > ) -> Result< Json< serde_json::Value >, ApiError > { match state.store.queue_list( id ).await { Ok( value ) => Ok( Json( value ) ), Err( error ) => Err( ApiError( error ) ) } }
+async fn queue_remove( State( state ): State< Arc< WebState > >, Path( ( id, entry ) ): Path< ( SessionId, String ) > ) -> Result< Json< serde_json::Value >, ApiError > { match state.store.queue_remove( id, &entry ).await { Ok( value ) => Ok( Json( value ) ), Err( error ) => Err( ApiError( error ) ) } }
+#[ derive( Deserialize ) ]
+#[ serde( deny_unknown_fields ) ]
+struct QueueEditRequest { text: String, expected_text: String }
+#[ derive( Deserialize ) ]
+#[ serde( deny_unknown_fields ) ]
+struct QueueMoveRequest { position: usize }
+async fn profile_list( State( state ): State< Arc< WebState > > ) -> Result< Json< serde_json::Value >, ApiError > {
+	let root = state.profile_root.clone(); let result = tokio::task::spawn_blocking( move || { let service = match hermes_runtime::ProfileService::open( root ) { Ok( value ) => value, Err( error ) => return Err( error ) }; service.list() } ).await;
+	match result { Ok( Ok( mut value ) ) => { value[ "current" ] = json!( state.profile_name ); value[ "current_workspace" ] = json!( state.workspace ); Ok( Json( value ) ) }, Ok( Err( error ) ) => Err( ApiError( error ) ), Err( _ ) => Err( ApiError( AgentError::Io( "配置目录读取失败".into() ) ) ) }
+}
+async fn profile_action( State( state ): State< Arc< WebState > >, Json( request ): Json< crate::profiles::ProfileAction > ) -> Result< Json< serde_json::Value >, ApiError > {
+	let root = state.profile_root.clone(); let result = tokio::task::spawn_blocking( move || { let service = match hermes_runtime::ProfileService::open( root ) { Ok( value ) => value, Err( error ) => return Err( error ) }; crate::profiles::run( &service, &request ) } ).await;
+	match result { Ok( Ok( value ) ) => Ok( Json( value ) ), Ok( Err( error ) ) => Err( ApiError( error ) ), Err( _ ) => Err( ApiError( AgentError::Io( "配置目录操作失败".into() ) ) ) }
+}
+async fn snapshot_action( State( state ): State< Arc< WebState > >, Json( request ): Json< crate::snapshots::SnapshotAction > ) -> Result< Json< serde_json::Value >, ApiError > {
+	match crate::snapshots::run( &state.store, request ).await { Ok( value ) => Ok( Json( value ) ), Err( error ) => Err( ApiError( error ) ) }
+}
+async fn backup_action( State( state ): State< Arc< WebState > >, Json( request ): Json< crate::backups::BackupAction > ) -> Result< Json< serde_json::Value >, ApiError > {
+	let active = state.active.lock().await; if !active.is_empty() { return Err( ApiError( AgentError::Busy( "请先停止运行回合，再备份或恢复资料".into() ) ) ); }
+	match crate::backups::run( &state.home, &state.store, request ).await { Ok( value ) => Ok( Json( value ) ), Err( error ) => Err( ApiError( error ) ) }
+}
+async fn worktree_action( State( state ): State< Arc< WebState > >, Json( request ): Json< crate::git_workspace::Action > ) -> Result< Json< serde_json::Value >, ApiError > {
+	match crate::git_workspace::run( &state.home, std::path::Path::new( &state.workspace ), &request ).await { Ok( value ) => Ok( Json( value ) ), Err( error ) => Err( ApiError( error ) ) }
+}
+#[ derive( Default, Deserialize ) ]
+struct CheckpointQuery { #[ serde( default ) ] archived: bool }
+async fn checkpoints_list( State( state ): State< Arc< WebState > >, Path( id ): Path< SessionId >, Query( query ): Query< CheckpointQuery > ) -> Result< Json< serde_json::Value >, ApiError > {
+	let checkpoints = match hermes_runtime::FileCheckpoints::open( &state.home, std::path::Path::new( &state.workspace ) ) { Ok( value ) => value, Err( error ) => return Err( ApiError( error ) ) }; match checkpoints.list_area( id, query.archived ) { Ok( value ) => Ok( Json( value ) ), Err( error ) => Err( ApiError( error ) ) }
+}
+#[ derive( Default, Deserialize ) ]
+#[ serde( rename_all = "snake_case" ) ]
+enum CheckpointAction { #[ default ] Restore, Archive, Unarchive }
+#[ derive( Deserialize ) ]
+#[ serde( deny_unknown_fields ) ]
+struct RestoreCheckpoint { checkpoint: String, #[ serde( default ) ] force: bool, #[ serde( default ) ] action: CheckpointAction }
+async fn checkpoint_restore( State( state ): State< Arc< WebState > >, Path( id ): Path< SessionId >, Json( request ): Json< RestoreCheckpoint > ) -> Result< Json< serde_json::Value >, ApiError > {
+	let active = state.active.lock().await; if !active.is_empty() { return Err( ApiError( AgentError::Busy( "请先停止所有运行回合，再恢复工作区文件".into() ) ) ); }
+	let checkpoints = match hermes_runtime::FileCheckpoints::open( &state.home, std::path::Path::new( &state.workspace ) ) { Ok( value ) => value, Err( error ) => return Err( ApiError( error ) ) };
+	let result = match request.action { CheckpointAction::Restore => checkpoints.restore( id, &request.checkpoint, request.force ).await, CheckpointAction::Archive => checkpoints.set_archived( id, &request.checkpoint, true ), CheckpointAction::Unarchive => checkpoints.set_archived( id, &request.checkpoint, false ) }; match result { Ok( value ) => Ok( Json( value ) ), Err( error ) => Err( ApiError( error ) ) }
+}
+async fn queue_edit( State( state ): State< Arc< WebState > >, Path( ( id, entry ) ): Path< ( SessionId, String ) >, Json( request ): Json< QueueEditRequest > ) -> Result< Json< serde_json::Value >, ApiError > {
+	let input = match state.store.queued_input( id, &entry ).await { Ok( value ) => value, Err( error ) => return Err( ApiError( error ) ) };
+	let attachments = match &input { hermes_core::Message::UserRich { attachments, .. } => attachments.as_slice(), _ => &[] };
+	if let Err( error ) = state.engine.validate_input( &request.text, attachments ) { return Err( ApiError( error ) ); }
+	match state.store.queue_edit( id, &entry, &request.text, &request.expected_text ).await { Ok( value ) => Ok( Json( value ) ), Err( error ) => Err( ApiError( error ) ) }
+}
+async fn queue_move( State( state ): State< Arc< WebState > >, Path( ( id, entry ) ): Path< ( SessionId, String ) >, Json( request ): Json< QueueMoveRequest > ) -> Result< Json< serde_json::Value >, ApiError > { match state.store.queue_move( id, &entry, request.position ).await { Ok( value ) => Ok( Json( value ) ), Err( error ) => Err( ApiError( error ) ) } }
+async fn queue_clear( State( state ): State< Arc< WebState > >, Path( id ): Path< SessionId > ) -> Result< Json< serde_json::Value >, ApiError > { match state.store.queue_clear( id ).await { Ok( value ) => Ok( Json( value ) ), Err( error ) => Err( ApiError( error ) ) } }
+
+async fn run_queued( State( state ): State< Arc< WebState > >, Path( ( id, entry ) ): Path< ( SessionId, String ) > ) -> Result< Response, ApiError > {
+	let input = match state.store.queued_input( id, &entry ).await { Ok( value ) => value, Err( error ) => return Err( ApiError( error ) ) };
+	let ( text, attachments ) = match &input { hermes_core::Message::User { content } => ( content.as_str(), &[] as &[ InputAttachment ] ), hermes_core::Message::UserRich { content, attachments } => ( content.as_str(), attachments.as_slice() ), _ => return Err( ApiError( AgentError::InvalidInput( "队列消息不是用户输入".into() ) ) ) };
+	if let Err( error ) = state.engine.validate_input( text, attachments ) { return Err( ApiError( error ) ); }
+	spawn_turn( state, id, PendingInput::Queue( entry ) ).await
+}
+enum PendingInput { Direct( TurnRequest ), Queue( String ) }
+
+async fn provider_presets() -> Json< serde_json::Value > { Json( hermes_runtime::SettingsService::presets() ) }
+async fn settings_read( State( state ): State< Arc< WebState > > ) -> Result< Json< serde_json::Value >, ApiError > { match hermes_runtime::SettingsService::new( state.home.clone() ).read() { Ok( settings ) => Ok( Json( settings ) ), Err( error ) => Err( ApiError( error ) ) } }
+async fn settings_save( State( state ): State< Arc< WebState > >, Json( patch ): Json< serde_json::Value > ) -> Result< Json< serde_json::Value >, ApiError > {
+	if patch.as_object().is_some_and( |object| object.len() == 1 ) && let ( Some( models ), Some( model ) ) = ( &state.models, patch[ "model" ].as_str() ) { return match models.change_model( &state.engine, model ).await { Ok( value ) => Ok( Json( value ) ), Err( error ) => Err( ApiError( error ) ) }; }
+	match hermes_runtime::SettingsService::new( state.home.clone() ).apply( patch ) { Ok( result ) => Ok( Json( result ) ), Err( error ) => Err( ApiError( error ) ) }
+}
+async fn models( State( state ): State< Arc< WebState > > ) -> Result< Json< serde_json::Value >, ApiError > { match hermes_runtime::SettingsService::new( state.home.clone() ).models( false ).await { Ok( models ) => Ok( Json( json!( models ) ) ), Err( error ) => Err( ApiError( error ) ) } }
+async fn accounts( State( state ): State< Arc< WebState > > ) -> Result< Json< serde_json::Value >, ApiError > { match state.accounts.status() { Ok( accounts ) => Ok( Json( accounts ) ), Err( error ) => Err( ApiError( error ) ) } }
+
+#[ derive( Deserialize ) ]
+#[ serde( deny_unknown_fields ) ]
+struct AuthStart { provider: String, redirect_uri: Option< String > }
+#[ derive( Deserialize ) ]
+#[ serde( deny_unknown_fields ) ]
+struct AuthPoll { login_id: String }
+#[ derive( Deserialize ) ]
+#[ serde( deny_unknown_fields ) ]
+struct AuthFinish { login_id: String, code: String, state: String }
+#[ derive( Deserialize ) ]
+#[ serde( deny_unknown_fields ) ]
+struct AuthLogout { provider: String }
+async fn auth_start( State( state ): State< Arc< WebState > >, Json( request ): Json< AuthStart > ) -> Result< Json< serde_json::Value >, ApiError > { match state.accounts.start( &request.provider, request.redirect_uri.as_deref() ).await { Ok( result ) => Ok( Json( result ) ), Err( error ) => Err( ApiError( error ) ) } }
+async fn auth_poll( State( state ): State< Arc< WebState > >, Json( request ): Json< AuthPoll > ) -> Result< Json< serde_json::Value >, ApiError > { match state.accounts.poll( &request.login_id ).await { Ok( result ) => Ok( Json( result ) ), Err( error ) => Err( ApiError( error ) ) } }
+async fn auth_finish( State( state ): State< Arc< WebState > >, Json( request ): Json< AuthFinish > ) -> Result< Json< serde_json::Value >, ApiError > { match state.accounts.finish( &request.login_id, &request.code, &request.state ).await { Ok( result ) => Ok( Json( result ) ), Err( error ) => Err( ApiError( error ) ) } }
+async fn auth_logout( State( state ): State< Arc< WebState > >, Json( request ): Json< AuthLogout > ) -> Result< Json< serde_json::Value >, ApiError > { match state.accounts.logout( &request.provider ) { Ok( result ) => Ok( Json( result ) ), Err( error ) => Err( ApiError( error ) ) } }
+
+#[ derive( Deserialize ) ]
+#[ serde( deny_unknown_fields ) ]
+struct OperatorRequest { name: String, arguments: serde_json::Value }
+
+async fn operator_tool( State( state ): State< Arc< WebState > >, Path( id ): Path< SessionId >, Json( request ): Json< OperatorRequest > ) -> Result< Json< serde_json::Value >, ApiError > {
+	if !state.engine.tool_specifications().iter().any( |tool| tool.name == request.name ) { return Err( ApiError( AgentError::NotFound( "工具未启用".into() ) ) ); }
+	manual_operation( state, id, Some( hermes_core::ToolCall { id: Uuid::new_v4().to_string(), name: request.name, arguments: request.arguments } ) ).await
+}
+
+async fn compact_context( State( state ): State< Arc< WebState > >, Path( id ): Path< SessionId > ) -> Result< Json< serde_json::Value >, ApiError > { manual_operation( state, id, None ).await }
+
+struct CancelOnDrop( CancellationToken );
+impl Drop for CancelOnDrop { fn drop( &mut self ) { self.0.cancel(); } }
+
+async fn manual_operation( state: Arc< WebState >, session: SessionId, call: Option< hermes_core::ToolCall > ) -> Result< Json< serde_json::Value >, ApiError > {
+	if state.shutdown.is_cancelled() { return Err( ApiError( AgentError::Busy( "服务正在关闭".into() ) ) ); }
+	let cancel = state.shutdown.child_token(); let identity = Uuid::new_v4();
+	{
+		let mut active = state.active.lock().await;
+		if active.contains_key( &session ) { return Err( ApiError( AgentError::Busy( "会话仍在运行".into() ) ) ); }
+		active.insert( session, ActiveTurn { identity, cancel: cancel.clone() } );
+	}
+	let guard = CancelOnDrop( cancel.clone() );
+	let ( sender, receiver ) = tokio::sync::oneshot::channel(); let worker = state.clone();
+	state.tasks.spawn( async move {
+		let result = match call { Some( call ) => match worker.engine.execute_tool( session, &call, &cancel ).await { Ok( output ) => Ok( json!( output ) ), Err( error ) => Err( error ) }, None => worker.engine.compact( session, &cancel ).await };
+		let mut active = worker.active.lock().await;
+		if matches!( active.get( &session ), Some( turn ) if turn.identity == identity ) { active.remove( &session ); }
+		let _ = sender.send( result );
+	} );
+	let result = match receiver.await { Ok( Ok( value ) ) => Ok( Json( value ) ), Ok( Err( error ) ) => Err( ApiError( error ) ), Err( _ ) => Err( ApiError( AgentError::Cancelled ) ) };
+	drop( guard ); result
+}
+
+async fn fork_session( State( state ): State< Arc< WebState > >, Path( id ): Path< SessionId >, Json( request ): Json< ForkRequest > ) -> Result< ( StatusCode, Json< serde_json::Value > ), ApiError > {
+	let active = state.active.lock().await;
+	if active.contains_key( &id ) { return Err( ApiError( AgentError::Busy( "会话正在运行".into() ) ) ); }
+	match state.store.fork_session( id, request.through, &request.title ).await { Ok( session ) => Ok( ( StatusCode::CREATED, Json( json!( session ) ) ) ), Err( error ) => Err( ApiError( error ) ) }
+}
+
+async fn session_usage( State( state ): State< Arc< WebState > >, Path( id ): Path< SessionId > ) -> Result< Json< serde_json::Value >, ApiError > {
+	match state.store.session_usage( id ).await { Ok( usage ) => Ok( Json( json!( usage ) ) ), Err( error ) => Err( ApiError( error ) ) }
+}
+
+#[ derive( Default, Deserialize ) ]
+#[ serde( deny_unknown_fields ) ]
+struct ExportQuery { #[ serde( default ) ] format: crate::transcript::Format, #[ serde( default ) ] redact: bool }
+
+async fn export_session( State( state ): State< Arc< WebState > >, Path( id ): Path< SessionId >, axum::extract::Query( query ): axum::extract::Query< ExportQuery > ) -> Result< impl IntoResponse, ApiError > {
+	let value = match crate::administration::export_value( &state.store, id ).await { Ok( value ) => value, Err( error ) => return Err( ApiError( error ) ) };
+	let bytes = match crate::transcript::render_export( &value, query.format, query.redact ) { Ok( value ) => value, Err( error ) => return Err( ApiError( error ) ) };
+	let headers = [ ( header::CONTENT_DISPOSITION, format!( "attachment; filename=\"hermes-{id}.{}\"", query.format.extension() ) ), ( header::CONTENT_TYPE, query.format.content_type().into() ) ];
+	Ok( ( headers, bytes ) )
+}
+
+async fn create_session( State( state ): State< Arc< WebState > >, Json( request ): Json< CreateSession > ) -> Result< ( StatusCode, Json< serde_json::Value > ), ApiError > {
+	if state.shutdown.is_cancelled() { return Err( ApiError( AgentError::Busy( "服务正在关闭".into() ) ) ); }
+	let title = match request.title {
+		Some( title ) if !title.trim().is_empty() => title.trim().chars().take( 120 ).collect::< String >(),
+		_ => "新会话".into(),
+	};
+	match state.store.create_session( &state.workspace, &title ).await {
+		Ok( session ) => Ok( ( StatusCode::CREATED, Json( json!( session ) ) ) ),
+		Err( error ) => Err( ApiError( error ) ),
+	}
+}
+
+async fn messages( State( state ): State< Arc< WebState > >, Path( id ): Path< SessionId > ) -> Result< Json< serde_json::Value >, ApiError > {
+	match state.store.load_messages( id ).await {
+		Ok( messages ) => Ok( Json( json!( { "messages": display_messages( messages ), "running": state.active.lock().await.contains_key( &id ) } ) ) ),
+		Err( error ) => Err( ApiError( error ) ),
+	}
+}
+
+fn display_messages( messages: Vec< hermes_core::Message > ) -> Vec< serde_json::Value > {
+	messages.into_iter().map( |message| match message {
+		hermes_core::Message::AssistantRich { content, tool_calls, .. } => json!( { "role": "assistant", "content": content, "tool_calls": tool_calls } ),
+		hermes_core::Message::UserRich { content, attachments } => {
+			let attachments: Vec< _ > = attachments.into_iter().map( |attachment| match attachment {
+				InputAttachment::Image { mime_type, .. } => json!( { "type": "image", "mime_type": mime_type } ),
+				InputAttachment::Audio { format, .. } => json!( { "type": "audio", "format": format } ),
+				InputAttachment::Document { mime_type, name, .. } => json!( { "type": "document", "mime_type": mime_type, "name": name } ),
+			} ).collect();
+			json!( { "role": "user_rich", "content": content, "attachments": attachments } )
+		},
+		other => json!( other ),
+	} ).collect()
+}
+
+async fn run_turn( State( state ): State< Arc< WebState > >, Path( id ): Path< SessionId >, Json( request ): Json< TurnRequest > ) -> Result< impl IntoResponse, ApiError > {
+	if request.text.trim().is_empty() && request.attachments.is_empty() { return Err( ApiError( AgentError::InvalidInput( "提问和附件不能同时为空".into() ) ) ); }
+	if let Err( error ) = crate::attachments::validate_size( &request.attachments ) { return Err( ApiError( error ) ); }
+	if let Err( error ) = state.engine.validate_input( &request.text, &request.attachments ) { return Err( ApiError( error ) ); }
+	spawn_turn( state, id, PendingInput::Direct( request ) ).await
+}
+
+async fn spawn_turn( state: Arc< WebState >, id: SessionId, input: PendingInput ) -> Result< Response, ApiError > {
+	if state.shutdown.is_cancelled() { return Err( ApiError( AgentError::Busy( "服务正在关闭".into() ) ) ); }
+	if let Err( error ) = state.store.load_messages( id ).await { return Err( ApiError( error ) ); }
+	let cancel = state.shutdown.child_token();
+	let identity = Uuid::new_v4();
+	{
+		let mut active = state.active.lock().await;
+		if active.contains_key( &id ) { return Err( ApiError( AgentError::Busy( "此会话正在运行，请先停止或等待完成".into() ) ) ); }
+		active.insert( id, ActiveTurn { identity, cancel: cancel.clone() } );
+	}
+	let ( sender, receiver ) = mpsc::channel( 64 );
+	let task_state = state.clone();
+	let task_cancel = cancel.clone();
+	state.tasks.spawn( async move {
+		let result = match input { PendingInput::Direct( request ) => task_state.engine.run_rich_turn( id, &request.text, &request.attachments, sender, task_cancel ).await, PendingInput::Queue( entry ) => task_state.engine.run_queued_turn( id, &entry, sender, task_cancel ).await };
+		if let Err( error ) = result && !matches!( error, AgentError::Cancelled ) { eprintln!( "会话 {id}：{error}" ); }
+		let mut active = task_state.active.lock().await;
+		if matches!( active.get( &id ), Some( turn ) if turn.identity == identity ) { active.remove( &id ); }
+	} );
+	Ok( Sse::new( EventStream { incoming: ReceiverStream::new( receiver ), cancel } ).keep_alive( KeepAlive::new().interval( Duration::from_secs( 10 ) ).text( "keep-alive" ) ).into_response() )
+}
+
+async fn cancel_turn( State( state ): State< Arc< WebState > >, Path( id ): Path< SessionId > ) -> Json< serde_json::Value > {
+	let active = state.active.lock().await;
+	if let Some( turn ) = active.get( &id ) {
+		turn.cancel.cancel();
+		Json( json!( { "cancel_requested": true } ) )
+	} else {
+		Json( json!( { "cancel_requested": false } ) )
+	}
+}
+
+struct EventStream {
+	incoming: ReceiverStream< AgentEvent >,
+	cancel: CancellationToken,
+}
+
+impl Stream for EventStream {
+	type Item = Result< Event, Infallible >;
+
+	fn poll_next( mut self: Pin< &mut Self >, context: &mut Context< '_ > ) -> Poll< Option< Self::Item > > {
+		match Pin::new( &mut self.incoming ).poll_next( context ) {
+			Poll::Ready( Some( event ) ) => {
+				let data = match serde_json::to_string( &event ) {
+					Ok( data ) => data,
+					Err( _ ) => {
+						self.cancel.cancel();
+						"{\"type\":\"transport_error\",\"message\":\"无法编码回合事件\"}".into()
+					},
+				};
+				Poll::Ready( Some( Ok( Event::default().data( data ) ) ) )
+			},
+			Poll::Ready( None ) => Poll::Ready( None ),
+			Poll::Pending => Poll::Pending,
+		}
+	}
+}
+
+impl Drop for EventStream {
+	fn drop( &mut self ) { self.cancel.cancel(); }
+}
+
+#[ cfg( test ) ]
+mod tests {
+	use super::*;
+	use async_trait::async_trait;
+	use futures_util::StreamExt;
+	use hermes_core::{ EngineOptions, Message, ModelProvider, ModelResponse, ToolCall, ToolExecutor, ToolOutput, ToolSpec };
+
+	struct TestModel;
+	struct NoTools;
+
+	#[ async_trait ]
+	impl ModelProvider for TestModel {
+		async fn complete( &self, messages: &[ Message ], _tools: &[ ToolSpec ], events: &mpsc::Sender< AgentEvent >, cancel: &CancellationToken ) -> Result< ModelResponse, AgentError > {
+			if messages.iter().rev().any( | message | matches!( message, Message::User { content } if content == "hold" ) ) {
+				if events.send( AgentEvent::TextDelta { text: "等待取消".into() } ).await.is_err() { return Err( AgentError::Cancelled ); }
+				cancel.cancelled().await;
+				return Err( AgentError::Cancelled );
+			}
+			for text in [ "已", " 回复" ] {
+				if events.send( AgentEvent::TextDelta { text: text.into() } ).await.is_err() { return Err( AgentError::Cancelled ); }
+			}
+			Ok( ModelResponse { content: "已 回复".into(), tool_calls: Vec::new(), usage: Some( hermes_core::ModelUsage { input_tokens: Some( 10 ), output_tokens: Some( 2 ), ..hermes_core::ModelUsage::default() } ), reasoning: Vec::new() } )
+		}
+	}
+
+	#[ async_trait ]
+	impl ToolExecutor for NoTools {
+		fn specifications( &self ) -> Vec< ToolSpec > { Vec::new() }
+		async fn execute( &self, _session: SessionId, _call: &ToolCall, _cancel: &CancellationToken ) -> Result< ToolOutput, AgentError > { Err( AgentError::Tool( "测试没有工具".into() ) ) }
+	}
+
+	async fn wait_idle( state: &WebState, session: SessionId ) -> Result< (), String > {
+		match tokio::time::timeout( Duration::from_secs( 3 ), async {
+			loop {
+				if !state.active.lock().await.contains_key( &session ) { break; }
+				tokio::time::sleep( Duration::from_millis( 10 ) ).await;
+			}
+		} ).await { Ok( () ) => Ok( () ), Err( error ) => Err( error.to_string() ) }
+	}
+
+	#[ tokio::test ]
+	async fn http_session_stream_cancel_disconnect_and_origin() -> Result< (), String > {
+		let folder = std::env::temp_dir().join( format!( "hermes-app-http-{}", Uuid::new_v4() ) );
+		if let Err( error ) = std::fs::create_dir_all( &folder ) { return Err( error.to_string() ); }
+		let store = match SqliteStore::open( folder.join( "state.db" ) ) { Ok( store ) => Arc::new( store ), Err( error ) => return Err( error.to_string() ) };
+		let engine = Arc::new( Engine::new( Arc::new( TestModel ), Arc::new( NoTools ), store.clone(), EngineOptions::default() ) );
+		let shutdown = CancellationToken::new();
+		let accounts = match hermes_runtime::AccountService::new( folder.clone() ) { Ok( accounts ) => accounts, Err( error ) => return Err( error.to_string() ) };
+		let state = Arc::new( WebState { engine, store, model: "test".into(), workspace: folder.to_string_lossy().into_owned(), active: Mutex::new( HashMap::new() ), shutdown: shutdown.clone(), tasks: TaskTracker::new(), interactions: Arc::new( hermes_runtime::InteractionHub::default() ), home: folder.clone(), profile_root: folder.clone(), profile_name: "default".into(), accounts, models: None } );
+		let listener = match TcpListener::bind( "127.0.0.1:0" ).await { Ok( listener ) => listener, Err( error ) => return Err( error.to_string() ) };
+		let address = match listener.local_addr() { Ok( address ) => address, Err( error ) => return Err( error.to_string() ) };
+		let server_cancel = shutdown.clone();
+		let app = routes( state.clone(), RequestPolicy { authorities: vec![ address.to_string() ] } );
+		let server = tokio::spawn( async move { axum::serve( listener, app ).with_graceful_shutdown( server_cancel.cancelled_owned() ).await } );
+		let base = format!( "http://{address}" );
+		let client = match reqwest::Client::builder().no_proxy().timeout( Duration::from_secs( 5 ) ).build() { Ok( client ) => client, Err( error ) => return Err( error.to_string() ) };
+		let response = match client.get( &base ).send().await { Ok( response ) => response, Err( error ) => return Err( error.to_string() ) };
+		assert_eq!( response.status(), StatusCode::OK );
+		assert!( response.headers().contains_key( header::CONTENT_SECURITY_POLICY ) );
+		let html = match response.text().await { Ok( html ) => html, Err( error ) => return Err( error.to_string() ) };
+		assert!( html.contains( "今天，想从哪里开始" ) );
+		assert!( html.contains( "src=\"/markdown-it.js\"" ) && html.contains( "src=\"/markdown.js\"" ) );
+		for ( path, expected, content_type ) in [ ( "markdown-it.js", MARKDOWN_IT, "text/javascript; charset=utf-8" ), ( "markdown.js", MARKDOWN, "text/javascript; charset=utf-8" ), ( "markdown-it.LICENSE", MARKDOWN_IT_LICENSE, "text/plain; charset=utf-8" ) ] {
+			let response = match client.get( format!( "{base}/{path}" ) ).send().await { Ok( response ) => response, Err( error ) => return Err( error.to_string() ) };
+			assert_eq!( response.status(), StatusCode::OK );
+			assert_eq!( header_text( response.headers(), "content-type" ), Some( content_type ) );
+			let source = match response.text().await { Ok( source ) => source, Err( error ) => return Err( error.to_string() ) };
+			assert_eq!( source, expected );
+		}
+		for ( header_name, value ) in [ ( "origin", "https://attacker.example" ), ( "host", "attacker.example" ), ( "sec-fetch-site", "cross-site" ) ] {
+			let response = match client.get( format!( "{base}/api/sessions" ) ).header( header_name, value ).send().await { Ok( response ) => response, Err( error ) => return Err( error.to_string() ) };
+			assert_eq!( response.status(), StatusCode::FORBIDDEN );
+		}
+		let response = match client.post( format!( "{base}/api/sessions" ) ).json( &json!( { "title": "HTTP 测试" } ) ).send().await { Ok( response ) => response, Err( error ) => return Err( error.to_string() ) };
+		assert_eq!( response.status(), StatusCode::CREATED );
+		let session: hermes_core::Session = match response.json().await { Ok( session ) => session, Err( error ) => return Err( error.to_string() ) };
+		let turns = format!( "{base}/api/sessions/{}/turns", session.id );
+		let response = match client.post( &turns ).json( &json!( { "text": "你好" } ) ).send().await { Ok( response ) => response, Err( error ) => return Err( error.to_string() ) };
+		assert_eq!( response.status(), StatusCode::OK );
+		let stream = match response.text().await { Ok( text ) => text, Err( error ) => return Err( error.to_string() ) };
+		assert!( stream.contains( "\"type\":\"text_delta\"" ) );
+		assert_eq!( stream.matches( "\"type\":\"completed\"" ).count(), 1 );
+		let messages = match state.store.load_messages( session.id ).await { Ok( messages ) => messages, Err( error ) => return Err( error.to_string() ) };
+		assert_eq!( messages.len(), 2 );
+		assert!( matches!( &messages[ 1 ], Message::Assistant { content, .. } if content == "已 回复" ) );
+		if let Err( error ) = wait_idle( &state, session.id ).await { return Err( error ); }
+		let response = match client.get( format!( "{base}/api/sessions/{}/usage", session.id ) ).send().await { Ok( response ) => response, Err( error ) => return Err( error.to_string() ) };
+		let usage: serde_json::Value = match response.json().await { Ok( usage ) => usage, Err( error ) => return Err( error.to_string() ) };
+		assert_eq!( usage[ "requests_with_usage" ], 1 );
+		assert_eq!( usage[ "usage" ][ "input_tokens" ], 10 );
+		let response = match client.post( format!( "{base}/api/sessions/{}/rename", session.id ) ).json( &json!( { "title": "HTTP 改名" } ) ).send().await { Ok( response ) => response, Err( error ) => return Err( error.to_string() ) };
+		assert_eq!( response.status(), StatusCode::OK );
+		let response = match client.post( format!( "{base}/api/sessions/{}/fork", session.id ) ).json( &json!( { "title": "HTTP 分支", "through": 2 } ) ).send().await { Ok( response ) => response, Err( error ) => return Err( error.to_string() ) };
+		assert_eq!( response.status(), StatusCode::CREATED );
+		let child: hermes_core::Session = match response.json().await { Ok( child ) => child, Err( error ) => return Err( error.to_string() ) };
+		let response = match client.post( format!( "{base}/api/sessions/{}/archive", child.id ) ).json( &json!( { "archived": true } ) ).send().await { Ok( response ) => response, Err( error ) => return Err( error.to_string() ) };
+		assert_eq!( response.status(), StatusCode::OK );
+		let response = match client.post( format!( "{base}/api/sessions/{}/turns", child.id ) ).json( &json!( { "text": "附件", "attachments": [ { "type": "image", "mime_type": "image/png", "data": "c2VudGluZWw=" } ] } ) ).send().await { Ok( response ) => response, Err( error ) => return Err( error.to_string() ) };
+		let body = match response.text().await { Ok( body ) => body, Err( error ) => return Err( error.to_string() ) };
+		assert!( body.contains( "\"type\":\"completed\"" ) );
+		if let Err( error ) = wait_idle( &state, child.id ).await { return Err( error ); }
+		let response = match client.get( format!( "{base}/api/sessions/{}/messages", child.id ) ).send().await { Ok( response ) => response, Err( error ) => return Err( error.to_string() ) };
+		let view = match response.text().await { Ok( view ) => view, Err( error ) => return Err( error.to_string() ) };
+		assert!( view.contains( "user_rich" ) && view.contains( "image/png" ) && !view.contains( "c2VudGluZWw=" ) );
+		let response = match client.get( format!( "{base}/api/sessions/{}/export", child.id ) ).send().await { Ok( response ) => response, Err( error ) => return Err( error.to_string() ) };
+		assert!( response.headers().contains_key( header::CONTENT_DISPOSITION ) );
+		let backup = match response.text().await { Ok( backup ) => backup, Err( error ) => return Err( error.to_string() ) };
+		assert!( backup.contains( "hermes-rust-session-v1" ) && backup.contains( "c2VudGluZWw=" ) );
+		let response = match client.post( &turns ).json( &json!( { "text": "hold" } ) ).send().await { Ok( response ) => response, Err( error ) => return Err( error.to_string() ) };
+		let mut stream = response.bytes_stream();
+		match stream.next().await { Some( Ok( _ ) ) => {}, _ => return Err( "未收到开始事件".into() ) }
+		let response = match client.post( &turns ).json( &json!( { "text": "重复请求" } ) ).send().await { Ok( response ) => response, Err( error ) => return Err( error.to_string() ) };
+		assert_eq!( response.status(), StatusCode::CONFLICT );
+		let response = match client.post( format!( "{base}/api/sessions/{}/cancel", session.id ) ).send().await { Ok( response ) => response, Err( error ) => return Err( error.to_string() ) };
+		assert_eq!( response.status(), StatusCode::OK );
+		let mut tail = Vec::new();
+		while let Some( chunk ) = stream.next().await {
+			match chunk { Ok( bytes ) => tail.extend_from_slice( &bytes ), Err( error ) => return Err( error.to_string() ) }
+		}
+		assert!( String::from_utf8_lossy( &tail ).contains( "\"type\":\"cancelled\"" ) );
+		if let Err( error ) = wait_idle( &state, session.id ).await { return Err( error ); }
+		let response = match client.post( &turns ).json( &json!( { "text": "hold" } ) ).send().await { Ok( response ) => response, Err( error ) => return Err( error.to_string() ) };
+		let mut stream = response.bytes_stream();
+		match stream.next().await { Some( Ok( _ ) ) => {}, _ => return Err( "未收到断线测试开始事件".into() ) }
+		drop( stream );
+		if let Err( error ) = wait_idle( &state, session.id ).await { return Err( error ); }
+		shutdown.cancel();
+		state.tasks.close();
+		state.tasks.wait().await;
+		match server.await { Ok( Ok( () ) ) => {}, Ok( Err( error ) ) => return Err( error.to_string() ), Err( error ) => return Err( error.to_string() ) }
+		drop( state );
+		if folder.parent() == Some( std::env::temp_dir().as_path() ) && let Err( error ) = std::fs::remove_dir_all( &folder ) { return Err( error.to_string() ); }
+		Ok( () )
+	}
+
+	fn headers( host: &str, origin: Option< &str >, site: Option< &str > ) -> Result< HeaderMap, Box< dyn std::error::Error > > {
+		let mut headers = HeaderMap::new();
+		let host = match HeaderValue::from_str( host ) { Ok( value ) => value, Err( error ) => return Err( Box::new( error ) ) };
+		headers.insert( header::HOST, host );
+		if let Some( value ) = origin {
+			let value = match HeaderValue::from_str( value ) { Ok( value ) => value, Err( error ) => return Err( Box::new( error ) ) };
+			headers.insert( header::ORIGIN, value );
+		}
+		if let Some( value ) = site {
+			let value = match HeaderValue::from_str( value ) { Ok( value ) => value, Err( error ) => return Err( Box::new( error ) ) };
+			headers.insert( "sec-fetch-site", value );
+		}
+		Ok( headers )
+	}
+
+	#[ test ]
+	fn rejects_cross_site_and_rebinding_authorities() -> Result< (), Box< dyn std::error::Error > > {
+		let policy = RequestPolicy { authorities: vec![ "127.0.0.1:8080".into(), "localhost:8080".into() ] };
+		for ( host, origin, site, allowed ) in [
+			( "127.0.0.1:8080", Some( "http://127.0.0.1:8080" ), Some( "same-origin" ), true ),
+			( "localhost:8080", None, Some( "none" ), true ),
+			( "127.0.0.1:8080", Some( "https://attacker.example" ), None, false ),
+			( "attacker.example:8080", Some( "http://attacker.example:8080" ), None, false ),
+			( "127.0.0.1:8080", Some( "http://127.0.0.1:9999" ), None, false ),
+			( "127.0.0.1:8080", None, Some( "cross-site" ), false ),
+			( "127.0.0.1:8080", None, Some( "same-site" ), false ),
+		] {
+			let headers = match headers( host, origin, site ) { Ok( headers ) => headers, Err( error ) => return Err( error ) };
+			assert_eq!( request_allowed( &headers, &policy ), allowed, "host={host}" );
+		}
+		Ok( () )
+	}
+
+	#[ tokio::test ]
+	async fn disconnected_event_stream_cancels_turn() {
+		let cancel = CancellationToken::new();
+		let ( _sender, receiver ) = mpsc::channel( 1 );
+		drop( EventStream { incoming: ReceiverStream::new( receiver ), cancel: cancel.clone() } );
+		assert!( cancel.is_cancelled() );
+	}
+}
+

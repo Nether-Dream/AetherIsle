@@ -1,0 +1,264 @@
+/*
+Project Path  ->  HermesAgent :: crates/app/tests/web_management.test.cjs :: main
+Created User  ->  Studio :: Ep
+Created Time  ->  2026-10-26 02:23:30 Mon
+*/
+"use strict";
+
+const test = require( "node:test" );
+const assert = require( "node:assert/strict" );
+const fs = require( "node:fs" );
+const path = require( "node:path" );
+const vm = require( "node:vm" );
+const { parseHTML } = require( "linkedom" );
+const markdownit = require( "../../../assets/web/markdown-it.js" );
+const createMarkdownRenderer = require( "../../../assets/web/markdown.js" );
+
+function deferred() {
+	let resolve, reject;
+	const promise = new Promise( ( accept, fail ) => { resolve = accept; reject = fail; } );
+	return { promise, resolve, reject };
+}
+
+function json( value ) { return new Response( JSON.stringify( value ), { headers: { "Content-Type": "application/json" } } ); }
+function completed() { return new Response( "data: " + JSON.stringify( { type: "completed", text: "已完成" } ) + "\n\n", { headers: { "Content-Type": "text/event-stream" } } ); }
+async function until( condition, label ) {
+	for( let index = 0; index < 100; index++ ) { if( condition() ) { return; } await new Promise( ( resolve ) => setImmediate( resolve ) ); }
+	assert.fail( "状态未完成：" + label );
+}
+
+function application( fetch, FileReader = class {} ) {
+	const html = fs.readFileSync( path.resolve( __dirname, "../../../assets/web/index.html" ), "utf8" );
+	const { document, window } = parseHTML( html );
+	for( const dialog of document.querySelectorAll( "dialog" ) ) {
+		dialog.showModal = () => { dialog.open = true; };
+		dialog.close = () => { dialog.open = false; };
+	}
+	const source = fs.readFileSync( path.resolve( __dirname, "../../../assets/web/app.js" ), "utf8" );
+	const end = source.lastIndexOf( "\nstart();" );
+	assert.ok( end > 0 );
+	const app = vm.runInNewContext( source.slice( 0, end ) + "\n({ state, elements, sendMessage, renderMessages, renderSessions, controls });", {
+		document, HTMLElement: window.HTMLElement, fetch, FileReader, AbortController, TextDecoder, Uint8Array, Error, JSON, Intl, Date, URL, setTimeout,
+		HermesMarkdown: createMarkdownRenderer( markdownit ), history: { replaceState() {} }, location: { hash: "" },
+	} );
+	app.state.ready = true;
+	app.state.selected = "original";
+	app.state.sessions = [ { id: "original", title: "原会话", updated_at: 1792937530477 }, { id: "other", title: "其他会话", updated_at: 1792937530476 } ];
+	app.elements.title.textContent = "原会话";
+	app.elements.prompt.value = "";
+	app.renderSessions();
+	app.controls();
+	return { ...app, document, window, byId: ( id ) => document.getElementById( id ), submit: ( id ) => document.getElementById( id ).dispatchEvent( new window.Event( "submit", { cancelable: true } ) ) };
+}
+
+function usage() { return json( { requests_with_usage: 1, usage: { input_tokens: null, output_tokens: 17 }, scope: "仅供应商已回报部分" } ); }
+
+test( "attachment selection rejects overlapping submits and keeps composer locked while encoding", async () => {
+	const readers = [];
+	const requests = [];
+	class Reader { readAsDataURL( file ) { this.file = file; readers.push( this ); } }
+	const app = application( async ( url ) => { requests.push( url ); throw new Error( "附件选择不得发出HTTP请求" ); }, Reader );
+	Object.defineProperty( app.byId( "attachment-files" ), "files", { value: [ { name: "sample.png", size: 4 } ] } );
+	app.elements.attach.click();
+	assert.equal( app.elements.attachments.open, true );
+	app.submit( "attachment-form" );
+	app.submit( "attachment-form" );
+	assert.equal( readers.length, 1 );
+	assert.equal( app.byId( "confirm-attachments" ).disabled, true );
+	assert.equal( app.elements.send.disabled, true );
+	assert.equal( app.elements.newButton.disabled, true );
+	assert.equal( app.elements.attach.disabled, true );
+	assert.equal( app.byId( "clear-attachments" ).disabled, true );
+	assert.equal( app.byId( "close-attachments" ).disabled, true );
+	const cancel = new app.window.Event( "cancel", { cancelable: true } );
+	app.elements.attachments.dispatchEvent( cancel );
+	assert.equal( cancel.defaultPrevented, true );
+	app.elements.prompt.value = "不能越过读取请求发送";
+	await app.sendMessage( { preventDefault() {} } );
+	assert.deepEqual( requests, [] );
+	readers[ 0 ].result = "data:image/png;base64,cGl4ZWw=";
+	readers[ 0 ].onload();
+	await until( () => !app.elements.attachments.open, "附件读取结束" );
+	assert.equal( app.state.attachments.length, 1 );
+	assert.equal( app.state.attachments[ 0 ].data, "cGl4ZWw=" );
+	assert.equal( app.elements.send.disabled, false );
+	assert.match( app.elements.attachmentSummary.textContent, /图片/ );
+	assert.doesNotMatch( app.elements.attachmentSummary.textContent, /cGl4ZWw/ );
+} );
+
+test( "attachments are posted once and are not resent with the next message", async () => {
+	const response = deferred();
+	const posted = [];
+	const attachment = { type: "image", mime_type: "image/png", data: "private-image-data" };
+	const app = application( async ( url, options ) => {
+		if( url.endsWith( "/turns" ) ) { posted.push( JSON.parse( options.body ) ); return posted.length === 1 ? response.promise : completed(); }
+		if( url.endsWith( "/messages" ) ) { return json( { running: false, messages: [ { role: "user_rich", content: "看附件", attachments: [ attachment ] }, { role: "assistant_rich", content: "已读取", reasoning: [ { data: "private-reasoning" } ] } ] } ); }
+		if( url === "/api/sessions" ) { return json( { sessions: app.state.sessions } ); }
+		throw new Error( "unexpected request: " + url );
+	} );
+	app.state.attachments = [ attachment ];
+	app.elements.prompt.value = "看附件";
+	const pending = app.sendMessage( { preventDefault() {} } );
+	await until( () => posted.length === 1, "附件请求已发出" );
+	assert.equal( app.elements.attach.disabled, true );
+	assert.equal( app.elements.send.disabled, true );
+	assert.equal( app.elements.manage.disabled, true );
+	assert.equal( app.state.attachments.length, 1 );
+	await app.sendMessage( { preventDefault() {} } );
+	assert.equal( posted.length, 1 );
+	assert.deepEqual( posted[ 0 ], { text: "看附件", attachments: [ attachment ] } );
+	response.resolve( completed() );
+	await pending;
+	assert.doesNotMatch( app.elements.messages.textContent, /private-image-data|private-reasoning/ );
+	app.elements.prompt.value = "下一条";
+	await app.sendMessage( { preventDefault() {} } );
+	assert.deepEqual( posted[ 1 ], { text: "下一条", attachments: [] } );
+} );
+
+test( "HTTP rejection keeps the draft for retry without phantom history or overwriting newer input", async () => {
+	for( const newer of [ null, "用户等待期间写下的新输入" ] ) {
+		const rejected = deferred();
+		const posts = [];
+		const history = [];
+		const attachment = { type: "document", name: "report.pdf", mime_type: "application/pdf", data: "private-pdf-data" };
+		const app = application( async ( url, options ) => {
+			if( url.endsWith( "/turns" ) ) {
+				const input = JSON.parse( options.body );
+				posts.push( input );
+				if( posts.length === 1 ) { return rejected.promise; }
+				history.push( { role: "user_rich", content: input.text, attachments: input.attachments } );
+				if( posts.length === 3 ) { return new Response( "data: " + JSON.stringify( { type: "failed", message: "服务执行失败，但回合已受理" } ) + "\n\n", { headers: { "Content-Type": "text/event-stream" } } ); }
+				history.push( { role: "assistant", content: "已完成", tool_calls: [] } );
+				return completed();
+			}
+			if( url.endsWith( "/messages" ) ) { return json( { running: false, messages: history } ); }
+			if( url === "/api/sessions" ) { return json( { sessions: app.state.sessions } ); }
+			throw new Error( "unexpected request: " + url );
+		} );
+		app.elements.prompt.value = "请读取这份 PDF";
+		app.state.attachments = [ attachment ];
+		const pending = app.sendMessage( { preventDefault() {} } );
+		await until( () => posts.length === 1, "等待首次提交响应" );
+		if( newer !== null ) { app.elements.prompt.value = newer; app.elements.prompt.dispatchEvent( new app.window.Event( "input" ) ); }
+		rejected.resolve( new Response( JSON.stringify( { error: "当前协议不支持 PDF" } ), { status: 400, headers: { "Content-Type": "application/json" } } ) );
+		await pending;
+		const draft = newer === null ? "请读取这份 PDF" : newer;
+		assert.equal( app.elements.prompt.value, draft );
+		assert.deepEqual( JSON.parse( JSON.stringify( app.state.attachments ) ), [ attachment ] );
+		assert.equal( app.elements.attachmentSummary.hidden, false );
+		assert.match( app.elements.attachmentSummary.textContent, /report\.pdf/ );
+		assert.match( app.elements.notice.textContent, /不支持 PDF/ );
+		assert.equal( app.elements.messages.querySelectorAll( ".user" ).length, 0 );
+		assert.equal( app.state.loading, false );
+		assert.equal( app.state.controller, null );
+		assert.equal( app.elements.send.disabled, false );
+		await app.sendMessage( { preventDefault() {} } );
+		assert.deepEqual( posts[ 1 ], { text: draft, attachments: [ attachment ] } );
+		assert.equal( app.state.attachments.length, 0 );
+		assert.equal( app.elements.prompt.value, "" );
+		assert.equal( app.elements.messages.querySelectorAll( ".user" ).length, 1 );
+		assert.doesNotMatch( app.elements.messages.textContent, /private-pdf-data/ );
+		app.elements.prompt.value = "已接受但服务执行失败的回合";
+		app.state.attachments = [ attachment ];
+		await app.sendMessage( { preventDefault() {} } );
+		assert.equal( app.elements.prompt.value, "" );
+		assert.equal( app.state.attachments.length, 0 );
+		assert.equal( app.elements.messages.querySelectorAll( ".user" ).length, 2 );
+		assert.match( app.elements.notice.textContent, /服务执行失败，但回合已受理/ );
+	}
+} );
+
+test( "rename dialog sends one mutation and keeps management locked until refreshed", async () => {
+	const renamed = deferred();
+	const posts = [];
+	const requests = [];
+	let title = "原会话";
+	const app = application( async ( url, options ) => {
+		requests.push( url );
+		if( url.endsWith( "/usage" ) ) { return usage(); }
+		if( url.endsWith( "/rename" ) ) { posts.push( { url, body: JSON.parse( options.body ) } ); return renamed.promise; }
+		if( url === "/api/sessions" ) { return json( { sessions: [ { id: "original", title, updated_at: 1792937530477 } ] } ); }
+		throw new Error( "unexpected request: " + url );
+	} );
+	app.elements.manage.click();
+	app.byId( "rename-title" ).value = "新名字";
+	app.submit( "rename-form" );
+	app.submit( "rename-form" );
+	assert.equal( posts.length, 1 );
+	assert.deepEqual( posts[ 0 ], { url: "/api/sessions/original/rename", body: { title: "新名字" } } );
+	assert.ok( Array.from( app.elements.manageDialog.querySelectorAll( "button" ) ).every( ( button ) => button.disabled ) );
+	assert.equal( app.elements.newButton.disabled, true );
+	app.elements.prompt.value = "不能越过管理请求发送";
+	await app.sendMessage( { preventDefault() {} } );
+	assert.equal( posts.length, 1 );
+	assert.ok( !requests.some( ( url ) => url.endsWith( "/turns" ) || url.endsWith( "/messages" ) ) );
+	title = "新名字";
+	renamed.resolve( json( { renamed: true } ) );
+	await until( () => app.byId( "manage-notice" ).textContent === "已完成", "重命名完成" );
+	assert.equal( app.elements.title.textContent, "新名字" );
+	assert.match( app.elements.list.textContent, /新名字/ );
+	assert.equal( app.elements.newButton.disabled, false );
+} );
+
+test( "fork dialog offers valid user boundaries and switches to the created branch", async () => {
+	const posts = [];
+	let branched = false;
+	const app = application( async ( url, options ) => {
+		if( url.endsWith( "/usage" ) ) { return usage(); }
+		if( url.endsWith( "/fork" ) ) { posts.push( { url, body: JSON.parse( options.body ) } ); branched = true; return json( { id: "branch", title: "分支名称" } ); }
+		if( url === "/api/sessions" ) { return json( { sessions: branched ? [ ...app.state.sessions, { id: "branch", title: "分支名称", updated_at: 1792937530478 } ] : app.state.sessions, links: [ { child: "branch", parent: "original", kind: "fork" } ] } ); }
+		if( url === "/api/sessions/branch/messages" ) { return json( { running: false, messages: [ { role: "user", content: "分支历史" } ] } ); }
+		throw new Error( "unexpected request: " + url );
+	} );
+	app.state.messages = [ { role: "user", content: "第一轮" }, { role: "assistant", content: "调用" }, { role: "tool", content: "结果" }, { role: "user_rich", content: "第二轮" }, { role: "assistant_rich", content: "回答" } ];
+	app.elements.manage.click();
+	assert.deepEqual( Array.from( app.byId( "fork-boundary" ).querySelectorAll( "option" ), ( option ) => option.value ), [ "0", "3", "5" ] );
+	app.byId( "fork-title" ).value = "分支名称";
+	Object.defineProperty( app.byId( "fork-boundary" ), "value", { value: "3", configurable: true } );
+	app.submit( "fork-form" );
+	await until( () => app.state.selected === "branch" && !app.state.loading, "进入新分支" );
+	assert.deepEqual( posts, [ { url: "/api/sessions/original/fork", body: { title: "分支名称", through: 3 } } ] );
+	assert.equal( app.elements.title.textContent, "分支名称" );
+	assert.match( app.elements.messages.textContent, /分支历史/ );
+	assert.equal( app.elements.manageDialog.open, false );
+} );
+
+test( "archive and restore preserve the selected history and send opposite flags", async () => {
+	let archived = false;
+	const posts = [];
+	const app = application( async ( url, options ) => {
+		if( url.endsWith( "/usage" ) ) { return usage(); }
+		if( url.endsWith( "/archive" ) ) { const body = JSON.parse( options.body ); archived = body.archived; posts.push( { url, body } ); return json( { archived } ); }
+		if( url === "/api/sessions" ) { return json( { sessions: app.state.sessions, archived: archived ? [ "original" ] : [] } ); }
+		throw new Error( "unexpected request: " + url );
+	} );
+	app.renderMessages( [ { role: "user", content: "需要保留的历史" } ] );
+	app.elements.manage.click();
+	app.byId( "archive-session" ).click();
+	await until( () => app.state.archived.has( "original" ) && !app.byId( "archive-session" ).disabled, "归档完成" );
+	assert.equal( app.byId( "archive-session" ).textContent, "恢复到会话列表" );
+	assert.match( app.elements.list.textContent, /已归档/ );
+	assert.match( app.elements.messages.textContent, /需要保留的历史/ );
+	app.byId( "archive-session" ).click();
+	await until( () => !app.state.archived.has( "original" ) && !app.byId( "archive-session" ).disabled, "恢复完成" );
+	assert.deepEqual( posts.map( ( item ) => item.body ), [ { archived: true }, { archived: false } ] );
+	assert.ok( posts.every( ( item ) => item.url === "/api/sessions/original/archive" ) );
+	assert.doesNotMatch( app.elements.list.textContent, /已归档/ );
+	assert.match( app.elements.messages.textContent, /需要保留的历史/ );
+} );
+
+test( "unknown usage remains unknown and rich history renders labels without opaque data", async () => {
+	const app = application( async ( url ) => { assert.ok( url.endsWith( "/usage" ) ); return usage(); } );
+	app.renderMessages( [
+		{ role: "user_rich", content: "请读附件", attachments: [ { type: "document", name: "报告.pdf", mime_type: "application/pdf", data: "private-document-base64" }, { type: "audio", format: "wav", data: "private-audio-base64" } ] },
+		{ role: "assistant_rich", content: "**可见回答**", reasoning: [ { type: "thinking", text: "private-chain", signature: "private-signature" }, { type: "opaque", data: "private-ciphertext" } ], tool_calls: [] },
+	] );
+	app.elements.manage.click();
+	await until( () => app.byId( "usage-report" ).textContent.includes( "未完整回报" ), "读取用量" );
+	assert.match( app.byId( "usage-report" ).textContent, /输入 未完整回报，输出 17/ );
+	assert.match( app.byId( "usage-report" ).textContent, /费用未知/ );
+	assert.equal( app.elements.messages.querySelector( ".assistant strong" ).textContent, "可见回答" );
+	assert.match( app.elements.messages.textContent, /报告\.pdf/ );
+	assert.match( app.elements.messages.textContent, /音频（wav）/ );
+	assert.doesNotMatch( app.elements.messages.textContent, /private-/ );
+} );

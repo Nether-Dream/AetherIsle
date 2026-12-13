@@ -1,0 +1,248 @@
+//! ::  Project Path  ->  HermesAgent :: crates/hermes_store/src/tests.rs :: main
+//! ::  Created User  ->  Studio :: Ep
+//! ::  Created Time  ->  2026-10-25 22:05:00 Sun
+
+use std::path::PathBuf;
+use hermes_core::{ AgentError, Message, SessionStore, ToolCall, TurnId, TurnStatus };
+use rusqlite::Connection;
+use serde_json::json;
+use uuid::Uuid;
+use crate::{ FeedbackStatus, SqliteStore };
+
+struct TestDirectory {
+	path: PathBuf,
+}
+
+impl TestDirectory {
+	fn new() -> Result< Self, AgentError > {
+		let path = std::env::temp_dir().join( format!( "hermes-store-test-{}", Uuid::new_v4() ) );
+		match std::fs::create_dir( &path ) {
+			Ok( () ) => Ok( Self { path } ),
+			Err( error ) => Err( AgentError::Io( error.to_string() ) ),
+		}
+	}
+
+	fn database( &self ) -> PathBuf { self.path.join( "runtime.db" ) }
+}
+
+impl Drop for TestDirectory {
+	fn drop( &mut self ) {
+		let safe_parent = matches!( self.path.parent(), Some( parent ) if parent == std::env::temp_dir() );
+		let safe_name = match self.path.file_name() {
+			Some( name ) => matches!( name.to_str(), Some( name ) if name.starts_with( "hermes-store-test-" ) ),
+			None => false,
+		};
+		if safe_parent && safe_name && let Err( error ) = std::fs::remove_dir_all( &self.path ) { eprintln!( "测试目录清理失败：{error}" ); }
+	}
+}
+
+fn call( id: &str ) -> ToolCall { ToolCall { id: id.into(), name: "read_file".into(), arguments: json!( { "path": "example.txt" } ) } }
+
+#[ path = "session_ops_tests.rs" ]
+mod session_ops;
+
+#[ tokio::test ]
+async fn rich_history_branch_archive_and_usage_survive_restart() -> Result< (), AgentError > {
+	let directory = match TestDirectory::new() { Ok( directory ) => directory, Err( error ) => return Err( error ) };
+	let store = match SqliteStore::open( directory.database() ) { Ok( store ) => store, Err( error ) => return Err( error ) };
+	let session = match store.create_session( "D:/workspace", "parent" ).await { Ok( session ) => session, Err( error ) => return Err( error ) };
+	let turn = TurnId::new();
+	let attachment = hermes_core::InputAttachment::Image { mime_type: "image/png".into(), data: "aW1hZ2U=".into() };
+	if let Err( error ) = store.begin_rich_turn( session.id, turn, "看附件", &[ attachment ] ).await { return Err( error ); }
+	assert!( matches!( store.fork_session( session.id, None, "busy" ).await, Err( AgentError::Busy( _ ) ) ) );
+	assert!( matches!( store.archive_session( session.id, true ).await, Err( AgentError::Busy( _ ) ) ) );
+	let usage = hermes_core::ModelUsage { input_tokens: Some( 20 ), output_tokens: Some( 4 ), cached_input_tokens: Some( 0 ), ..hermes_core::ModelUsage::default() };
+	if let Err( error ) = store.record_usage( session.id, turn, &usage ).await { return Err( error ); }
+	let assistant = Message::AssistantRich { content: "已看".into(), tool_calls: Vec::new(), reasoning: vec![ hermes_core::ReasoningBlock::Responses { issuer: "https://example.invalid/v1/responses".into(), model: "test".into(), id: Some( "reasoning1".into() ), encrypted_content: Some( "opaque".into() ), summary: Vec::new() } ] };
+	if let Err( error ) = store.append_messages( session.id, turn, &[ assistant ] ).await { return Err( error ); }
+	if let Err( error ) = store.finish_turn( session.id, turn, TurnStatus::Completed ).await { return Err( error ); }
+	assert!( store.fork_session( session.id, Some( 1 ), "bad-boundary" ).await.is_err() );
+	let branch = match store.fork_session( session.id, None, "child" ).await { Ok( session ) => session, Err( error ) => return Err( error ) };
+	if let Err( error ) = store.rename_session( branch.id, " child renamed " ).await { return Err( error ); }
+	if let Err( error ) = store.archive_session( session.id, true ).await { return Err( error ); }
+	drop( store );
+	let store = match SqliteStore::open( directory.database() ) { Ok( store ) => store, Err( error ) => return Err( error ) };
+	let parent = match store.load_messages( session.id ).await { Ok( messages ) => messages, Err( error ) => return Err( error ) };
+	let child = match store.load_messages( branch.id ).await { Ok( messages ) => messages, Err( error ) => return Err( error ) };
+	assert_eq!( child, parent );
+	let reports = match store.session_usage( session.id ).await { Ok( report ) => report, Err( error ) => return Err( error ) };
+	assert_eq!( reports.requests_with_usage, 1 );
+	assert_eq!( reports.usage, usage );
+	let branch_usage = match store.session_usage( branch.id ).await { Ok( report ) => report, Err( error ) => return Err( error ) };
+	assert_eq!( branch_usage.requests_with_usage, 0 );
+	assert_eq!( branch_usage.usage.input_tokens, None );
+	let links = match store.session_links().await { Ok( links ) => links, Err( error ) => return Err( error ) };
+	assert_eq!( links.len(), 1 );
+	assert_eq!( links[ 0 ].parent, session.id );
+	assert_eq!( links[ 0 ].through_messages, 2 );
+	let archived = match store.archived_ids().await { Ok( ids ) => ids, Err( error ) => return Err( error ) };
+	assert_eq!( archived, vec![ session.id ] );
+	if let Err( error ) = store.archive_session( session.id, false ).await { return Err( error ); }
+	let sessions = match store.list_sessions().await { Ok( sessions ) => sessions, Err( error ) => return Err( error ) };
+	assert!( sessions.iter().any( |session| session.id == branch.id && session.title == "child renamed" ) );
+	Ok( () )
+}
+
+#[ test ]
+fn usage_sum_does_not_turn_missing_or_overflow_into_zero() {
+	let known = hermes_core::ModelUsage { input_tokens: Some( u64::MAX ), output_tokens: Some( 0 ), ..hermes_core::ModelUsage::default() };
+	let other = hermes_core::ModelUsage { input_tokens: Some( 1 ), output_tokens: Some( 2 ), ..hermes_core::ModelUsage::default() };
+	let combined = crate::sum_usage( &known, &other );
+	assert_eq!( combined.input_tokens, None );
+	assert_eq!( combined.output_tokens, Some( 2 ) );
+	assert_eq!( combined.cached_input_tokens, None );
+}
+
+#[ tokio::test ]
+async fn committed_messages_survive_reopen() -> Result< (), AgentError > {
+	let directory = match TestDirectory::new() { Ok( directory ) => directory, Err( error ) => return Err( error ) };
+	let store = match SqliteStore::open( directory.database() ) { Ok( store ) => store, Err( error ) => return Err( error ) };
+	let session = match store.create_session( "D:/workspace", "持久会话" ).await { Ok( session ) => session, Err( error ) => return Err( error ) };
+	let turn = TurnId::new();
+	let input = " 保留 空白\n";
+	if let Err( error ) = store.begin_turn( session.id, turn, input ).await { return Err( error ); }
+	let assistant = Message::Assistant { content: "已保存".into(), tool_calls: Vec::new() };
+	if let Err( error ) = store.append_messages( session.id, turn, std::slice::from_ref( &assistant ) ).await { return Err( error ); }
+	if let Err( error ) = store.finish_turn( session.id, turn, TurnStatus::Completed ).await { return Err( error ); }
+	drop( store );
+	let store = match SqliteStore::open( directory.database() ) { Ok( store ) => store, Err( error ) => return Err( error ) };
+	let recovered = match store.recover_interrupted().await { Ok( count ) => count, Err( error ) => return Err( error ) };
+	assert_eq!( recovered, 0 );
+	let messages = match store.load_messages( session.id ).await { Ok( messages ) => messages, Err( error ) => return Err( error ) };
+	assert_eq!( messages, vec![ Message::User { content: input.into() }, assistant ] );
+	let sessions = match store.list_sessions().await { Ok( sessions ) => sessions, Err( error ) => return Err( error ) };
+	assert_eq!( sessions.len(), 1 );
+	assert_eq!( sessions[ 0 ].id, session.id );
+	assert_eq!( sessions[ 0 ].title, "持久会话" );
+	Ok( () )
+}
+
+#[ tokio::test ]
+async fn concurrent_turns_reject_same_session_and_preserve_other_sessions() -> Result< (), AgentError > {
+	let directory = match TestDirectory::new() { Ok( directory ) => directory, Err( error ) => return Err( error ) };
+	let store = match SqliteStore::open( directory.database() ) { Ok( store ) => store, Err( error ) => return Err( error ) };
+	let first = match store.create_session( "D:/first", "first" ).await { Ok( session ) => session, Err( error ) => return Err( error ) };
+	let second = match store.create_session( "D:/second", "second" ).await { Ok( session ) => session, Err( error ) => return Err( error ) };
+	let turn_a = TurnId::new();
+	let turn_b = TurnId::new();
+	let ( result_a, result_b ) = tokio::join!( store.begin_turn( first.id, turn_a, "a" ), store.begin_turn( first.id, turn_b, "b" ) );
+	let active = match ( result_a, result_b ) {
+		( Ok( _ ), Err( AgentError::Busy( _ ) ) ) => turn_a,
+		( Err( AgentError::Busy( _ ) ), Ok( _ ) ) => turn_b,
+		_ => return Err( AgentError::Storage( "同会话并发没有恰好一个成功".into() ) ),
+	};
+	let other = TurnId::new();
+	if let Err( error ) = store.begin_turn( second.id, other, "second message" ).await { return Err( error ); }
+	let assistant = Message::Assistant { content: "隔离".into(), tool_calls: Vec::new() };
+	assert!( matches!( store.append_messages( second.id, active, &[ assistant ] ).await, Err( AgentError::Storage( _ ) ) ) );
+	if let Err( error ) = store.finish_turn( first.id, active, TurnStatus::Cancelled ).await { return Err( error ); }
+	let second_messages = match store.load_messages( second.id ).await { Ok( messages ) => messages, Err( error ) => return Err( error ) };
+	assert_eq!( second_messages, vec![ Message::User { content: "second message".into() } ] );
+	if let Err( error ) = store.finish_turn( second.id, other, TurnStatus::Cancelled ).await { return Err( error ); }
+	Ok( () )
+}
+
+#[ tokio::test ]
+async fn recovery_preserves_committed_result_and_closes_unknown_result_once() -> Result< (), AgentError > {
+	let directory = match TestDirectory::new() { Ok( directory ) => directory, Err( error ) => return Err( error ) };
+	let store = match SqliteStore::open( directory.database() ) { Ok( store ) => store, Err( error ) => return Err( error ) };
+	let session = match store.create_session( "D:/workspace", "recovery" ).await { Ok( session ) => session, Err( error ) => return Err( error ) };
+	let turn = TurnId::new();
+	if let Err( error ) = store.begin_turn( session.id, turn, "run two tools" ).await { return Err( error ); }
+	let assistant = Message::Assistant { content: String::new(), tool_calls: vec![ call( "known" ), call( "unknown" ) ] };
+	let known = Message::Tool { tool_call_id: "known".into(), name: "read_file".into(), content: "committed".into(), is_error: false };
+	if let Err( error ) = store.append_messages( session.id, turn, &[ assistant, known.clone() ] ).await { return Err( error ); }
+	drop( store );
+	let store = match SqliteStore::open( directory.database() ) { Ok( store ) => store, Err( error ) => return Err( error ) };
+	let recovered = match store.recover_interrupted().await { Ok( count ) => count, Err( error ) => return Err( error ) };
+	assert_eq!( recovered, 1 );
+	let messages = match store.load_messages( session.id ).await { Ok( messages ) => messages, Err( error ) => return Err( error ) };
+	assert_eq!( messages.len(), 4 );
+	assert_eq!( messages[ 2 ], known );
+	match &messages[ 3 ] {
+		Message::Tool { tool_call_id, is_error, content, .. } => {
+			assert_eq!( tool_call_id, "unknown" );
+			assert!( is_error );
+			assert!( content.contains( "执行状态未知" ) );
+		}
+		_ => return Err( AgentError::Storage( "恢复未生成对应工具错误结果".into() ) ),
+	}
+	let recovered_again = match store.recover_interrupted().await { Ok( count ) => count, Err( error ) => return Err( error ) };
+	assert_eq!( recovered_again, 0 );
+	let resumed = TurnId::new();
+	let history = match store.begin_turn( session.id, resumed, "continue" ).await { Ok( history ) => history, Err( error ) => return Err( error ) };
+	assert_eq!( history.len(), 5 );
+	if let Err( error ) = store.finish_turn( session.id, resumed, TurnStatus::Cancelled ).await { return Err( error ); }
+	Ok( () )
+}
+
+#[ tokio::test ]
+async fn invalid_tool_batch_is_atomic_and_failed_turn_repairs_pairing() -> Result< (), AgentError > {
+	let directory = match TestDirectory::new() { Ok( directory ) => directory, Err( error ) => return Err( error ) };
+	let store = match SqliteStore::open( directory.database() ) { Ok( store ) => store, Err( error ) => return Err( error ) };
+	let session = match store.create_session( "D:/workspace", "atomic" ).await { Ok( session ) => session, Err( error ) => return Err( error ) };
+	let turn = TurnId::new();
+	if let Err( error ) = store.begin_turn( session.id, turn, "tool" ).await { return Err( error ); }
+	let duplicate = Message::Assistant { content: String::new(), tool_calls: vec![ call( "same" ), call( "same" ) ] };
+	assert!( matches!( store.append_messages( session.id, turn, &[ duplicate ] ).await, Err( AgentError::Storage( _ ) ) ) );
+	let history = match store.load_messages( session.id ).await { Ok( history ) => history, Err( error ) => return Err( error ) };
+	assert_eq!( history.len(), 1 );
+	let valid = Message::Assistant { content: String::new(), tool_calls: vec![ call( "pending" ) ] };
+	if let Err( error ) = store.append_messages( session.id, turn, &[ valid ] ).await { return Err( error ); }
+	assert!( matches!( store.finish_turn( session.id, turn, TurnStatus::Completed ).await, Err( AgentError::Storage( _ ) ) ) );
+	assert!( matches!( store.finish_turn( session.id, turn, TurnStatus::Running ).await, Err( AgentError::InvalidInput( _ ) ) ) );
+	if let Err( error ) = store.finish_turn( session.id, turn, TurnStatus::Failed ).await { return Err( error ); }
+	let history = match store.load_messages( session.id ).await { Ok( history ) => history, Err( error ) => return Err( error ) };
+	assert_eq!( history.len(), 3 );
+	assert!( matches!( &history[ 2 ], Message::Tool { is_error: true, tool_call_id, .. } if tool_call_id == "pending" ) );
+	assert!( matches!( store.append_messages( session.id, turn, &[] ).await, Err( AgentError::Storage( _ ) ) ) );
+	Ok( () )
+}
+
+#[ tokio::test ]
+async fn facts_use_literal_bound_parameters_and_feedback_recurrence_reopens() -> Result< (), AgentError > {
+	let directory = match TestDirectory::new() { Ok( directory ) => directory, Err( error ) => return Err( error ) };
+	let store = match SqliteStore::open( directory.database() ) { Ok( store ) => store, Err( error ) => return Err( error ) };
+	if let Err( error ) = store.fact_put( "用户偏好", "使用 Rust；查询字符 %_ 是普通文本" ).await { return Err( error ); }
+	if let Err( error ) = store.fact_put( "other", "different" ).await { return Err( error ); }
+	let chinese = match store.fact_search( "用户", 10 ).await { Ok( facts ) => facts, Err( error ) => return Err( error ) };
+	assert_eq!( chinese.len(), 1 );
+	let literal = match store.fact_search( "%_", 10 ).await { Ok( facts ) => facts, Err( error ) => return Err( error ) };
+	assert_eq!( literal.len(), 1 );
+	let injection = match store.fact_search( "' OR 1=1 --", 10 ).await { Ok( facts ) => facts, Err( error ) => return Err( error ) };
+	assert!( injection.is_empty() );
+	let issue = match store.feedback_record( "failure", "first occurrence" ).await { Ok( issue ) => issue, Err( error ) => return Err( error ) };
+	assert_eq!( issue.status, FeedbackStatus::Open );
+	assert_eq!( issue.occurrences, 1 );
+	assert!( matches!( store.feedback_set_status( "failure", FeedbackStatus::Verified ).await, Err( AgentError::InvalidInput( _ ) ) ) );
+	if let Err( error ) = store.feedback_set_status( "failure", FeedbackStatus::Fixed ).await { return Err( error ); }
+	let issue = match store.feedback_set_status( "failure", FeedbackStatus::Verified ).await { Ok( issue ) => issue, Err( error ) => return Err( error ) };
+	assert_eq!( issue.status, FeedbackStatus::Verified );
+	let issue = match store.feedback_record( "failure", "regression" ).await { Ok( issue ) => issue, Err( error ) => return Err( error ) };
+	assert_eq!( issue.status, FeedbackStatus::Open );
+	assert_eq!( issue.occurrences, 2 );
+	assert_eq!( issue.detail, "regression" );
+	Ok( () )
+}
+
+#[ test ]
+fn database_lock_and_unknown_schema_are_rejected() -> Result< (), AgentError > {
+	let directory = match TestDirectory::new() { Ok( directory ) => directory, Err( error ) => return Err( error ) };
+	let store = match SqliteStore::open( directory.database() ) { Ok( store ) => store, Err( error ) => return Err( error ) };
+	assert!( matches!( SqliteStore::open( directory.database() ), Err( AgentError::Busy( _ ) ) ) );
+	drop( store );
+	let old_path = directory.path.join( "old.db" );
+	let old = match Connection::open( &old_path ) { Ok( connection ) => connection, Err( error ) => return Err( AgentError::Storage( error.to_string() ) ) };
+	if let Err( error ) = old.execute_batch( "CREATE TABLE sessions (legacy TEXT); INSERT INTO sessions VALUES ('preserved');" ) { return Err( AgentError::Storage( error.to_string() ) ); }
+	drop( old );
+	assert!( matches!( SqliteStore::open( &old_path ), Err( AgentError::Storage( _ ) ) ) );
+	let old = match Connection::open( &old_path ) { Ok( connection ) => connection, Err( error ) => return Err( AgentError::Storage( error.to_string() ) ) };
+	let original: String = match old.query_row( "SELECT legacy FROM sessions", [], |row| row.get( 0 ) ) { Ok( original ) => original, Err( error ) => return Err( AgentError::Storage( error.to_string() ) ) };
+	assert_eq!( original, "preserved" );
+	let future_path = directory.path.join( "future.db" );
+	let future = match Connection::open( &future_path ) { Ok( connection ) => connection, Err( error ) => return Err( AgentError::Storage( error.to_string() ) ) };
+	if let Err( error ) = future.execute_batch( "PRAGMA application_id = 1213354836; PRAGMA user_version = 999;" ) { return Err( AgentError::Storage( error.to_string() ) ); }
+	drop( future );
+	assert!( matches!( SqliteStore::open( future_path ), Err( AgentError::Storage( _ ) ) ) );
+	Ok( () )
+}

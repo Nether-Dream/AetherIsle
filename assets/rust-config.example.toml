@@ -1,0 +1,19 @@
+#! ::  Project Path  ->  HermesAgent :: assets/rust-config.example.toml :: main
+#! ::  Created User  ->  Studio :: Ep
+#! ::  Created Time  ->  2026-10-25 21:56:00 Sun
+
+model = "deepseek-chat"
+base_url = "https://api.deepseek.com"
+api_key_env = "OPENAI_API_KEY"
+allow_shell = false
+max_tool_rounds = 64
+request_timeout_seconds = 120
+# 不设置 system_prompt 时使用程序内嵌的默认行为指导；设置后完整覆盖该默认提示。
+# system_prompt = "你的自定义系统提示"
+
+[ compression ]
+enabled = true
+trigger_estimated_tokens = 24000
+max_estimated_tokens = 32000
+keep_recent_turns = 2
+max_summary_chars = 8000

@@ -1,0 +1,11 @@
+/target/
+/.vs/
+/.hermes-rust/
+/outputs/
+/hermes_agent.zip
+/HermesAgent-cli-config.zip
+*.db
+*.db-shm
+*.db-wal
+*.db.lock
+/crates/app/tests/node_modules/
