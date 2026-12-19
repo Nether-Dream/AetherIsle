@@ -11,6 +11,9 @@ use crate::{ AuthConfig, LaunchOptions, OpenAiProvider, RuntimeConfig };
 
 fn invalid( message: &str ) -> AgentError { AgentError::InvalidInput( message.into() ) }
 
+// 只说明本次装配的能力，名称和表达方式留给档案决定。
+pub const TEXT_PROMPT: &str = "当前没有可调用的工具。请依据实际收到的内容回答，不虚构操作或结果。";
+
 // 本地模式只接受回环地址；把 localhost 固定到回环 IP，避免经代理或 DNS 发出本地会话。
 fn local_address( base: &str ) -> Result< String, AgentError > {
 	let mut url = match reqwest::Url::parse( base ) { Ok( value ) => value, Err( _ ) => return Err( invalid( "本地接口地址无效" ) ) };
@@ -92,7 +95,7 @@ fn text_config( home: PathBuf, workspace: Option< PathBuf >, model: String, base
 		config.api_key = None;
 		config.provider.auth = AuthConfig::None;
 	}
-	config.system_prompt = "你是 AiWS 文本助手。当前未接入工具，只根据对话回答。".into();
+	config.system_prompt = TEXT_PROMPT.into();
 	config.compression = None;
 	config.provider.catalog.cache = false;
 	Ok( config )
@@ -157,18 +160,34 @@ pub async fn build_personal_engine( config: &RuntimeConfig, plugin_root: &std::p
 }
 
 pub fn text_model( config: &RuntimeConfig, plugin_root: Option< &std::path::Path > ) -> Result< EngineModel, AgentError > {
+	assemble_model( config, plugin_root, None )
+}
+
+pub fn personal_model( config: &RuntimeConfig, root: &std::path::Path, store: Arc< SqliteStore > ) -> Result< EngineModel, AgentError > {
+	assemble_model( config, Some( root ), Some( store ) )
+}
+
+fn assemble_model( config: &RuntimeConfig, plugin_root: Option< &std::path::Path >, store: Option< Arc< SqliteStore > > ) -> Result< EngineModel, AgentError > {
 	let provider: Arc< dyn ModelProvider > = if config.model.is_empty() {
 		Arc::new( Offline )
 	} else {
 		match OpenAiProvider::new( config ) { Ok( value ) => Arc::new( value ), Err( error ) => return Err( error ) }
 	};
 	let options = EngineOptions { system_prompt: if plugin_root.is_some() { String::new() } else { config.system_prompt.clone() }, max_tool_rounds: 1 };
-	let model = EngineModel::new( provider, options ).with_info( json!( { "model": config.model, "base_url": config.base_url, "minimal": true } ) );
+	let mut model = EngineModel::new( provider.clone(), options ).with_info( json!( { "model": config.model, "base_url": config.base_url, "minimal": true, "personal": plugin_root.is_some() } ) );
+	if let ( Some( settings ), Some( store ) ) = ( &config.compression, store ) {
+		let compressor = match crate::ModelContextCompressor::for_session( config, provider, store.clone(), None ) {
+			Ok( value ) => value, Err( error ) => return Err( error ),
+		};
+		model = match model.with_compression( compressor, store, settings.clone() ) {
+			Ok( value ) => value, Err( error ) => return Err( error ),
+		};
+	}
 	Ok( if let Some( root ) = plugin_root { model.with_context( Arc::new( crate::extensions::Hints::load( root, &config.system_prompt ) ) ) } else { model } )
 }
 
 async fn build_text_engine( config: &RuntimeConfig, plugin_root: Option< &std::path::Path > ) -> Result< ( Arc< Engine >, Arc< SqliteStore > ), AgentError > {
-	let model = match text_model( config, plugin_root ) { Ok( value ) => value, Err( error ) => return Err( error ) };
 	let store = match super::open_session_store( config ).await { Ok( value ) => value, Err( error ) => return Err( error ) };
+	let model = match assemble_model( config, plugin_root, Some( store.clone() ) ) { Ok( value ) => value, Err( error ) => return Err( error ) };
 	Ok( ( Arc::new( Engine::text_model( model, store.clone() ) ), store ) )
 }

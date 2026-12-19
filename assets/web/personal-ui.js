@@ -1,0 +1,426 @@
+/*
+Project Path  ->  AiWS :: assets/web/personal-ui.js
+Created User  ->  ND-Astralan
+Created Time  ->  2026-12-19
+*/
+"use strict";
+
+// 个人入口只调用共享的会话服务。操作对象由点击的行确定，不借用正在聊天的会话 ID。
+const personalUI = ( () => {
+	const el = id => document.getElementById( id );
+	const path = ( id, op ) => "/api/sessions/" + encodeURIComponent( id ) + "/" + op;
+	const get = async url => ( await api( url ) ).json();
+	const post = async ( url, data, signal ) => ( await api( url, {
+		method: "POST", body: JSON.stringify( data ), signal,
+		headers: modelRevision ? { "x-aiws-revision": modelRevision } : {},
+	} ) ).json();
+	function node( tag, text, css ) {
+		const item = document.createElement( tag );
+		if( text != null ) { item.textContent = text; }
+		if( css ) { item.className = css; }
+		return item;
+	}
+	function button( text, run, css = "secondary-button" ) {
+		const item = node( "button", text, css );
+		item.type = "button";
+		item.onclick = run;
+		return item;
+	}
+
+	let profile = {}, draft = {}, upload = 0;
+	function avatar( span, role, source ) {
+		span.replaceChildren();
+		span.classList.toggle( "portrait", Boolean( source ) );
+		if( source ) {
+			const image = node( "img" );
+			image.alt = "";
+			image.src = source;
+			span.append( image );
+		} else if( role !== "user" ) { span.textContent = "✦"; }
+	}
+	function heading( head, role ) {
+		if( role !== "assistant" && role !== "user" ) { return; }
+		const key = role === "user" ? "user" : "agent";
+		avatar( head.firstElementChild, key, profile[key + "_avatar"] );
+		head.children[1].textContent = profile[key] || ( key === "user" ? "我" : "" );
+		head.children[1].hidden = !head.children[1].textContent;
+	}
+	function identity( next, folder ) {
+		profile = next;
+		assistantName = profile.agent || "";
+		document.querySelector( ".welcome h1" ).textContent = assistantName || ( folder === "default" ? "新会话" : folder );
+		for( const article of elements.messages.querySelectorAll( ".user,.assistant" ) ) {
+			const title = article.querySelector( ".message-heading" );
+			if( title ) { heading( title, article.classList.contains( "user" ) ? "user" : "assistant" ); }
+		}
+	}
+	function editIdentity() {
+		draft = { ...profile };
+		upload++;
+		el( "save-preferences" ).disabled = false;
+		el( "share-names" ).checked = Boolean( draft.share_names );
+		for( const role of [ "agent", "user" ] ) {
+			const input = el( role + "-file" );
+			input.value = "";
+			el( role + "-name" ).value = draft[role] || "";
+			const show = value => {
+				draft[role + "_avatar"] = value || "";
+				avatar( el( role + "-preview" ), role, value );
+			};
+			show( draft[role + "_avatar"] );
+			el( role + "-clear" ).onclick = () => { upload++; show( "" ); input.value = ""; el( "save-preferences" ).disabled = false; };
+			input.onchange = async () => {
+				const file = input.files[0];
+				if( !file ) { return; }
+				const token = ++upload;
+				el( "save-preferences" ).disabled = true;
+				el( "preferences-result" ).textContent = "";
+				try {
+					if( file.size > 8 * 1024 * 1024 || !/^image\/(png|jpeg|webp)$/.test( file.type ) ) { throw Error( "请选择 8 MiB 以内的 JPG、PNG 或 WebP 图片" ); }
+					const bitmap = await createImageBitmap( file );
+					try {
+						if( token !== upload ) { return; }
+						const side = Math.min( bitmap.width, bitmap.height ), canvas = node( "canvas" );
+						canvas.width = canvas.height = 128;
+						canvas.getContext( "2d" ).drawImage( bitmap, ( bitmap.width - side ) / 2, ( bitmap.height - side ) / 2, side, side, 0, 0, 128, 128 );
+						show( canvas.toDataURL( "image/jpeg", 0.82 ) );
+					} finally { bitmap.close(); }
+				} catch( error ) { if( token === upload ) { el( "preferences-result" ).textContent = error.message; } }
+				finally { if( token === upload ) { el( "save-preferences" ).disabled = false; } }
+			};
+		}
+	}
+	function readIdentity() {
+		return { ...draft, agent: el( "agent-name" ).value.trim(), user: el( "user-name" ).value.trim(), share_names: el( "share-names" ).checked };
+	}
+
+	const selected = new Set();
+	let generation = 0, menu, working = false, controller;
+	const libraryNotice = text => { el( "library-note" ).textContent = text; };
+	function counts() {
+		el( "library-count" ).textContent = state.sessions.length + " 条会话 · " + state.archived.size + " 已归档 · 选中 " + selected.size;
+		el( "batch-archive" ).disabled = !selected.size || working;
+		el( "batch-restore" ).disabled = !selected.size || working;
+	}
+	async function libraryList() {
+		const version = ++generation, scope = el( "library-scope" ).value, query = el( "library-query" ).value.trim();
+		const list = el( "library-list" );
+		list.replaceChildren();
+		selected.clear();
+		counts();
+		let rows = state.sessions;
+		try {
+			if( query ) { rows = await post( "/api/sessions/search", { query, limit: 200 } ); }
+			if( version !== generation ) { return; }
+			const children = new Set( state.links.map( link => link.child ) );
+			for( const session of rows ) {
+				const archived = state.archived.has( session.id );
+				if( ( scope === "active" && archived ) || ( scope === "archive" && !archived ) || ( scope === "branch" && !children.has( session.id ) ) ) { continue; }
+				const line = node( "div", null, "library-line" ), check = node( "input" );
+				check.type = "checkbox";
+				check.setAttribute( "aria-label", "选择 " + session.title );
+				check.onchange = () => { if( check.checked ) { selected.add( session.id ); } else { selected.delete( session.id ); } counts(); };
+				const item = button( "", () => go( session.id ), "library-open" );
+				const meta = [ archived ? "已归档" : "", children.has( session.id ) ? "分支" : "", session.message_count != null ? session.message_count + " 条消息" : "", displayDate( session.updated_at ) ];
+				item.append( node( "strong", session.title ), node( "small", meta.filter( Boolean ).join( " · " ) ) );
+				line.append( check, item, more( session ) );
+				line.oncontextmenu = event => { event.preventDefault(); actions( session, line.lastElementChild ); };
+				list.append( line );
+			}
+			if( !list.childElementCount ) { list.append( node( "p", query || state.sessions.length ? "没有匹配的会话" : "暂无会话，可导入已有记录。" ) ); }
+			if( query && rows.length === 200 ) { list.append( node( "p", "已检索最近 200 条匹配结果，请细化关键词。" ) ); }
+		} catch( error ) { if( version === generation ) { libraryNotice( error.message ); } }
+	}
+	function library() {
+		const dialog = el( "library" );
+		libraryNotice( "" );
+		if( !dialog.open ) { dialog.showModal(); }
+		libraryList();
+		el( "library-query" ).focus();
+	}
+	async function refresh() {
+		await refreshSessions();
+		if( el( "library" ).open ) { await libraryList(); }
+	}
+	function closeLists() {
+		hideMenu();
+		for( const dialog of [ el( "session-action" ), el( "library" ), elements.sessionsDialog ] ) { if( dialog.open ) { dialog.close(); } }
+	}
+	async function go( id ) {
+		closeLists();
+		try { await selectSession( id, true ); } catch( error ) { showError( error ); }
+	}
+	// 批量操作逐条回报结果。部分失败也重新读库，不声称整批成功。
+	async function batch( archived ) {
+		if( working || !selected.size ) { return; }
+		const ids = Array.from( selected );
+		working = true;
+		el( "library" ).inert = true;
+		let success = 0, failure = "";
+		try {
+			for( const id of ids ) {
+				try { await post( path( id, "archive" ), { archived } ); success++; }
+				catch( error ) { failure = error.message; }
+			}
+			await refresh();
+			libraryNotice( "完成 " + success + " / " + ids.length + ( failure ? " · " + failure : "" ) );
+		} catch( error ) { libraryNotice( error.message ); }
+		finally { working = false; el( "library" ).inert = false; counts(); }
+	}
+	async function importFile( file ) {
+		if( !file || working ) { return; }
+		working = true;
+		el( "library-import" ).disabled = true;
+		try {
+			if( file.size > 64 * 1024 * 1024 ) { throw Error( "导入文件不能超过 64 MiB" ); }
+			const archive = JSON.parse( await file.text() );
+			const entry = await post( "/api/sessions/import", { archive } );
+			await refresh();
+			libraryNotice( "已导入为独立会话「" + entry.title + "」。继续发送前请核对历史和附件来源。" );
+		} catch( error ) { libraryNotice( error.message ); }
+		finally { working = false; el( "library-import" ).disabled = false; counts(); }
+	}
+	function hideUsage() {
+		el( "usage-dialog" ).hidden = true;
+		el( "session-usage" ).setAttribute( "aria-expanded", "false" );
+	}
+	function hideMenu() { menu?.remove(); menu = null; }
+	function row( session, item ) {
+		const line = node( "div", null, "session-line" );
+		line.append( item, more( session ) );
+		line.oncontextmenu = event => { event.preventDefault(); actions( session, line.lastElementChild ); };
+		return line;
+	}
+	function more( session ) {
+		const trigger = button( "⋯", () => actions( session, trigger ), "session-more" );
+		trigger.setAttribute( "aria-label", "操作会话 " + session.title );
+		return trigger;
+	}
+	function branch( article, index ) {
+		const item = button( "从此处分支", () => {
+			const session = state.sessions.find( s => s.id === state.selected );
+			if( session && !busy() ) { action( session, "分支", index ); }
+		}, "message-branch" );
+		item.title = "复制此条之前的记录，原会话保持不变";
+		article.querySelector( ".message-heading" ).append( item );
+	}
+	function actions( session, anchor ) {
+		if( busy() || state.loading || working || !session ) { return; }
+		hideMenu();
+		const popup = node( "div", null, "session-popup" );
+		menu = popup;
+		const archived = state.archived.has( session.id );
+		for( const op of [ "重命名", "分支", "导出", "上下文", "待发队列", "历史版本", archived ? "恢复" : "归档" ] ) {
+			popup.append( button( op, () => { hideMenu(); action( session, op ); } ) );
+		}
+		( anchor.closest( "dialog" ) || document.body ).append( popup );
+		const bounds = anchor.getBoundingClientRect();
+		popup.style.left = Math.max( 8, Math.min( window.innerWidth - popup.offsetWidth - 8, bounds.right - popup.offsetWidth ) ) + "px";
+		popup.style.top = Math.max( 8, Math.min( window.innerHeight - popup.offsetHeight - 8, bounds.bottom + 4 ) ) + "px";
+		popup.firstElementChild.focus();
+	}
+
+	// 弹出的编辑框始终绑定打开时的会话，过期响应不能改写后来打开的内容。
+	let actionVersion = 0;
+	async function action( session, op, through ) {
+		const dialog = el( "session-action" ), body = el( "action-body" ), note = el( "action-note" );
+		const version = ++actionVersion;
+		const id = session.id, url = suffix => path( id, suffix );
+		if( op === "归档" || op === "恢复" ) {
+			if( working ) { return; }
+			working = true;
+			try {
+				await post( url( "archive" ), { archived: op === "归档" } );
+				await refresh();
+			} catch( error ) {
+				if( el( "library" ).open ) { libraryNotice( error.message ); } else { showError( error ); }
+			} finally { working = false; counts(); }
+			return;
+		}
+		const stale = () => version !== actionVersion || !dialog.open;
+		el( "action-title" ).textContent = op + " · " + session.title;
+		body.replaceChildren();
+		note.textContent = "";
+		if( !dialog.open ) { dialog.showModal(); }
+		const add = ( text, fn, css ) => {
+			const trigger = button( text, async () => {
+				if( working || stale() ) { return; }
+				working = true;
+				body.inert = true;
+				note.textContent = "处理中…";
+				try { await fn(); }
+				catch( error ) { if( !stale() ) { note.textContent = error.message; } }
+				finally { working = false; body.inert = false; counts(); }
+			}, css );
+			body.append( trigger );
+			return trigger;
+		};
+		const input = ( text, name ) => {
+			const box = node( "input" );
+			box.setAttribute( "aria-label", name );
+			box.value = text;
+			body.append( box );
+			return box;
+		};
+		try {
+			if( op === "重命名" || op === "分支" ) {
+				const fork = op === "分支";
+				const box = input( fork ? session.title.slice( 0, 110 ) + " · 分支" : session.title, "会话标题" );
+				box.maxLength = 120;
+				let select;
+				if( fork ) {
+					const data = await get( url( "messages" ) );
+					if( stale() ) { return; }
+					select = node( "select" );
+					select.setAttribute( "aria-label", "分支位置" );
+					const end = data.messages.length;
+					for( let i = 0; i <= end; i++ ) {
+						if( i !== end && ![ "user", "user_rich" ].includes( data.messages[i].role ) ) { continue; }
+						const option = node( "option", i === end ? "会话末尾" : "第 " + ( i + 1 ) + " 条之前 · " + data.messages[i].content.slice( 0, 28 ) );
+						option.value = String( i );
+						option.selected = i === ( through ?? end );
+						select.append( option );
+					}
+					body.append( select, node( "p", "复制所选位置之前的消息。原记录和费用归属保持不变。" ) );
+				}
+				const save = add( fork ? "创建分支" : "保存名称", async () => {
+					const title = box.value.trim();
+					if( !title ) { throw Error( "请填写标题" ); }
+					const result = await post( url( fork ? "fork" : "rename" ), fork ? { title, through: Number( select.value ) } : { title } );
+					if( !fork && state.selected === id ) { elements.title.textContent = title; }
+					await refresh();
+					dialog.close();
+					if( fork && state.selected === id ) { await go( result.id ); }
+				}, "primary-button" );
+				if( fork ) {
+					for( const link of state.links ) {
+						if( link.child !== id && link.parent !== id ) { continue; }
+						const target = link.child === id ? link.parent : link.child;
+						const other = state.sessions.find( item => item.id === target );
+						if( other ) { body.append( button( ( link.child === id ? "来源 · " : "后续 · " ) + other.title, () => go( target ) ) ); }
+					}
+				}
+				box.onkeydown = e => { if( e.key === "Enter" && !e.isComposing ) { save.click(); } };
+				box.focus();
+				box.select?.();
+			} else if( op === "导出" ) {
+				const check = node( "input" ), label = node( "label", null, "preference-option" );
+				check.type = "checkbox";
+				check.checked = true;
+				label.append( check, node( "span", "隐藏密钥并省略附件原文" ) );
+				body.append( label, node( "p", "需要完整备份时，请关闭脱敏并妥善保管原始 JSON。文本和网页用于阅读。" ) );
+				for( const [ format, title ] of [ [ "json", "JSON 记录" ], [ "md", "Markdown" ], [ "html", "离线网页" ] ] ) {
+					add( title, async () => { await exportChat( id, format, check.checked ); dialog.close(); } );
+				}
+			} else if( op === "上下文" ) {
+				const data = await get( url( "context" ) );
+				if( stale() ) { return; }
+				body.append( node( "p", data.messages + " 条消息 · 原文约 " + data.raw_estimated_tokens + " token · " + data.tool_count + " 个工具" ),
+					node( "p", "当前配置预览，不含未发出的草稿。估算未扣除摘要覆盖部分。" ), node( "strong", "本轮系统提示" ),
+					node( "pre", data.system_messages.map( m => m.content ).join( "\n" ) || "无" ) );
+				if( data.checkpoint ) { body.append( node( "strong", "已保存摘要" ), node( "pre", data.checkpoint.summary ) ); }
+				if( data.budget && modelSelected ) {
+					body.append( node( "p", "输入预算 " + data.budget + " · 触发阈值 " + data.trigger + "。手动压缩可能额外调用当前模型，保留全部原文。" ) );
+					add( "使用当前模型压缩", async () => {
+						controller = new AbortController();
+						try {
+							const result = await post( url( "compact" ), {}, controller.signal );
+							await action( session, op );
+							note.textContent = result.checkpoint?.source_digest !== data.checkpoint?.source_digest ? "摘要已保存" : "没有新的可压缩历史";
+							if( id === state.selected ) { refreshUsage(); }
+						} finally { controller = null; }
+					} );
+				} else { body.append( node( "p", "要压缩，请连接模型并在「模型参数」中启用上下文压缩。" ) ); }
+			} else if( op === "历史版本" ) {
+				const revisions = await get( url( "revisions" ) );
+				if( stale() ) { return; }
+				body.append( node( "p", "回退会先保存原版本。恢复版本会创建独立会话，不覆盖当前记录。模型费用不会撤销。" ) );
+				add( "回退最后一轮…", async () => {
+					body.replaceChildren( node( "p", "确认把最后一轮从当前历史移到历史版本？" ) );
+					note.textContent = "";
+					add( "确认回退一轮", async () => {
+						await post( url( "undo" ), { turns: 1 } );
+						await refresh();
+						if( id === state.selected ) { await selectSession( id ); }
+						await action( session, op );
+					} );
+				} );
+				for( const rev of revisions ) {
+					add( "恢复为副本 · " + displayDate( rev.created_at ) + " · " + rev.message_count + " 条消息", async () => {
+						await post( url( "revisions/" + encodeURIComponent( rev.id ) + "/restore" ), { title: session.title.slice( 0, 110 ) + " · 恢复" } );
+						await refresh();
+						note.textContent = "已恢复到新会话";
+					} );
+				}
+			} else if( op === "待发队列" ) {
+				const entries = await get( url( "queue" ) );
+				if( stale() ) { return; }
+				body.append( node( "p", entries.length ? "发送时使用当前模型。移除只影响待发内容。" : "没有待发消息。回复生成时可以选择「稍后发送」或「追加要求」。" ) );
+				for( const [index,entry] of entries.entries() ) {
+					const prefix = url( "queue/" + encodeURIComponent( entry.id ) + "/" );
+					const change = async ( name, payload ) => { await post( prefix + name, payload ); await action( session, op ); };
+					body.append( node( "strong", ( index + 1 ) + ( entry.mode === "steer" ? " · 追加要求" : " · 排队" ) + ( entry.has_attachments ? " · 含附件" : "" ) ) );
+					const box = node( "textarea" );
+					box.value = entry.text;
+					box.setAttribute( "aria-label", "待发正文" );
+					body.append( box );
+					const buttons = node( "div", null, "library-actions" );
+					buttons.append( add( "保存", () => change( "edit", { text: box.value, expected_text: entry.text } ) ) );
+					if( index ) { buttons.append( add( "上移", () => change( "move", { position: index } ) ) ); }
+					buttons.append( add( "移除", () => change( "remove", {} ) ) );
+					if( modelSelected ) { buttons.append( add( "发送", async () => {
+						if( box.value !== entry.text ) { throw Error( "请先保存修改" ); }
+						if( id !== state.selected ) { await go( id ); }
+						if( state.selected !== id ) { return; }
+						closeLists();
+						queuedSessions.delete( id );
+						await sendMessage( { preventDefault() {} }, entry );
+					} ) ); }
+					body.append( buttons );
+				}
+			}
+		} catch( error ) {
+			if( !stale() ) { note.textContent = error.message; }
+		}
+	}
+	function init() {
+		const current = button( "⋯", () => actions( state.sessions.find( s => s.id === state.selected ), current ), "session-more" );
+		current.id = "current-actions";
+		current.setAttribute( "aria-label", "当前会话操作" );
+		document.querySelector( ".topbar" ).append( current );
+		const usage = el( "usage-dialog" );
+		el( "session-usage" ).onclick = () => {
+			hideMenu();
+			usage.hidden = !usage.hidden;
+			el( "session-usage" ).setAttribute( "aria-expanded", String( !usage.hidden ) );
+		};
+		usage.querySelector( ".close-dialog" ).onclick = hideUsage;
+		document.addEventListener( "pointerdown", event => {
+			if( !menu?.contains( event.target ) ) { hideMenu(); }
+			if( !usage.contains( event.target ) && !el( "session-usage" ).contains( event.target ) ) { hideUsage(); }
+		} );
+		document.addEventListener( "keydown", event => {
+			if( event.key === "Escape" && ( menu || !usage.hidden ) ) { event.preventDefault(); hideMenu(); hideUsage(); }
+		} );
+		const dialog = el( "session-action" );
+		dialog.querySelector( ".close-dialog" ).onclick = () => { if( !working || controller ) { controller?.abort(); dialog.close(); } };
+		dialog.oncancel = e => { if( working && !controller ) { e.preventDefault(); } else { controller?.abort(); } };
+		el( "library-close" ).onclick = () => el( "library" ).close();
+		el( "library" ).onclose = hideMenu;
+		el( "library-scope" ).onchange = libraryList;
+		let timer;
+		el( "library-query" ).oninput = () => {
+			generation++;
+			clearTimeout( timer );
+			timer = setTimeout( libraryList, 220 );
+		};
+		el( "batch-archive" ).onclick = () => batch( true );
+		el( "batch-restore" ).onclick = () => batch( false );
+		el( "library-import" ).onclick = () => el( "library-file" ).click();
+		el( "library-file" ).onchange = async event => {
+			await importFile( event.target.files[0] );
+			event.target.value = "";
+		};
+	}
+	return { init, heading, identity, editIdentity, readIdentity, row, library, hideUsage, branch };
+} )();

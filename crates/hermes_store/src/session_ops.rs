@@ -74,6 +74,40 @@ impl SqliteStore {
 		} ).await
 	}
 
+	// ND-Astralan · 列表只读元数据。恢复时同时匹配会话和版本，原记录与费用归属不变。
+	pub async fn revision_list( &self, id: SessionId ) -> Result< Value, AgentError > {
+		self.run( move |connection| {
+			if let Err( error ) = sessions::require_session( connection, id ) { return Err( error ); }
+			let sql = "SELECT id,created_at,reason,json_array_length(body) FROM session_revisions WHERE session_id=?1 ORDER BY created_at DESC";
+			let mut statement = match connection.prepare( sql ) { Ok( value ) => value, Err( error ) => return Err( db::failure( error ) ) };
+			let mut rows = match statement.query( [ id.to_string() ] ) { Ok( value ) => value, Err( error ) => return Err( db::failure( error ) ) };
+			let mut revisions = Vec::new();
+			loop {
+				let row = match rows.next() { Ok( Some( row ) ) => row, Ok( None ) => break, Err( error ) => return Err( db::failure( error ) ) };
+				let ( revision, time, reason, count ) = match ( row.get::< _, String >( 0 ), row.get::< _, i64 >( 1 ), row.get::< _, String >( 2 ), row.get::< _, i64 >( 3 ) ) {
+					( Ok( rev ), Ok( time ), Ok( reason ), Ok( count ) ) => ( rev, time, reason, count ),
+					_ => return Err( AgentError::Storage( "历史版本元数据损坏".into() ) ),
+				};
+				revisions.push( json!( { "id": revision, "created_at": time, "reason": reason, "message_count": count } ) );
+			}
+			Ok( json!( revisions ) )
+		} ).await
+	}
+
+	pub async fn restore_revision_copy( &self, id: SessionId, revision: uuid::Uuid, workspace: &str, title: &str ) -> Result< Session, AgentError > {
+		let result = self.run( move |connection| {
+			let sql = "SELECT body FROM session_revisions WHERE session_id=?1 AND id=?2";
+			match connection.query_row( sql, params![id.to_string(), revision.to_string()], |row| row.get::< _, String >( 0 ) ) {
+				Ok( raw ) => match serde_json::from_str::< Vec< Message > >( &raw ) {
+					Ok( messages ) => Ok( messages ), Err( _ ) => Err( AgentError::Storage( "无法读取历史版本".into() ) ),
+				},
+				Err( rusqlite::Error::QueryReturnedNoRows ) => Err( AgentError::NotFound( "未找到属于此会话的版本".into() ) ),
+				Err( error ) => Err( db::failure( error ) ),
+			}
+		} ).await;
+		match result { Ok( messages ) => self.import_session( workspace, title, messages ).await, Err( error ) => Err( error ) }
+	}
+
 	pub async fn session_revisions( &self, id: SessionId ) -> Result< Value, AgentError > {
 		self.run( move |connection| {
 			if let Err( error ) = sessions::require_session( connection, id ) { return Err( error ); }

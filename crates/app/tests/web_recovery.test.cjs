@@ -153,3 +153,27 @@ test( "cancelled turn leaves the saved queue pending without starting another re
 	stream.enqueue( new TextEncoder().encode( 'data: {"type":"cancelled"}\n\n' ) ); stream.close(); await pending;
 	assert.equal( listReads, 0 ); assert.equal( app.state.controller, null );
 } );
+
+test( "本轮排队不能触发旧消息自动发送", async () => {
+	const active = deferred();
+	let stream, drains = 0, reads = 0;
+	const app = application( async ( url, options ) => {
+		if( url.endsWith( "/turns" ) ) { return new Response( new ReadableStream( { start( controller ) { stream = controller; active.resolve(); } } ) ); }
+		if( url.endsWith( "/queue" ) && options.method === "POST" ) { return json( { id: "new" } ); }
+		if( url.endsWith( "/queue" ) ) { reads++; return json( [ { id: "old", text: "未确认" }, { id: "new", text: "本轮排队" } ] ); }
+		if( url.endsWith( "/run" ) ) { drains++; throw Error( "不应发送" ); }
+		if( url.endsWith( "/messages" ) ) { return json( { running: false, messages: [] } ); }
+		if( url === "/api/sessions" ) { return json( { sessions: app.state.sessions } ); }
+		throw Error( url );
+	} );
+	const pending = app.sendMessage( { preventDefault() {} } );
+	await active.promise;
+	app.elements.prompt.value = "本轮排队";
+	app.elements.prompt.dispatchEvent( new app.window.Event( "input" ) );
+	app.elements.queue.click();
+	stream.enqueue( new TextEncoder().encode( 'data: {"type":"completed","text":"done"}\n\n' ) );
+	stream.close();
+	await pending;
+	assert.equal( reads, 1 );
+	assert.equal( drains, 0 );
+} );

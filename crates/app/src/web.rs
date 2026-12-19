@@ -29,6 +29,7 @@ const INDEX: &str = include_str!( concat!( env!( "OUT_DIR" ), "/index.html" ) );
 const CSS: &str = include_str!( concat!( env!( "OUT_DIR" ), "/app.css" ) );
 const JAVASCRIPT: &str = include_str!( concat!( env!( "OUT_DIR" ), "/app.js" ) );
 const MODEL_PICKER: &str = include_str!( concat!( env!( "OUT_DIR" ), "/model-picker.js" ) );
+const PERSONAL_UI: &str = include_str!( concat!( env!( "OUT_DIR" ), "/personal-ui.js" ) );
 const WORKBENCH_JS: &str = include_str!( concat!( env!( "OUT_DIR" ), "/workbench.js" ) );
 const WORKBENCH_CSS: &str = include_str!( concat!( env!( "OUT_DIR" ), "/workbench.css" ) );
 const MARKDOWN: &str = include_str!( concat!( env!( "OUT_DIR" ), "/markdown.js" ) );
@@ -196,6 +197,7 @@ pub async fn serve( engine: Arc< Engine >, store: Arc< SqliteStore >, mode: Mode
 
 fn chat_routes( state: Arc< ChatState > ) -> Router {
 	let mut app = Router::new()
+		.route( "/personal-ui.js", get( || async { ( [ ( header::CONTENT_TYPE, "text/javascript; charset=utf-8" ) ], PERSONAL_UI ) } ) )
 		.route( "/app.css", get( || async { ( [ ( header::CONTENT_TYPE, "text/css; charset=utf-8" ) ], CSS ) } ) )
 		.route( "/model-picker.js", get( || async { ( [ ( header::CONTENT_TYPE, "text/javascript; charset=utf-8" ) ], MODEL_PICKER ) } ) )
 		.route( "/app.js", get( || async { ( [ ( header::CONTENT_TYPE, "text/javascript; charset=utf-8" ) ], JAVASCRIPT ) } ) )
@@ -205,6 +207,20 @@ fn chat_routes( state: Arc< ChatState > ) -> Router {
 		.route( "/markdown-it.js", get( || async { ( [ ( header::CONTENT_TYPE, "text/javascript; charset=utf-8" ) ], MARKDOWN_IT ) } ) )
 		.route( "/markdown-it.LICENSE", get( || async { ( [ ( header::CONTENT_TYPE, "text/plain; charset=utf-8" ) ], MARKDOWN_IT_LICENSE ) } ) )
 		.route( "/api/status", get( status ) )
+		// 两个入口共享会话能力。需要完整外部服务的接口仍在 routes 中注册。
+		.route( "/api/sessions/import", post( import_session ).layer( DefaultBodyLimit::max( 65 * 1024 * 1024 ) ) )
+		.route( "/api/sessions/search", post( search_sessions ) )
+		.route( "/api/sessions/{id}/notifications", get( notifications ) )
+		.route( "/api/sessions/{id}/context", get( inspect_context ) )
+		.route( "/api/sessions/{id}/compact", post( compact_context ) )
+		.route( "/api/sessions/{id}/undo", post( undo_session ) )
+		.route( "/api/sessions/{id}/revisions", get( session_revisions ) )
+		.route( "/api/sessions/{id}/queue", get( queue_list ).post( queue_add ) )
+		.route( "/api/sessions/{id}/queue/clear", post( queue_clear ) )
+		.route( "/api/sessions/{id}/queue/{entry}/edit", post( queue_edit ) )
+		.route( "/api/sessions/{id}/queue/{entry}/move", post( queue_move ) )
+		.route( "/api/sessions/{id}/queue/{entry}/remove", post( queue_remove ) )
+		.route( "/api/sessions/{id}/queue/{entry}/run", post( run_queued ) )
 		.route( "/api/sessions", get( list_sessions ).post( create_session ) )
 		.route( "/api/sessions/{id}/messages", get( messages ) )
 		.route( "/api/sessions/{id}/turns", post( run_turn ) )
@@ -217,6 +233,7 @@ fn chat_routes( state: Arc< ChatState > ) -> Router {
 		.route( "/api/sessions/{id}/close", post( close_session ) );
 	if state.personal.is_some() {
 		app = app.route( "/api/sessions/{id}/select", post( select_session ) )
+			.route( "/api/sessions/{id}/revisions/{revision}/restore", post( restore_revision ) )
 			.route( "/api/personal/preferences", post( save_preferences ) )
 			.route( "/api/personal/probe", post( probe_model ) )
 			.route( "/api/personal/providers", get( personal_models::providers ) )
@@ -233,30 +250,17 @@ fn chat_routes( state: Arc< ChatState > ) -> Router {
 fn routes( state: Arc< WebState >, policy: RequestPolicy ) -> Router {
 	let chat = chat_routes( state.chat.clone() );
 	let extra = Router::new()
-		.route( "/api/sessions/import", post( import_session ).layer( DefaultBodyLimit::max( 65 * 1024 * 1024 ) ) )
-		.route( "/api/sessions/search", post( search_sessions ) )
-		.route( "/api/sessions/{id}/notifications", get( notifications ) )
 		.route( "/api/interactions", get( pending_interactions ) )
 		.route( "/api/sessions/{id}/interactions/{request}", post( reply_interaction ) )
 		.route( "/api/context-sources", get( context_sources ) )
 		.route( "/api/tools", get( tool_catalog ) )
 		.route( "/api/sessions/{id}/tool", post( operator_tool ) )
-		.route( "/api/sessions/{id}/context", get( inspect_context ) )
-		.route( "/api/sessions/{id}/compact", post( compact_context ) )
 		.route( "/api/sessions/{id}/todos", get( todos ) )
-		.route( "/api/sessions/{id}/undo", post( undo_session ) )
-		.route( "/api/sessions/{id}/revisions", get( session_revisions ) )
-		.route( "/api/sessions/{id}/queue", get( queue_list ).post( queue_add ) )
 		.route( "/api/profiles", get( profile_list ).post( profile_action ) )
 		.route( "/api/snapshots", post( snapshot_action ) )
 		.route( "/api/backups", post( backup_action ) )
 		.route( "/api/worktrees", post( worktree_action ) )
 		.route( "/api/sessions/{id}/checkpoints", get( checkpoints_list ).post( checkpoint_restore ) )
-		.route( "/api/sessions/{id}/queue/clear", post( queue_clear ) )
-		.route( "/api/sessions/{id}/queue/{entry}/edit", post( queue_edit ) )
-		.route( "/api/sessions/{id}/queue/{entry}/move", post( queue_move ) )
-		.route( "/api/sessions/{id}/queue/{entry}/remove", post( queue_remove ) )
-		.route( "/api/sessions/{id}/queue/{entry}/run", post( run_queued ) )
 		.route( "/api/settings", get( settings_read ).post( settings_save ) )
 		.route( "/api/providers", get( provider_presets ) )
 		.route( "/api/models", get( models ) )
@@ -315,11 +319,24 @@ async fn status( State( state ): State< Arc< ChatState > > ) -> Json< serde_json
 	Json( json!( { "profile": state.profile_name, "selected": selected, "personal": personal, "model": model, "workspace": state.workspace, "active_sessions": state.active.lock().await.keys().collect::< Vec< _ > >(), "shutting_down": state.shutdown.is_cancelled() } ) )
 }
 
-async fn save_preferences( State( state ): State< Arc< ChatState > >, Json( next ): Json< crate::personal::Preferences > ) -> Result< StatusCode, ApiError > {
+async fn save_preferences( State( state ): State< Arc< ChatState > >, headers: HeaderMap, Json( next ): Json< crate::personal::Preferences > ) -> Result< Response, ApiError > {
 	let Some( settings ) = &state.personal else { return Err( ApiError( AgentError::NotFound( "个人档案".into() ) ) ); };
-	match settings.lock().await.update_preferences( next ) {
-		Ok( () ) => Ok( StatusCode::NO_CONTENT ), Err( error ) => Err( ApiError( error ) ),
+	if let Err( error ) = next.identity.validate() { return Err( ApiError( error ) ); }
+	// 锁顺序和切换模型、发送消息一致。旧页面不能把先前的称呼重新发给新服务。
+	let active = state.active.lock().await;
+	let mut saved = settings.lock().await;
+	if !matches!( client_revision( &headers ), Ok( revision ) if revision == saved.revision ) {
+		return Err( ApiError( AgentError::Busy( "其他窗口已更新配置，请刷新后重试".into() ) ) );
 	}
+	let prompt = next.identity.prompt();
+	if prompt != saved.preferences.identity.prompt() {
+		if !active.is_empty() { return Err( ApiError( AgentError::Busy( "请等当前回复完成后再修改发送给模型的称呼".into() ) ) ); }
+		let context = hermes_runtime::extensions::Hints::load( &saved.root, &prompt );
+		if let Err( error ) = state.engine.replace_context( Arc::new( context ), || saved.update_preferences( next ) ) { return Err( ApiError( error ) ); }
+		saved.revision = Some( Uuid::new_v4() );
+	} else if let Err( error ) = saved.update_preferences( next ) { return Err( ApiError( error ) ); }
+	let revision = match saved.revision { Some( id ) => id.to_string(), None => String::new() };
+	Ok( ( StatusCode::NO_CONTENT, [ ( "x-aiws-revision", revision ) ] ).into_response() )
 }
 
 // 只检测已绑定的本机地址。浏览器不传入 URL，探测不生成消息或改变当前模型。
@@ -373,7 +390,7 @@ async fn close_session( State( state ): State< Arc< ChatState > >, Path( id ): P
 	match state.engine.close_session( id, hermes_core::SessionEndReason::Close ).await { Ok( () ) => Ok( Json( json!( { "closed": id } ) ) ), Err( error ) => Err( ApiError( error ) ) }
 }
 
-async fn notifications( State( state ): State< Arc< WebState > >, Path( id ): Path< SessionId > ) -> Result< Json< serde_json::Value >, ApiError > {
+async fn notifications( State( state ): State< Arc< ChatState > >, Path( id ): Path< SessionId > ) -> Result< Json< serde_json::Value >, ApiError > {
 	if let Err( error ) = state.store.load_messages( id ).await { return Err( ApiError( error ) ); }
 	match state.engine.notifications( id ).await { Ok( notifications ) => Ok( Json( json!( { "notifications": notifications } ) ) ), Err( error ) => Err( ApiError( error ) ) }
 }
@@ -386,7 +403,7 @@ async fn context_sources( State( state ): State< Arc< WebState > > ) -> Result< 
 
 async fn tool_catalog( State( state ): State< Arc< WebState > > ) -> Json< serde_json::Value > { Json( json!( state.engine.tool_specifications() ) ) }
 
-async fn inspect_context( State( state ): State< Arc< WebState > >, Path( id ): Path< SessionId > ) -> Result< Json< serde_json::Value >, ApiError > { match state.engine.inspect_context( id ).await { Ok( context ) => Ok( Json( context ) ), Err( error ) => Err( ApiError( error ) ) } }
+async fn inspect_context( State( state ): State< Arc< ChatState > >, Path( id ): Path< SessionId > ) -> Result< Json< serde_json::Value >, ApiError > { match state.engine.inspect_context( id ).await { Ok( context ) => Ok( Json( context ) ), Err( error ) => Err( ApiError( error ) ) } }
 
 async fn todos( State( state ): State< Arc< WebState > >, Path( id ): Path< SessionId > ) -> Result< Json< serde_json::Value >, ApiError > { match state.store.session_todos( id, None ).await { Ok( todos ) => Ok( Json( todos ) ), Err( error ) => Err( ApiError( error ) ) } }
 
@@ -400,34 +417,58 @@ struct SearchRequest { query: String, limit: Option< usize > }
 #[ serde( deny_unknown_fields ) ]
 struct ImportRequest { archive: serde_json::Value, title: Option< String > }
 
-async fn undo_session( State( state ): State< Arc< WebState > >, Path( id ): Path< SessionId >, Json( request ): Json< UndoRequest > ) -> Result< Json< serde_json::Value >, ApiError > {
+async fn undo_session( State( state ): State< Arc< ChatState > >, Path( id ): Path< SessionId >, Json( request ): Json< UndoRequest > ) -> Result< Json< serde_json::Value >, ApiError > {
 	let active = state.active.lock().await;
 	if active.contains_key( &id ) { return Err( ApiError( AgentError::Busy( "会话正在运行，不能撤销".into() ) ) ); }
-	match state.store.undo_session( id, request.turns ).await { Ok( value ) => Ok( Json( value ) ), Err( error ) => Err( ApiError( error ) ) }
+	let mut value = match state.store.undo_session( id, request.turns ).await { Ok( value ) => value, Err( error ) => return Err( ApiError( error ) ) };
+	// 个人版从版本库恢复副本，不把撤回的正文和附件再传给页面。
+	if state.personal.is_some() && let Some( result ) = value.as_object_mut() {
+		result.remove( "input" );
+		result.remove( "prompt" );
+	}
+	Ok( Json( value ) )
 }
-async fn session_revisions( State( state ): State< Arc< WebState > >, Path( id ): Path< SessionId > ) -> Result< Json< serde_json::Value >, ApiError > { match state.store.session_revisions( id ).await { Ok( value ) => Ok( Json( value ) ), Err( error ) => Err( ApiError( error ) ) } }
-async fn search_sessions( State( state ): State< Arc< WebState > >, Json( request ): Json< SearchRequest > ) -> Result< Json< serde_json::Value >, ApiError > { match state.store.search_sessions( &request.query, match request.limit { Some( value ) => value, None => 50 } ).await { Ok( value ) => Ok( Json( value ) ), Err( error ) => Err( ApiError( error ) ) } }
-async fn import_session( State( state ): State< Arc< WebState > >, Json( request ): Json< ImportRequest > ) -> Result< Json< serde_json::Value >, ApiError > {
+async fn session_revisions( State( state ): State< Arc< ChatState > >, Path( id ): Path< SessionId > ) -> Result< Json< serde_json::Value >, ApiError > {
+	let result = if state.personal.is_some() { state.store.revision_list( id ).await } else { state.store.session_revisions( id ).await };
+	match result { Ok( value ) => Ok( Json( value ) ), Err( error ) => Err( ApiError( error ) ) }
+}
+
+async fn restore_revision( State( state ): State< Arc< ChatState > >, Path( ( id, revision ) ): Path< ( SessionId, Uuid ) >, Json( request ): Json< RenameRequest > ) -> Result< Json< serde_json::Value >, ApiError > {
+	match state.store.restore_revision_copy( id, revision, &state.workspace, &request.title ).await {
+		Ok( session ) => Ok( Json( json!( session ) ) ), Err( error ) => Err( ApiError( error ) ),
+	}
+}
+async fn search_sessions( State( state ): State< Arc< ChatState > >, Json( request ): Json< SearchRequest > ) -> Result< Json< serde_json::Value >, ApiError > { match state.store.search_sessions( &request.query, match request.limit { Some( value ) => value, None => 50 } ).await { Ok( value ) => Ok( Json( value ) ), Err( error ) => Err( ApiError( error ) ) } }
+async fn import_session( State( state ): State< Arc< ChatState > >, Json( request ): Json< ImportRequest > ) -> Result< Json< serde_json::Value >, ApiError > {
 	if state.shutdown.is_cancelled() { return Err( ApiError( AgentError::Busy( "服务正在关闭".into() ) ) ); }
 	if request.archive[ "format" ] != "hermes-rust-session-v1" { return Err( ApiError( AgentError::InvalidInput( "不是Hermes Rust会话导出文件".into() ) ) ); }
 	let title = match request.title { Some( title ) => title, None => match request.archive[ "session" ][ "title" ].as_str() { Some( title ) => title.to_owned(), None => "导入会话".into() } };
-	let messages = match serde_json::from_value( request.archive[ "messages" ].clone() ) { Ok( value ) => value, Err( _ ) => return Err( ApiError( AgentError::InvalidInput( "会话导出的messages结构无效".into() ) ) ) };
+	let messages: Vec< hermes_core::Message > = match serde_json::from_value( request.archive[ "messages" ].clone() ) { Ok( value ) => value, Err( _ ) => return Err( ApiError( AgentError::InvalidInput( "会话导出的messages结构无效".into() ) ) ) };
+	// 导入的原文不会取得当前档案的系统提示权限。
+	if state.personal.is_some() && messages.iter().any( |m| matches!( m, hermes_core::Message::System { .. } ) ) {
+		return Err( ApiError( AgentError::InvalidInput( "文件包含系统消息，未导入。请选择个人版导出的会话。".into() ) ) );
+	}
 	match state.store.import_session( &state.workspace, &title, messages ).await { Ok( value ) => Ok( Json( json!( value ) ) ), Err( error ) => Err( ApiError( error ) ) }
 }
 
 #[ derive( Deserialize ) ]
 #[ serde( deny_unknown_fields ) ]
 struct QueueRequest { text: String, #[ serde( default ) ] attachments: Vec< InputAttachment >, mode: hermes_store::QueuedInputMode }
-async fn queue_add( State( state ): State< Arc< WebState > >, Path( id ): Path< SessionId >, Json( request ): Json< QueueRequest > ) -> Result< Json< serde_json::Value >, ApiError > {
+async fn queue_add( State( state ): State< Arc< ChatState > >, Path( id ): Path< SessionId >, headers: HeaderMap, Json( request ): Json< QueueRequest > ) -> Result< Json< serde_json::Value >, ApiError > {
 	if state.shutdown.is_cancelled() { return Err( ApiError( AgentError::Busy( "服务正在关闭".into() ) ) ); }
 	if let Err( error ) = state.engine.validate_input( &request.text, &request.attachments ) { return Err( ApiError( error ) ); }
-	if state.personal.is_some() && !request.attachments.is_empty() { return Err( ApiError( AgentError::InvalidInput( "个人版暂时只接受文本".into() ) ) ); }
 	if let Err( error ) = crate::attachments::validate_size( &request.attachments ) { return Err( ApiError( error ) ); }
+	// 追加要求可能被运行中的回合直接读取。保持与切换服务相同的锁顺序和版本检查。
+	let _active = state.active.lock().await;
+	let revision = match client_revision( &headers ) { Ok( value ) => value, Err( error ) => return Err( error ) };
+	if let Some( settings ) = &state.personal && settings.lock().await.revision != revision {
+		return Err( ApiError( AgentError::Busy( "配置已变化，请刷新后再加入队列".into() ) ) );
+	}
 	let message = if request.attachments.is_empty() { hermes_core::Message::User { content: request.text } } else { hermes_core::Message::UserRich { content: request.text, attachments: request.attachments } };
 	match state.store.queue_add( id, message, request.mode ).await { Ok( value ) => Ok( Json( value ) ), Err( error ) => Err( ApiError( error ) ) }
 }
-async fn queue_list( State( state ): State< Arc< WebState > >, Path( id ): Path< SessionId > ) -> Result< Json< serde_json::Value >, ApiError > { match state.store.queue_list( id ).await { Ok( value ) => Ok( Json( value ) ), Err( error ) => Err( ApiError( error ) ) } }
-async fn queue_remove( State( state ): State< Arc< WebState > >, Path( ( id, entry ) ): Path< ( SessionId, String ) > ) -> Result< Json< serde_json::Value >, ApiError > { match state.store.queue_remove( id, &entry ).await { Ok( value ) => Ok( Json( value ) ), Err( error ) => Err( ApiError( error ) ) } }
+async fn queue_list( State( state ): State< Arc< ChatState > >, Path( id ): Path< SessionId > ) -> Result< Json< serde_json::Value >, ApiError > { match state.store.queue_list( id ).await { Ok( value ) => Ok( Json( value ) ), Err( error ) => Err( ApiError( error ) ) } }
+async fn queue_remove( State( state ): State< Arc< ChatState > >, Path( ( id, entry ) ): Path< ( SessionId, String ) > ) -> Result< Json< serde_json::Value >, ApiError > { match state.store.queue_remove( id, &entry ).await { Ok( value ) => Ok( Json( value ) ), Err( error ) => Err( ApiError( error ) ) } }
 #[ derive( Deserialize ) ]
 #[ serde( deny_unknown_fields ) ]
 struct QueueEditRequest { text: String, expected_text: String }
@@ -468,22 +509,42 @@ async fn checkpoint_restore( State( state ): State< Arc< WebState > >, Path( id 
 	let checkpoints = match hermes_runtime::FileCheckpoints::open( &state.home, std::path::Path::new( &state.workspace ) ) { Ok( value ) => value, Err( error ) => return Err( ApiError( error ) ) };
 	let result = match request.action { CheckpointAction::Restore => checkpoints.restore( id, &request.checkpoint, request.force ).await, CheckpointAction::Archive => checkpoints.set_archived( id, &request.checkpoint, true ), CheckpointAction::Unarchive => checkpoints.set_archived( id, &request.checkpoint, false ) }; match result { Ok( value ) => Ok( Json( value ) ), Err( error ) => Err( ApiError( error ) ) }
 }
-async fn queue_edit( State( state ): State< Arc< WebState > >, Path( ( id, entry ) ): Path< ( SessionId, String ) >, Json( request ): Json< QueueEditRequest > ) -> Result< Json< serde_json::Value >, ApiError > {
+async fn queue_edit( State( state ): State< Arc< ChatState > >, Path( ( id, entry ) ): Path< ( SessionId, String ) >, headers: HeaderMap, Json( request ): Json< QueueEditRequest > ) -> Result< Json< serde_json::Value >, ApiError > {
+	// 离线也可以整理待发正文。存储层核对旧文本和长度，发送时再校验模型的附件能力。
+	if let Some( settings ) = &state.personal {
+		let _active = state.active.lock().await;
+		let revision = match client_revision( &headers ) { Ok( value ) => value, Err( error ) => return Err( error ) };
+		if settings.lock().await.revision != revision {
+			return Err( ApiError( AgentError::Busy( "配置已变化，请刷新后再编辑待发消息".into() ) ) );
+		}
+		return match state.store.queue_edit( id, &entry, &request.text, &request.expected_text ).await { Ok( value ) => Ok( Json( value ) ), Err( error ) => Err( ApiError( error ) ) };
+	}
 	let input = match state.store.queued_input( id, &entry ).await { Ok( value ) => value, Err( error ) => return Err( ApiError( error ) ) };
 	let attachments = match &input { hermes_core::Message::UserRich { attachments, .. } => attachments.as_slice(), _ => &[] };
 	if let Err( error ) = state.engine.validate_input( &request.text, attachments ) { return Err( ApiError( error ) ); }
 	match state.store.queue_edit( id, &entry, &request.text, &request.expected_text ).await { Ok( value ) => Ok( Json( value ) ), Err( error ) => Err( ApiError( error ) ) }
 }
-async fn queue_move( State( state ): State< Arc< WebState > >, Path( ( id, entry ) ): Path< ( SessionId, String ) >, Json( request ): Json< QueueMoveRequest > ) -> Result< Json< serde_json::Value >, ApiError > { match state.store.queue_move( id, &entry, request.position ).await { Ok( value ) => Ok( Json( value ) ), Err( error ) => Err( ApiError( error ) ) } }
-async fn queue_clear( State( state ): State< Arc< WebState > >, Path( id ): Path< SessionId > ) -> Result< Json< serde_json::Value >, ApiError > { match state.store.queue_clear( id ).await { Ok( value ) => Ok( Json( value ) ), Err( error ) => Err( ApiError( error ) ) } }
+async fn queue_move( State( state ): State< Arc< ChatState > >, Path( ( id, entry ) ): Path< ( SessionId, String ) >, Json( request ): Json< QueueMoveRequest > ) -> Result< Json< serde_json::Value >, ApiError > { match state.store.queue_move( id, &entry, request.position ).await { Ok( value ) => Ok( Json( value ) ), Err( error ) => Err( ApiError( error ) ) } }
+async fn queue_clear( State( state ): State< Arc< ChatState > >, Path( id ): Path< SessionId > ) -> Result< Json< serde_json::Value >, ApiError > { match state.store.queue_clear( id ).await { Ok( value ) => Ok( Json( value ) ), Err( error ) => Err( ApiError( error ) ) } }
 
-async fn run_queued( State( state ): State< Arc< WebState > >, Path( ( id, entry ) ): Path< ( SessionId, String ) > ) -> Result< Response, ApiError > {
+fn client_revision( headers: &HeaderMap ) -> Result< Option< Uuid >, ApiError > {
+	match header_text( headers, "x-aiws-revision" ) {
+		None => Ok( None ),
+		Some( raw ) => match Uuid::parse_str( raw ) {
+			Ok( value ) => Ok( Some( value ) ),
+			Err( _ ) => Err( ApiError( AgentError::InvalidInput( "配置版本无效".into() ) ) ),
+		},
+	}
+}
+
+async fn run_queued( State( state ): State< Arc< ChatState > >, Path( ( id, entry ) ): Path< ( SessionId, String ) >, headers: HeaderMap ) -> Result< Response, ApiError > {
+	let revision = match client_revision( &headers ) { Ok( value ) => value, Err( error ) => return Err( error ) };
 	let input = match state.store.queued_input( id, &entry ).await { Ok( value ) => value, Err( error ) => return Err( ApiError( error ) ) };
 	let ( text, attachments ) = match &input { hermes_core::Message::User { content } => ( content.as_str(), &[] as &[ InputAttachment ] ), hermes_core::Message::UserRich { content, attachments } => ( content.as_str(), attachments.as_slice() ), _ => return Err( ApiError( AgentError::InvalidInput( "队列消息不是用户输入".into() ) ) ) };
 	if let Err( error ) = state.engine.validate_input( text, attachments ) { return Err( ApiError( error ) ); }
-	spawn_turn( state.chat.clone(), id, PendingInput::Queue( entry ) ).await
+	spawn_turn( state, id, PendingInput::Queue( entry, revision ) ).await
 }
-enum PendingInput { Direct( TurnRequest ), Queue( String ) }
+enum PendingInput { Direct( TurnRequest ), Queue( String, Option< Uuid > ) }
 
 async fn provider_presets() -> Json< serde_json::Value > { Json( hermes_runtime::SettingsService::presets() ) }
 async fn settings_read( State( state ): State< Arc< WebState > > ) -> Result< Json< serde_json::Value >, ApiError > { match hermes_runtime::SettingsService::new( state.home.clone() ).read() { Ok( settings ) => Ok( Json( settings ) ), Err( error ) => Err( ApiError( error ) ) } }
@@ -517,19 +578,25 @@ struct OperatorRequest { name: String, arguments: serde_json::Value }
 
 async fn operator_tool( State( state ): State< Arc< WebState > >, Path( id ): Path< SessionId >, Json( request ): Json< OperatorRequest > ) -> Result< Json< serde_json::Value >, ApiError > {
 	if !state.engine.tool_specifications().iter().any( |tool| tool.name == request.name ) { return Err( ApiError( AgentError::NotFound( "工具未启用".into() ) ) ); }
-	manual_operation( state, id, Some( hermes_core::ToolCall { id: Uuid::new_v4().to_string(), name: request.name, arguments: request.arguments } ) ).await
+	manual_operation( state.chat.clone(), id, None, Some( hermes_core::ToolCall { id: Uuid::new_v4().to_string(), name: request.name, arguments: request.arguments } ) ).await
 }
 
-async fn compact_context( State( state ): State< Arc< WebState > >, Path( id ): Path< SessionId > ) -> Result< Json< serde_json::Value >, ApiError > { manual_operation( state, id, None ).await }
+async fn compact_context( State( state ): State< Arc< ChatState > >, Path( id ): Path< SessionId >, headers: HeaderMap ) -> Result< Json< serde_json::Value >, ApiError > {
+	let revision = match client_revision( &headers ) { Ok( value ) => value, Err( error ) => return Err( error ) };
+	manual_operation( state, id, revision, None ).await
+}
 
 struct CancelOnDrop( CancellationToken );
 impl Drop for CancelOnDrop { fn drop( &mut self ) { self.0.cancel(); } }
 
-async fn manual_operation( state: Arc< WebState >, session: SessionId, call: Option< hermes_core::ToolCall > ) -> Result< Json< serde_json::Value >, ApiError > {
+async fn manual_operation( state: Arc< ChatState >, session: SessionId, revision: Option< Uuid >, call: Option< hermes_core::ToolCall > ) -> Result< Json< serde_json::Value >, ApiError > {
 	if state.shutdown.is_cancelled() { return Err( ApiError( AgentError::Busy( "服务正在关闭".into() ) ) ); }
 	let cancel = state.shutdown.child_token(); let identity = Uuid::new_v4();
 	{
 		let mut active = state.active.lock().await;
+		if let Some( settings ) = &state.personal && settings.lock().await.revision != revision {
+			return Err( ApiError( AgentError::Busy( "配置已变化，请刷新后再压缩".into() ) ) );
+		}
 		if active.contains_key( &session ) { return Err( ApiError( AgentError::Busy( "会话仍在运行".into() ) ) ); }
 		active.insert( session, ActiveTurn { identity, cancel: cancel.clone() } );
 	}
@@ -615,7 +682,6 @@ fn display_messages( messages: Vec< hermes_core::Message > ) -> Vec< serde_json:
 
 async fn run_turn( State( state ): State< Arc< ChatState > >, Path( id ): Path< SessionId >, Json( request ): Json< TurnRequest > ) -> Result< impl IntoResponse, ApiError > {
 	if request.text.trim().is_empty() && request.attachments.is_empty() { return Err( ApiError( AgentError::InvalidInput( "提问和附件不能同时为空".into() ) ) ); }
-	if state.personal.is_some() && !request.attachments.is_empty() { return Err( ApiError( AgentError::InvalidInput( "个人版暂时只接受文本".into() ) ) ); }
 	if let Err( error ) = crate::attachments::validate_size( &request.attachments ) { return Err( ApiError( error ) ); }
 	if let Err( error ) = state.engine.validate_input( &request.text, &request.attachments ) { return Err( ApiError( error ) ); }
 	spawn_turn( state, id, PendingInput::Direct( request ) ).await
@@ -630,9 +696,9 @@ async fn spawn_turn( state: Arc< ChatState >, id: SessionId, input: PendingInput
 		let mut active = state.active.lock().await;
 		if active.contains_key( &id ) { return Err( ApiError( AgentError::Busy( "此会话正在运行，请先停止或等待完成".into() ) ) ); }
 		// 和切换服务使用同一把锁，检查与登记回合之间不能更换投递地址。
-		if let ( Some( settings ), PendingInput::Direct( request ) ) = ( &state.personal, &input )
-			&& settings.lock().await.revision != request.revision {
-			return Err( ApiError( AgentError::Busy( "模型已在另一页面切换，请刷新后确认再发送".into() ) ) );
+		let revision = match &input { PendingInput::Direct( request ) => request.revision, PendingInput::Queue( _, revision ) => *revision };
+		if let Some( settings ) = &state.personal && settings.lock().await.revision != revision {
+			return Err( ApiError( AgentError::Busy( "模型或称呼已在另一页面更新，请刷新后确认再发送".into() ) ) );
 		}
 		active.insert( id, ActiveTurn { identity, cancel: cancel.clone() } );
 	}
@@ -640,7 +706,7 @@ async fn spawn_turn( state: Arc< ChatState >, id: SessionId, input: PendingInput
 	let task_state = state.clone();
 	let task_cancel = cancel.clone();
 	state.tasks.spawn( async move {
-		let result = match input { PendingInput::Direct( request ) => task_state.engine.run_rich_turn( id, &request.text, &request.attachments, sender, task_cancel ).await, PendingInput::Queue( entry ) => task_state.engine.run_queued_turn( id, &entry, sender, task_cancel ).await };
+		let result = match input { PendingInput::Direct( request ) => task_state.engine.run_rich_turn( id, &request.text, &request.attachments, sender, task_cancel ).await, PendingInput::Queue( entry, _ ) => task_state.engine.run_queued_turn( id, &entry, sender, task_cancel ).await };
 		if let Err( error ) = result && !matches!( error, AgentError::Cancelled ) { eprintln!( "会话 {id}：{error}" ); }
 		let mut active = task_state.active.lock().await;
 		if matches!( active.get( &id ), Some( turn ) if turn.identity == identity ) { active.remove( &id ); }
@@ -926,6 +992,45 @@ mod tests {
 			assert!( matches!( client.get( format!( "{base}/api/{route}" ) ).send().await, Ok( response ) if response.status() == StatusCode::NOT_FOUND ) );
 		}
 		let url = format!( "{base}/api/sessions" );
+		// 不联系外部模型，直接核对便携路由、库中的原文和版本所属会话。
+		async fn read_json( request: reqwest::RequestBuilder ) -> serde_json::Value {
+			let Ok( response ) = request.send().await else { panic!( "请求失败" ) };
+			assert!( response.status().is_success(), "{} {}", response.status(), response.url() );
+			match response.json().await { Ok( data ) => data, Err( error ) => panic!( "{error}" ) }
+		}
+		let archive = json!( { "format": "hermes-rust-session-v1", "session": { "title": "导入副本" },
+			"messages": [ { "role": "user", "content": "全文搜寻测试" }, { "role": "assistant", "content": "收到", "tool_calls": [] } ] } );
+		let item = read_json( client.post( format!( "{url}/import" ) ).json( &json!( { "archive": archive } ) ) ).await;
+		let Some( id ) = item[ "id" ].as_str() else { panic!( "导入失败" ) };
+		let results = read_json( client.post( format!( "{url}/search" ) ).json( &json!( { "query": "全文搜寻" } ) ) ).await;
+		assert_eq!( results[ 0 ][ "id" ], id );
+		let context = read_json( client.get( format!( "{url}/{id}/context" ) ) ).await;
+		assert_eq!( context[ "messages" ], 2 );
+		let undone = read_json( client.post( format!( "{url}/{id}/undo" ) ).json( &json!( { "turns": 1 } ) ) ).await;
+		assert_eq!( undone[ "remaining_messages" ], 0 );
+		assert!( undone.get( "input" ).is_none() && undone.get( "prompt" ).is_none() );
+		let versions = read_json( client.get( format!( "{url}/{id}/revisions" ) ) ).await;
+		assert!( versions[ 0 ][ "message_count" ] == 2 && versions[ 0 ].get( "messages" ).is_none() );
+		let Some( rev ) = versions[ 0 ][ "id" ].as_str() else { panic!( "版本丢失" ) };
+		let restore = |source: &str| client.post( format!( "{url}/{source}/revisions/{rev}/restore" ) ).json( &json!( { "title": "恢复副本" } ) );
+		assert!( matches!( restore( &first.id.to_string() ).send().await, Ok( r ) if r.status() == StatusCode::NOT_FOUND ) );
+		let restored = read_json( restore( id ) ).await;
+		let Some( copy ) = restored[ "id" ].as_str() else { panic!( "恢复失败" ) };
+		assert_ne!( copy, id );
+		assert_eq!( read_json( client.get( format!( "{url}/{copy}/messages" ) ) ).await[ "messages" ], archive[ "messages" ] );
+		assert_eq!( read_json( client.get( format!( "{url}/{id}/messages" ) ) ).await[ "messages" ], json!( [] ) );
+		let queue = format!( "{url}/{id}/queue" );
+		let rejected = client.post( &queue ).header( "x-aiws-revision", Uuid::new_v4().to_string() ).json( &json!( { "text": "旧页面", "mode": "steer" } ) ).send().await;
+		assert!( matches!( rejected, Ok( response ) if response.status() == StatusCode::CONFLICT ) );
+		read_json( client.post( &queue ).json( &json!( { "text": "先别发送", "mode": "queue" } ) ) ).await;
+		let list = read_json( client.get( &queue ) ).await;
+		let Some( entry ) = list[ 0 ][ "id" ].as_str() else { panic!( "未加入队列" ) };
+		let stale = client.post( format!( "{queue}/{entry}/run" ) ).header( "x-aiws-revision", Uuid::new_v4().to_string() ).json( &json!( {} ) ).send().await;
+		assert!( matches!( stale, Ok( response ) if response.status() == StatusCode::CONFLICT ) );
+		assert_eq!( read_json( client.get( &queue ) ).await[ 0 ][ "text" ], "先别发送" );
+		let edit = client.post( format!( "{queue}/{entry}/edit" ) ).json( &json!( { "text": "校订后仍待发", "expected_text": "先别发送" } ) );
+		assert_eq!( read_json( edit ).await[ "updated" ], true );
+		assert_eq!( read_json( client.get( &queue ) ).await[ 0 ][ "text" ], "校订后仍待发" );
 		assert!( matches!( client.post( &url ).json( &json!( { "title": "网页会话" } ) ).send().await, Ok( response ) if response.status() == StatusCode::CREATED ) );
 		let Ok( saved ) = std::fs::read( folder.join( "personal.json" ) ) else { panic!( "交互位置" ) };
 		assert!( matches!( client.get( format!( "{url}/{}/messages", first.id ) ).send().await, Ok( response ) if response.status().is_success() ) );

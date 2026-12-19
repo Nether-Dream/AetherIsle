@@ -42,8 +42,9 @@ async function startPage( override = {}, handler = () => {} ) {
 		throw Error( url );
 	};
 	const ctx = vm.createContext( { document, window, HTMLElement: window.HTMLElement, Event: window.Event, fetch, AbortController,
-		JSON, Intl, Date, URL, setTimeout, history: { replaceState() {} }, location: { hash: "", pathname: "/", search: "" } } );
+		JSON, Intl, Date, URL, setTimeout, clearTimeout, history: { replaceState() {} }, location: { hash: "", pathname: "/", search: "" } } );
 	vm.runInContext( load( "model-picker.js" ), ctx );
+	vm.runInContext( load( "personal-ui.js" ), ctx );
 	const result = vm.runInContext( load( "app.js" ).split( "\nstart();" )[0] + "\n({ start, selectSession, state, elements });", ctx );
 	await result.start();
 	assert.equal( result.state.ready, true, result.elements.notice.textContent );
@@ -86,8 +87,14 @@ test( "预设支持直接输入密钥，读取列表后选用，无额外勾选�
 	await id( "fetch-models" ).onclick();
 	assert.deepEqual( request, { provider: "deepseek", api_key: "fictional-key" } );
 	id( "model-list" ).querySelector( "button" ).click();
+	id( "compression-mode" ).value = "review";
+	id( "compression-mode" ).onchange();
+	assert.equal( id( "compression-options" ).hidden, false );
+	id( "compression-budget" ).value = "6000";
+	id( "compression-trigger" ).value = "4800";
 	await id( "use-model" ).onclick();
 	assert.equal( request.model, "alpha" );
+	assert.deepEqual( request.options.compression, { budget: 6000, trigger: 4800, keep: 2, self_review: true } );
 	assert.equal( request.confirm, true );
 	assert.equal( document.getElementById( "allow-service" ), null );
 	assert.equal( id( "service-key" ).value, "" );
@@ -134,4 +141,48 @@ test( "更改自定义服务会清除旧密钥，迟到的模型列表不得覆�
 	assert.equal( id( "service-key" ).value, "" );
 	assert.equal( id( "model-list" ).children.length, 0 );
 	assert.equal( id( "use-model" ).disabled, true );
+} );
+
+test( "离线管理可从空白页进入，操作另一行不会切换会话或丢失草稿", async () => {
+	const sessions = [ { id: "test", title: "当前", updated_at: 12 }, { id: "b", title: "另一条", updated_at: 4 } ];
+	let archived = [];
+	const { id, elements, selectSession, document, state } = await startPage( {}, ( url, body ) => {
+		if( url === "/api/sessions" ) { return json( { sessions, archived } ); }
+		if( url === "/api/sessions/b/archive" ) { archived = body.archived ? [ "b" ] : []; return json( {} ); }
+	} );
+	elements.manage.click();
+	assert.equal( id( "library" ).open, true );
+	assert.equal( id( "library-list" ).childElementCount, 2 );
+	id( "library-close" ).click();
+	await selectSession( "test" );
+	await tick();
+	id( "session-usage" ).click();
+	assert.equal( id( "usage-dialog" ).hidden, false );
+	assert.notEqual( id( "usage-dialog" ).tagName, "DIALOG" );
+	elements.prompt.value = "正在编辑";
+	const other = elements.list.querySelectorAll( ".session-more" )[1];
+	other.getBoundingClientRect = () => ( { right: 70, bottom: 90 } );
+	other.click();
+	document.querySelector( ".session-popup" ).lastElementChild.click();
+	await tick();
+	assert.equal( state.archived.has( "b" ), true );
+	assert.equal( state.selected, "test" );
+	assert.equal( elements.prompt.value, "正在编辑" );
+} );
+
+test( "默认档案没有预设名字，保存本地称呼不会自动开启共享", async () => {
+	let preferences;
+	const { id, document, selectSession } = await startPage( {}, ( url, body ) => {
+		if( url === "/api/status" ) { return json( { profile: "default", workspace: "D:/AiWS", personal: info } ); }
+		if( url === "/api/personal/preferences" ) { preferences = body; return new Response( null, { status: 204 } ); }
+	} );
+	assert.equal( document.querySelector( ".welcome h1" ).textContent, "新会话" );
+	await selectSession( "test" );
+	id( "personal-settings" ).click();
+	id( "agent-name" ).value = "星澜";
+	id( "user-name" ).value = "梦";
+	await id( "preferences-form" ).onsubmit( { preventDefault() {} } );
+	assert.equal( preferences.identity.share_names, false );
+	assert.equal( document.querySelector( ".welcome h1" ).textContent, "星澜" );
+	assert.match( document.querySelector( ".user .message-heading" ).textContent, /梦/ );
 } );

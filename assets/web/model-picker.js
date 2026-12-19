@@ -188,6 +188,14 @@ async function openModelPicker( info, onChange, initial = info.services?.[0] ) {
 		const model = selected.models?.find( m => m.id === id );
 		label.value = model?.label || "";
 		max.value = model?.max_output_tokens || "";
+		const policy = model?.compression;
+		const mode = byId( "compression-mode" );
+		mode.value = policy ? ( policy.self_review ? "review" : "direct" ) : "";
+		mode.onchange = () => { byId( "compression-options" ).hidden = !mode.value; };
+		mode.onchange();
+		byId( "compression-budget" ).value = policy?.budget || 32000;
+		byId( "compression-trigger" ).value = policy?.trigger || 24000;
+		byId( "compression-keep" ).value = policy?.keep || 2;
 		effort.replaceChildren();
 		for( const value of [ "", ...effortValues( currentProtocol() ) ] ) {
 			const opt = document.createElement( "option" );
@@ -315,7 +323,11 @@ async function openModelPicker( info, onChange, initial = info.services?.[0] ) {
 		try {
 			await applyModel( info, {
 				source: source(), model: input.value.trim(), catalog: [ ...checked ],
-				options: { label: label.value.trim(), effort: effort.value || null, max_output_tokens: max.value ? Number( max.value ) : null },
+				options: { label: label.value.trim(), effort: effort.value || null, max_output_tokens: max.value ? Number( max.value ) : null,
+					compression: byId( "compression-mode" ).value ? {
+						budget: Number( byId( "compression-budget" ).value ), trigger: Number( byId( "compression-trigger" ).value ),
+						keep: Number( byId( "compression-keep" ).value ), self_review: byId( "compression-mode" ).value === "review"
+					} : null },
 			}, onChange );
 			key.value = "";
 			dialog.close();

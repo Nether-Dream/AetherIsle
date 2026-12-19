@@ -399,3 +399,59 @@ dialog p { color: #85937a; font-size: 11px; line-height: 1.8; margin: 12px 0 24p
 	.picker-footer { padding: 11px 14px; }
 	#model-list { min-height: 45px; max-height: 180px; }
 }
+
+/* ND-Astralan · 单条会话在原位置处理，跨会话查找和批量操作集中在管理页。 */
+.session-line { display: flex; position: relative; min-width: 0; }
+.session-line .session-item { min-width: 0; padding-right: 40px; }
+.session-more, .message-branch { color: #c2d1f2; padding: 5px 9px; font-size: 18px; border: none; background: transparent; border-radius: 7px; }
+.session-more:hover, .message-branch:hover, .library-open:hover { color: #fff; background: #9ab2ff1c; }
+.session-line .session-more { position: absolute; right: 5px; top: 8px; }
+.session-popup { position: fixed; z-index: 15; width: 152px; max-height: 80dvh; overflow-y: auto; padding: 5px; background: #20273d; box-shadow: 0 12px 32px #0006; border: 1px solid #414c68; border-radius: 12px; }
+.session-popup .secondary-button { width: 100%; border: 0; text-align: left; display: block; background: none; }
+.session-popup .secondary-button:hover, .session-popup .secondary-button:focus-visible { background: #344877; color: #fff; }
+.chat-stage .message.user .message-heading { flex-direction: row-reverse; }
+.chat-stage .message.user .message-body { width: fit-content; max-width: 82%; margin: 0 32px 0 auto; border-radius: 15px 4px 15px 15px; }
+.chat-stage .message .message-avatar, .identity-row .message-avatar { flex: none; border-radius: 50%; overflow: hidden; width: 28px; height: 28px; }
+.message-avatar img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.chat-stage .message.user .portrait { display: block; }
+.chat-stage .message.user .portrait::before, .chat-stage .message.user .portrait::after { display: none; }
+.message-branch { font-size: 11px; }
+@media(hover:hover) {
+	.session-line:not(:hover):not(:focus-within) .session-more, .message:not(:hover):not(:focus-within) .message-branch { opacity: 0; }
+}
+#usage-dialog { position: fixed; z-index: 12; right: 14px; bottom: 38px; width: min(340px,94vw); padding: 16px 18px; border-radius: 14px; background: #1c2238; border: 1px solid #455270; box-shadow: 0 16px 34px #04081780; max-height: 75dvh; overflow: auto; }
+#usage-dialog h2 { font-size: 15px; }
+#usage-scope, #action-body p, #identity-settings small { font-size: 12px; line-height: 1.65; color: #b6c4e2; }
+#library { width: min(910px,94vw); height: min(760px,88dvh); }
+#library[open] { display: flex; flex-direction: column; }
+.library-actions, .identity-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 6px 0; }
+#library-query { flex: 1 1 200px; min-width: 0; margin: 0; }
+#library-scope { width: auto; margin: 0; }
+#library-count { margin-right: auto; color: #bdd0ff; font-size: 13px; }
+#library-list { flex: 1; overflow: auto; margin-top: 10px; scrollbar-width: thin; }
+.library-line { display: flex; gap: 10px; align-items: center; border-top: 1px solid #ffffff12; padding: 5px; }
+.library-line input[type=checkbox] { width: 15px; height: 15px; flex: none; margin: 0; accent-color: #9dbdff; }
+.library-open { flex: 1; min-width: 0; border: none; border-radius: 8px; padding: 10px 12px; text-align: left; background: transparent; color: #edf1ff; }
+.library-open strong { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.library-open small { display: block; margin-top: 4px; color: #aab9d5; }
+#session-action { width: min(540px,94vw); }
+#action-title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#action-body { display: grid; gap: 12px; grid-template-columns: minmax(0,1fr); }
+#action-body pre { overflow-wrap: anywhere; white-space: pre-wrap; max-height: 33dvh; overflow: auto; padding: 13px; border-radius: 8px; background: #12172c; font-size: 13px; line-height: 1.65; }
+#action-body textarea { border: 1px solid #495877; background: #11182c; padding: 10px; color: inherit; resize: vertical; }
+#action-note:empty, #library-note:empty { display: none; }
+#identity-settings { margin-top: 14px; }
+#identity-settings summary, .identity-row label { cursor: pointer; color: #bed2ff; }
+#identity-settings input[type=file] { display: none; }
+.chat-stage .attachment-button { color: #c4d5fb; flex: none; }
+.chat-stage .attachment-summary { color: #c4d5fb; }
+.chat-stage .composer-toolbar { flex-wrap: wrap; gap: 6px; }
+.chat-stage .composer-actions { margin-left: auto; flex-wrap: wrap; gap: 6px; }
+.chat-stage .composer-actions:has(#queue-input:not([hidden])) .keyboard-hint { display: none; }
+.chat-stage .model-pill { min-width: 0; max-width: min(48%,400px); }
+@media(max-width:650px) {
+	.chat-stage .message.user .message-body { margin-right: 0; max-width: 94%; }
+	.chat-stage .keyboard-hint { display: none; }
+	.chat-stage .composer-toolbar { padding-inline: 8px; }
+	#library { padding: 14px; }
+}

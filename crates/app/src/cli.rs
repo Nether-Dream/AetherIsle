@@ -489,7 +489,7 @@ async fn minimal_chat( cli: Cli ) -> Result< u8, AgentError > {
 			return print_report( &result );
 		},
 		None => ( ChatArgs::default(), None ),
-		Some( Command::Chat( args ) ) if args.attach.is_empty() => ( args, None ),
+		Some( Command::Chat( args ) ) if cli.personal || args.attach.is_empty() => ( args, None ),
 		Some( Command::Web( args ) ) if cli.personal => {
 			if cli.resume.is_some() || cli.continue_session.is_some() { return Err( AgentError::InvalidInput( "请在 WebUI 内选择会话".into() ) ); }
 			( ChatArgs::default(), Some( args ) )

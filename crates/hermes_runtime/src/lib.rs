@@ -26,6 +26,7 @@ mod vault_external;
 mod model_runtime;
 pub mod extensions;
 mod minimal;
+pub use minimal::{ TEXT_PROMPT, personal_model };
 pub use minimal::{ offline_config, personal_providers, personal_connection, preset_config, text_model, list_local_models, minimal_config, discover_local_model, build_minimal_engine, build_personal_engine };
 mod model_settings;
 mod provider_bridge;

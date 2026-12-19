@@ -13,8 +13,17 @@ pub enum Outcome { Display( Value ), Retry { text: String, attachments: Vec< Inp
 pub async fn run( line: &str, engine: &Engine, store: &SqliteStore, models: Option< &hermes_runtime::ModelSettings >, config: &RuntimeConfig, session: &mut Session, cancel: &CancellationToken ) -> Result< Outcome, AgentError > {
 	let ( command, argument ) = match line.trim().split_once( char::is_whitespace ) { Some( ( command, argument ) ) => ( command, argument.trim() ), None => ( line.trim(), "" ) };
 	if models.is_none() {
+		// 个人版和纯文本入口都没有完整的模型管理服务，只有个人版开放档案操作。
+		let personal = matches!( engine.runtime_info(), Ok( info ) if info[ "personal" ] == true );
 		match command {
-			"/help" => return Ok( Outcome::Display( json!( { "会话": "/new /sessions /resume /history /title /usage /model /exit" } ) ) ),
+			"/help" if !personal => return Ok( Outcome::Display( json!( { "会话": "/new /sessions /resume /history /title /usage /model /exit" } ) ) ),
+			"/help" => return Ok( Outcome::Display( json!( {
+				"会话": "/new /sessions /resume /history /title /fork 标题 /usage /model /exit",
+				"上下文": "/context /compact preview /compact（需为模型启用压缩）",
+				"数据": "/save 文件.json /snapshot 新文件.db /revisions /undo 回合数 /retry（后两项会回退历史）",
+				"队列": "/queue list · add 内容 · edit ID 内容 · move ID 位置 · remove ID · run ID"
+			} ) ) ),
+			"/branch" | "/fork" | "/context" | "/compress" | "/compact" | "/queue" | "/steer" | "/revisions" | "/undo" | "/retry" | "/save" | "/snapshot" | "/notifications" if personal => {},
 			"/exit" | "/quit" | "/new" | "/sessions" | "/resume" | "/history" | "/title" | "/usage" => {},
 			"/model" if argument.is_empty() => return match engine.runtime_info() { Ok( info ) => Ok( Outcome::Display( info ) ), Err( error ) => Err( error ) },
 			_ => return Err( AgentError::InvalidInput( "最小模式不支持此命令，输入 /help 查看可用命令".into() ) ),
@@ -53,6 +62,7 @@ pub async fn run( line: &str, engine: &Engine, store: &SqliteStore, models: Opti
 			}
 			Ok( result )
 		},
+		"/revisions" if models.is_none() => store.revision_list( session.id ).await,
 		"/revisions" => store.session_revisions( session.id ).await,
 		"/rollback" => {
 			let checkpoints = match hermes_runtime::FileCheckpoints::open( &config.home, &config.workspace ) { Ok( value ) => value, Err( error ) => return Err( error ) };

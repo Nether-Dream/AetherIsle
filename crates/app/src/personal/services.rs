@@ -13,6 +13,17 @@ pub struct Model {
 	pub label: String,
 	pub effort: Option< String >,
 	pub max_output_tokens: Option< u64 >,
+	pub compression: Option< Compression >,
+}
+
+// 按连接中的具体模型保存输入预算。None 保持旧版行为，不额外请求摘要。
+#[ derive( Clone, Serialize, Deserialize ) ]
+#[ serde( deny_unknown_fields ) ]
+pub struct Compression {
+	pub budget: usize,
+	pub trigger: usize,
+	pub keep: usize,
+	pub self_review: bool,
 }
 
 #[ derive( Clone, Serialize, Deserialize ) ]
@@ -75,6 +86,18 @@ impl Service {
 		};
 		config.provider.protocol = self.protocol;
 		config.provider.reasoning_effort = model.effort.clone();
+		if let Some( policy ) = &model.compression {
+			if !( 1024..=4_000_000 ).contains( &policy.budget ) || !( 1..=100 ).contains( &policy.keep ) {
+				return Err( invalid( "请检查输入预算（1024 至 4000000）和保留轮数（1 至 100）" ) );
+			}
+			let options = hermes_core::CompressionOptions {
+				max_estimated_tokens: policy.budget, trigger_estimated_tokens: policy.trigger,
+				keep_recent_turns: policy.keep, max_summary_chars: ( policy.budget / 4 ).min( 8000 ),
+			};
+			if let Err( error ) = options.validate() { return Err( error ); }
+			config.compression = Some( options );
+			config.compression_self_review = policy.self_review;
+		}
 		if let Some( limit ) = model.max_output_tokens { config.provider.max_output_tokens = limit; }
 		match config.provider.validate() { Ok( () ) => Ok( config ), Err( error ) => Err( error ) }
 	}

@@ -147,7 +147,7 @@ async fn exercise( portable: bool ) {
 		let Some( messages ) = body[ "messages" ].as_array() else { panic!( "缺少消息" ) };
 		assert_eq!( messages.iter().filter( |item| item[ "role" ] == "system" ).count(), 1 );
 		let Some( system ) = messages[ 0 ][ "content" ].as_str() else { panic!( "缺少系统提示" ) };
-		assert!( system.contains( "AiWS 文本助手" ) );
+		assert!( system.contains( "没有可调用的工具" ) && !system.contains( "AiWS 文本助手" ) );
 		assert_eq!( system.contains( "星海472" ), enabled );
 		let text = body.to_string();
 		assert_eq!( text.matches( "星海472" ).count(), usize::from( enabled ) );

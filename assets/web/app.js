@@ -10,7 +10,7 @@ let ctrlEnter = false;
 let modelSelected = !personal;
 let modelRevision = null;
 let desktop = false;
-let assistantName = personal ? "AiWS" : "Hermes";
+let assistantName = personal ? "" : "Hermes";
 const byId = ( id ) => document.getElementById( id );
 const elements = {
 	list: byId( "session-list" ), count: byId( "session-count" ), search: byId( "search-sessions" ), title: byId( "session-title" ),
@@ -22,7 +22,7 @@ const elements = {
 };
 const state = { sessions: [], archived: new Set(), links: [], messages: [], attachments: [], attachmentLoading: false, managing: false, selected: null, controller: null, remoteRunning: false, ready: false, loading: false, assistant: null, tools: new Map() };
 const assistantViews = new Set();
-const queuedSessions = new Set();
+const queuedSessions = new Map();
 let queuePosting = false;
 let queueInFlight = Promise.resolve();
 
@@ -44,9 +44,10 @@ function controls() {
 	elements.newButton.disabled = !state.ready || locked || running;
 	elements.openSessions.disabled = !state.ready || locked || running;
 	elements.prompt.disabled = locked || !state.ready;
-	elements.manage.disabled = !state.ready || locked || running || !state.selected;
+	elements.manage.disabled = !state.ready || locked || running || ( !personal && !state.selected );
+	if( personal ) { byId( "current-actions" ).hidden = !state.selected; byId( "current-actions" ).disabled = locked || running; }
 	elements.attach.disabled = !state.ready || locked || running;
-	for( const button of [ elements.queue, elements.steer ] ) { button.hidden = personal || !running; button.disabled = queuePosting || locked || !state.selected || ( !elements.prompt.value.trim() && !state.attachments.length ); }
+	for( const button of [ elements.queue, elements.steer ] ) { button.hidden = !running; button.disabled = queuePosting || locked || !state.selected || ( !elements.prompt.value.trim() && !state.attachments.length ); }
 	for( const list of [ elements.list, elements.mobileList ] ) {
 		for( const button of list.querySelectorAll( "button" ) ) { button.disabled = running || locked; }
 	}
@@ -83,6 +84,7 @@ function message( role, text ) {
 	const label = document.createElement( "span" );
 	label.textContent = role === "user" ? "你" : role === "system" ? "会话提示" : assistantName;
 	heading.append( avatar, label );
+	if( personal ) { personalUI.heading( heading, role ); }
 	const body = document.createElement( "div" );
 	body.className = "message-body";
 	if( role !== "assistant" ) { body.textContent = text; }
@@ -142,9 +144,10 @@ function renderMessages( messages ) {
 	state.tools.clear();
 	state.assistant = null;
 	elements.welcome.hidden = messages.length > 0;
-	for( const item of messages ) {
+	for( const [index,item] of messages.entries() ) {
 		if( item.role === "user" || item.role === "user_rich" || item.role === "system" ) {
 			message( item.role === "user_rich" ? "user" : item.role, item.content + attachmentLabels( item.attachments || [] ) );
+			if( personal && item.role !== "system" && index > 0 ) { personalUI.branch( elements.messages.lastElementChild, index ); }
 		} else if( item.role === "assistant" || item.role === "assistant_rich" ) {
 			if( item.content ) { message( "assistant", item.content ); }
 			for( const call of item.tool_calls || [] ) { toolStarted( call ); }
@@ -195,7 +198,7 @@ function renderSessions() {
 					showError( error );
 				}
 			} );
-			list.append( button );
+			list.append( personal ? personalUI.row( session, button ) : button );
 		}
 		if( personal ) { elements.count.textContent = String( count ); }
 		if( !count ) {
@@ -248,7 +251,7 @@ async function createSession( title ) {
 	const response = await api( "/api/sessions", { method: "POST", body: JSON.stringify( { title } ) } );
 	const session = await response.json();
 	await refreshSessions();
-	if( personal && !state.selected ) { draftBySession.delete( null ); }
+	if( personal && !state.selected ) { draftBySession.delete( null ); draftAttachments.delete( null ); }
 	state.selected = session.id;
 	state.remoteRunning = false;
 	elements.title.textContent = session.title;
@@ -312,6 +315,7 @@ async function sendMessage( event, queued = null ) {
 	let terminal = false;
 	let completed = false;
 	let selected = state.selected;
+	const revision = modelRevision;
 	try {
 		if( !selected ) { selected = ( await createSession( text.trim().slice( 0, 40 ) || "附件会话" ) ).id; }
 		const controller = new AbortController();
@@ -321,11 +325,11 @@ async function sendMessage( event, queued = null ) {
 		state.tools.clear();
 		notice( "" );
 		updateAttachmentSummary();
-		elements.status.textContent = assistantName + " 正在思考…";
+		elements.status.textContent = assistantName ? assistantName + " 正在思考…" : "正在思考…";
 		controls();
 		scrollToEnd();
 		const endpoint = queued ? "/queue/" + encodeURIComponent( queued.id ) + "/run" : "/turns";
-		const response = await api( "/api/sessions/" + encodeURIComponent( selected ) + endpoint, { method: "POST", body: JSON.stringify( queued ? {} : { text, attachments, revision: personal ? modelRevision : undefined } ), signal: controller.signal } );
+		const response = await api( "/api/sessions/" + encodeURIComponent( selected ) + endpoint, { method: "POST", headers: personal && modelRevision ? { "x-aiws-revision": modelRevision } : {}, body: JSON.stringify( queued ? {} : { text, attachments, revision: personal ? modelRevision : undefined } ), signal: controller.signal } );
 		if( !queued && elements.prompt.value === text ) {
 			elements.prompt.value = "";
 			if( personal ) { resizePrompt(); }
@@ -412,17 +416,42 @@ async function sendMessage( event, queued = null ) {
 			if( !busy() ) { elements.prompt.focus(); }
 		}
 	}
-	if( completed ) { await queueInFlight; }
-	if( completed && selected === state.selected && queuedSessions.has( selected ) && !busy() ) {
-		try { const pending = await ( await api( "/api/sessions/" + encodeURIComponent( selected ) + "/queue" ) ).json(); if( pending.length ) { await sendMessage( { preventDefault() {} }, pending[ 0 ] ); } else { queuedSessions.delete( selected ); } } catch( error ) { showError( error ); }
-	}
+	// 本轮取消、切换模型或队首有早先留下的消息时，保留队列，等用户手动发送。
+	await queueInFlight;
+	const batch = queuedSessions.get( selected );
+	if( !batch ) { return; }
+	try {
+		if( !completed || busy() || selected !== state.selected ) { return; }
+		const pending = await ( await api( "/api/sessions/" + encodeURIComponent( selected ) + "/queue" ) ).json();
+		if( !pending.length || selected !== state.selected || revision !== modelRevision || busy() || state.loading || state.managing ) { return; }
+		if( !batch.has( pending[0].id ) ) {
+			notice( "还有之前的待发消息，请在会话菜单中查看队列。", true );
+			return;
+		}
+		await sendMessage( { preventDefault() {} }, pending[0] );
+	} catch( error ) { showError( error ); }
+	finally { if( queuedSessions.get( selected ) === batch ) { queuedSessions.delete( selected ); } }
 }
 
 async function queueMessage( mode ) {
 	if( queuePosting || !busy() || state.loading || state.managing || !state.selected ) { return; }
 	const text = elements.prompt.value, attachments = state.attachments, session = state.selected;
 	if( !text.trim() && !attachments.length ) { return; } queuePosting = true; controls();
-	try { await api( "/api/sessions/" + encodeURIComponent( session ) + "/queue", { method: "POST", body: JSON.stringify( { text, attachments, mode } ) } ); queuedSessions.add( session ); if( elements.prompt.value === text ) { elements.prompt.value = ""; } if( state.attachments === attachments ) { state.attachments = []; } updateAttachmentSummary(); notice( mode === "steer" ? "已保存追加要求，模型将在当前请求或整批工具结束后读取。" : "已加入队列，当前回合成功结束后继续。", true ); } catch( error ) { showError( error ); } finally { queuePosting = false; controls(); }
+	try {
+		const response = await api( "/api/sessions/" + encodeURIComponent( session ) + "/queue", {
+			method: "POST", headers: personal && modelRevision ? { "x-aiws-revision": modelRevision } : {},
+			body: JSON.stringify( { text, attachments, mode } ),
+		} );
+		const entry = await response.json();
+		if( !queuedSessions.has( session ) ) { queuedSessions.set( session, new Set() ); }
+		queuedSessions.get( session ).add( entry.id );
+		if( session !== state.selected ) { return; }
+		if( elements.prompt.value === text ) { elements.prompt.value = ""; resizePrompt(); }
+		if( state.attachments === attachments ) { state.attachments = []; }
+		updateAttachmentSummary();
+		notice( mode === "steer" ? "已保存追加要求，未被本轮读取时将排队。" : "已加入队列，当前回合成功结束后继续。", true );
+	} catch( error ) { showError( error ); }
+	finally { queuePosting = false; controls(); }
 }
 elements.queue.addEventListener( "click", () => { queueInFlight = queueMessage( "queue" ); } );
 elements.steer.addEventListener( "click", () => { queueInFlight = queueMessage( "steer" ); } );
@@ -508,6 +537,7 @@ async function manageAction( operation ) {
 function sessionPath( operation ) { return "/api/sessions/" + encodeURIComponent( state.selected ) + "/" + operation; }
 
 elements.manage.addEventListener( "click", async () => {
+	if( personal ) { personalUI.library(); return; }
 	if( busy() || state.loading || !state.selected ) { return; }
 	byId( "rename-title" ).value = elements.title.textContent;
 	byId( "fork-title" ).value = elements.title.textContent.slice( 0, 110 ) + " · 分支";
@@ -572,16 +602,16 @@ byId( "archive-session" ).addEventListener( "click", () => manageAction( async (
 	await refreshSessions();
 	byId( "archive-session" ).textContent = state.archived.has( state.selected ) ? "恢复到会话列表" : "归档（保留记录）";
 } ) );
-byId( "export-session" ).addEventListener( "click", () => manageAction( async () => {
-	const format = byId( "export-format" ).value;
-	const response = await api( sessionPath( "export" ) + "?format=" + encodeURIComponent( format ) + "&redact=" + byId( "export-redact" ).checked );
+byId( "export-session" ).addEventListener( "click", () => manageAction( () => exportChat( state.selected, byId( "export-format" ).value, byId( "export-redact" ).checked ) ) );
+async function exportChat( id, format, redact ) {
+	const response = await api( "/api/sessions/" + encodeURIComponent( id ) + "/export?format=" + encodeURIComponent( format ) + "&redact=" + redact );
 	const url = URL.createObjectURL( await response.blob() );
 	const link = document.createElement( "a" );
 	link.href = url;
-	link.download = "hermes-" + state.selected + "." + format;
+	link.download = ( personal ? "aiws-" : "hermes-" ) + id + "." + format;
 	link.click();
 	setTimeout( () => URL.revokeObjectURL( url ), 1000 );
-} ) );
+}
 
 elements.form.addEventListener( "submit", sendMessage );
 elements.prompt.addEventListener( "input", controls );
@@ -657,6 +687,7 @@ document.addEventListener( "keydown", ( event ) => {
 
 // ND-Astralan · 草稿属于会话，空白页也有独立草稿。只保留在当前窗口，避免浏览器写入明文。
 const draftBySession = new Map();
+const draftAttachments = new Map();
 const readingBySession = new Map();
 function switchDraft( next ) {
 	if( !personal || next === state.selected ) { return; }
@@ -668,6 +699,12 @@ function switchDraft( next ) {
 	if( elements.prompt.value ) { draftBySession.set( state.selected, elements.prompt.value ); }
 	else { draftBySession.delete( state.selected ); }
 	elements.prompt.value = draftBySession.get( next ) || "";
+	if( state.attachments.length ) { draftAttachments.set( state.selected, state.attachments ); }
+	else { draftAttachments.delete( state.selected ); }
+	state.attachments = draftAttachments.get( next ) || [];
+	draftAttachments.delete( next );
+	byId( "attachment-files" ).value = "";
+	updateAttachmentSummary();
 	if( desktop ) { window.ipc.postMessage( "draft:" + elements.prompt.value ); }
 	resizePrompt();
 }
@@ -685,6 +722,7 @@ let usageVersion = 0;
 async function refreshUsage() {
 	const version = ++usageVersion;
 	const button = byId( "session-usage" );
+	personalUI.hideUsage();
 	button.hidden = true;
 	byId( "save-state" ).textContent = state.selected ? "本机会话" : "草稿仅在本窗口保留";
 	if( !state.selected || !state.messages.length ) { return; }
@@ -751,7 +789,7 @@ function personalPage() {
 			else { elements.openSessions.click(); }
 		}
 	} );
-	elements.attach.hidden = true;
+	personalUI.init();
 	byId( "open-workbench" ).hidden = true;
 
 	// 窄屏和桌面共用同一套操作，避免复制控件导致状态不一致。
@@ -770,9 +808,6 @@ function personalPage() {
 	footer.hidden = false;
 	footer.prepend( elements.status );
 	find( ".bottom-note" ).hidden = true;
-	const usage = byId( "usage-dialog" );
-	byId( "session-usage" ).onclick = () => usage.showModal();
-	usage.querySelector( ".close-dialog" ).onclick = () => usage.close();
 	refreshUsage();
 	const examples = [
 		[ "一起想点子", "我有一个还没想清楚的点子。请先问我一个问题，帮我把它说清楚。" ],
@@ -804,6 +839,7 @@ function connectionSettings( status ) {
 	const result = byId( "probe-result" );
 	const apply = ( next ) => {
 		info.preferences = next;
+		personalUI.identity( next.identity || {}, status.profile );
 		ctrlEnter = next.ctrl_enter;
 		document.documentElement.classList.toggle( "plain", next.plain );
 		document.documentElement.classList.toggle( "has-photo", info.photo && !next.plain );
@@ -854,6 +890,7 @@ function connectionSettings( status ) {
 	const settings = byId( "personal-settings" );
 	settings.hidden = false;
 	settings.onclick = () => {
+		personalUI.editIdentity();
 		byId( "sky" ).checked = !info.preferences.plain;
 		byId( "ctrl-enter" ).checked = ctrlEnter;
 		if( !probe.disabled ) { result.textContent = ""; }
@@ -863,10 +900,11 @@ function connectionSettings( status ) {
 	byId( "dismiss-preferences" ).onclick = () => dialog.close();
 	byId( "preferences-form" ).onsubmit = async ( event ) => {
 		event.preventDefault();
-		const next = { plain: !byId( "sky" ).checked, ctrl_enter: byId( "ctrl-enter" ).checked };
+		const next = { plain: !byId( "sky" ).checked, ctrl_enter: byId( "ctrl-enter" ).checked, identity: personalUI.readIdentity() };
 		byId( "save-preferences" ).disabled = true;
 		try {
-			await api( "/api/personal/preferences", { method: "POST", body: JSON.stringify( next ) } );
+			const response = await api( "/api/personal/preferences", { method: "POST", headers: modelRevision ? { "x-aiws-revision": modelRevision } : {}, body: JSON.stringify( next ) } );
+			info.revision = modelRevision = response.headers.get( "x-aiws-revision" ) || null;
 			apply( next );
 			dialog.close();
 		} catch( error ) { byId( "preferences-result" ).textContent = error.message; }
@@ -926,9 +964,7 @@ async function start() {
 				connectionSettings( status );
 				desktop = Boolean( status.personal.desktop && window.ipc );
 			}
-			assistantName = status.profile === "default" ? "AiWS" : status.profile;
 			const display = status.profile === "default" ? "默认档案" : status.profile;
-			document.querySelector( ".welcome h1" ).textContent = assistantName;
 			byId( "workspace-name" ).textContent = display;
 			byId( "workspace-path" ).textContent = "本地服务已连接";
 			byId( "workspace-path" ).title = status.workspace;

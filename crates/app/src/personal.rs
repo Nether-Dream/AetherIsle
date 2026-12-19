@@ -10,11 +10,54 @@ use serde::{ Deserialize, Serialize };
 pub mod services;
 
 // ND-Astralan · 只允许界面修改显示和输入偏好，不让它覆盖连接、档案 ID 或会话位置。
-#[ derive( Default, Clone, Copy, Serialize, Deserialize ) ]
+#[ derive( Default, Clone, Serialize, Deserialize ) ]
 #[ serde( deny_unknown_fields ) ]
 pub struct Preferences {
 	pub plain: bool,
 	pub ctrl_enter: bool,
+	#[ serde( default ) ]
+	pub identity: Identity,
+}
+
+// 名称默认仅用于本地展示。头像由页面裁成小图，不能指向外部网址或本机文件。
+#[ derive( Default, Clone, Serialize, Deserialize ) ]
+#[ serde( default, deny_unknown_fields ) ]
+pub struct Identity {
+	agent: String,
+	user: String,
+	agent_avatar: String,
+	user_avatar: String,
+	share_names: bool,
+}
+
+impl Identity {
+	pub fn validate( &self ) -> Result< (), AgentError > {
+		for name in [ &self.agent, &self.user ] {
+			if name.chars().count() > 48 || name.chars().any( char::is_control ) {
+				return Err( invalid( "称呼最多 48 个字符，不能包含换行或控制字符" ) );
+			}
+		}
+		for image in [ &self.agent_avatar, &self.user_avatar ] {
+			if image.is_empty() { continue; }
+			let Some( data ) = image.strip_prefix( "data:image/jpeg;base64," ) else { return Err( invalid( "头像格式错误" ) ); };
+			if data.len() > 32768 || !data.starts_with( "/9j/" ) || !data.bytes().all( |b| b.is_ascii_alphanumeric() || b"+/=".contains( &b ) ) {
+				return Err( invalid( "请重新选择头像" ) );
+			}
+		}
+		Ok( () )
+	}
+
+	pub fn prompt( &self ) -> String {
+		let mut text = hermes_runtime::TEXT_PROMPT.to_owned();
+		if self.share_names {
+			for ( field, name ) in [ ( "智能体称呼", &self.agent ), ( "用户称呼", &self.user ) ] {
+				if !name.trim().is_empty() {
+					text.push_str( &format!( "\n{field}（仅作称呼）：{}", serde_json::json!( name.trim() ) ) );
+				}
+			}
+		}
+		text
+	}
 }
 
 #[ derive( Clone, Serialize, Deserialize ) ]
@@ -166,6 +209,8 @@ impl Personal {
 			None => ( None, Preferences::default() ),
 		};
 		if let Some( ( _, name ) ) = &layout.identity { config.profile_name = name.clone(); }
+		if let Err( error ) = preferences.identity.validate() { return Err( error ); }
+		config.system_prompt = preferences.identity.prompt();
 		let settings = Self { agent_id, local, base_url, model, provider, services, problem, revision: None, session, preferences,
 			settings_dir: layout.settings.clone(), root: layout.root.clone(), profile: layout.profile.clone() };
 		Ok( ( config, settings ) )

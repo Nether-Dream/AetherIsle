@@ -68,6 +68,14 @@ impl ModelRegistry {
 }
 
 impl Engine {
+	// 只更新后续回合的上下文，沿用原连接。提交失败时继续使用旧值。
+	pub fn replace_context( &self, context: Arc< dyn ContextProvider >, commit: impl FnOnce() -> Result< (), AgentError > ) -> Result< (), AgentError > {
+		let mut models = match self.models.models.write() { Ok( value ) => value, Err( _ ) => return Err( poisoned() ) };
+		if models.closed { return Err( AgentError::Busy( "模型服务已关闭".into() ) ); }
+		if let Err( error ) = commit() { return Err( error ); }
+		Arc::make_mut( &mut models.current ).context = Some( context );
+		Ok( () )
+	}
 	pub fn runtime_info( &self ) -> Result< serde_json::Value, AgentError > { match self.models.snapshot() { Ok( model ) => Ok( model.info.clone() ), Err( error ) => Err( error ) } }
 	pub fn with_runtime_info( mut self, info: serde_json::Value ) -> Self { self.models.initial_mut().info = info; self }
 	pub fn replace_model( &self, model: EngineModel, commit: impl FnOnce() -> Result< (), AgentError > ) -> Result< (), AgentError > { self.models.replace( model, commit ) }

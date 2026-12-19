@@ -134,11 +134,12 @@ pub(super) async fn connect( State( state ): State< Arc< ChatState > >, Json( ch
 	service.models.retain( |m| m.id != selected.id );
 	service.models.insert( 0, selected.clone() );
 	if service.models.len() > 1024 { return Err( invalid( "每个服务最多保留 1024 个模型" ) ); }
-	let config = match service.config( saved.profile.clone(), workspace, &selected ) { Ok( value ) => value, Err( error ) => return Err( ApiError( error ) ) };
+	let mut config = match service.config( saved.profile.clone(), workspace, &selected ) { Ok( value ) => value, Err( error ) => return Err( ApiError( error ) ) };
+	config.system_prompt = saved.preferences.identity.prompt();
 	if !choice.confirm && ( !local || !saved.endpoint().is_empty() ) && ( saved.endpoint() != config.base_url || saved.provider != config.launch.provider ) {
 		return Err( invalid( "请确认服务变更，后续发送会携带当前会话上下文" ) );
 	}
-	let model = match hermes_runtime::text_model( &config, Some( &saved.root ) ) {
+	let model = match hermes_runtime::personal_model( &config, &saved.root, state.store.clone() ) {
 		Ok( value ) => value, Err( error ) => return Err( ApiError( error ) ),
 	};
 	// 使用最新的会话位置和偏好。写入失败则保留正在使用的模型，切换期间禁止开始新回合。
@@ -185,6 +186,8 @@ mod tests {
 			.route( "/v1/chat/completions", post( |headers: HeaderMap, Json( body ): Json< Value >| async move {
 				assert_eq!( header_text( &headers, "authorization" ), Some( "Bearer mock-personal-key" ) );
 				assert_eq!( body[ "model" ], "b" );
+				let Some( prompt ) = body[ "messages" ][ 0 ][ "content" ].as_str() else { panic!( "缺少核心提示" ) };
+				assert!( prompt.contains( "星舟" ) && prompt.contains( "小舟" ) && !prompt.contains( "AiWS" ) && !prompt.contains( "data:image" ) );
 				assert_eq!( body[ "reasoning_effort" ], "low" );
 				assert_eq!( body[ "max_tokens" ], 192 );
 				Json( json!( { "choices": [ { "message": { "role": "assistant", "content": "测试通过" }, "finish_reason": "stop" } ] } ) )
@@ -198,10 +201,25 @@ mod tests {
 		let Ok( choice ) = serde_json::from_value( json!( { "source": source, "model": "a", "catalog": [ "a", "b" ], "confirm": true } ) ) else { panic!( "配置参数" ) };
 		let Ok( Json( first ) ) = connect( State( state.clone() ), Json( choice ) ).await else { panic!( "初次连接" ) };
 		assert!( !first.to_string().contains( "mock-personal-key" ) );
+		let mut headers = HeaderMap::new();
+		let Some( raw ) = first[ "revision" ].as_str() else { panic!( "缺少版本" ) };
+		let Ok( tag ) = raw.parse() else { panic!( "版本格式" ) };
+		headers.insert( "x-aiws-revision", tag );
+		let mut identity = json!( { "agent": "星舟", "user": "小舟", "agent_avatar": "data:image/jpeg;base64,/9j/AA==" } );
+		let Ok( local ) = serde_json::from_value::< crate::personal::Identity >( identity.clone() ) else { panic!( "本地称呼" ) };
+		assert!( !local.prompt().contains( "星舟" ) && !local.prompt().contains( "小舟" ) );
+		identity[ "share_names" ] = json!( true );
+		let Ok( prefs ) = serde_json::from_value( json!( { "plain": false, "ctrl_enter": false, "identity": identity } ) ) else { panic!( "配置称呼" ) };
+		let Ok( change ) = save_preferences( State( state.clone() ), headers.clone(), Json( prefs ) ).await else { panic!( "保存称呼" ) };
+		let Some( revision ) = header_text( change.headers(), "x-aiws-revision" ) else { panic!( "更新版本" ) };
+		assert!( save_preferences( State( state.clone() ), headers, Json( Default::default() ) ).await.is_err() );
 		source[ "api_key" ] = Value::Null;
-		let Ok( choice ) = serde_json::from_value( json!( { "source": source, "model": "b", "revision": first[ "revision" ], "confirm": true,
-			"options": { "effort": "low", "max_output_tokens": 192 } } ) ) else { panic!( "快捷切换参数" ) };
+		let Ok( choice ) = serde_json::from_value( json!( { "source": source, "model": "b", "revision": revision, "confirm": true,
+			"options": { "effort": "low", "max_output_tokens": 192, "compression": { "budget": 6144, "trigger": 4800, "keep": 2, "self_review": true } } } ) ) else { panic!( "快捷切换参数" ) };
 		let Ok( Json( second ) ) = connect( State( state.clone() ), Json( choice ) ).await else { panic!( "切换模型" ) };
+		let Ok( preview ) = state.engine.inspect_context( session.id ).await else { panic!( "预览失败" ) };
+		assert_eq!( preview[ "budget" ], 6144 );
+		assert_eq!( preview[ "trigger" ], 4800 );
 		assert_eq!( second[ "services" ][ 0 ][ "models" ][ 1 ][ "id" ], "a" );
 		let Ok( revision ) = serde_json::from_value( second[ "revision" ].clone() ) else { panic!( "版本" ) };
 		let input = TurnRequest { text: "测试".into(), attachments: Vec::new(), revision };

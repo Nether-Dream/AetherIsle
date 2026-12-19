@@ -38,6 +38,11 @@ pub struct ModelContextCompressor {
 impl ModelContextCompressor {
 	pub fn new( provider: Arc< dyn ModelProvider > ) -> Self { Self { provider, reviewer: None, request_budget: None, store: None, lifecycle: None } }
 	pub(crate) fn configured( config: &crate::RuntimeConfig, main: Arc< dyn ModelProvider >, store: Arc< SqliteStore >, lifecycle: Arc< dyn SessionLifecycle > ) -> Result< Arc< Self >, AgentError > {
+		Self::for_session( config, main, store, Some( lifecycle ) )
+	}
+
+	// 便携入口不创建记忆服务，摘要请求仍记录用量，并由同一套审核逻辑提交检查点。
+	pub(crate) fn for_session( config: &crate::RuntimeConfig, main: Arc< dyn ModelProvider >, store: Arc< SqliteStore >, lifecycle: Option< Arc< dyn SessionLifecycle > > ) -> Result< Arc< Self >, AgentError > {
 		if ( config.compression_self_review || config.compression_review.is_some() ) && ( config.bridge.is_some() || config.moa.is_some() ) {
 			return Err( AgentError::InvalidInput( "摘要审核暂只支持直接连接的主模型，避免桥接执行或转发原文".into() ) );
 		}
@@ -62,7 +67,9 @@ impl ModelContextCompressor {
 			compressor.request_budget = Some( ( options.max_estimated_tokens, options.max_summary_chars ) );
 			compressor.reviewer = Some( main );
 		}
-		Ok( Arc::new( compressor.with_audit( store, lifecycle ) ) )
+		compressor.store = Some( store );
+		compressor.lifecycle = lifecycle;
+		Ok( Arc::new( compressor ) )
 	}
 
 	pub fn with_audit( mut self, store: Arc< SqliteStore >, lifecycle: Arc< dyn SessionLifecycle > ) -> Self { self.store = Some( store ); self.lifecycle = Some( lifecycle ); self }
