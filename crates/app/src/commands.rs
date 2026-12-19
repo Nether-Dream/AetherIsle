@@ -10,11 +10,19 @@ use tokio_util::sync::CancellationToken;
 
 pub enum Outcome { Display( Value ), Retry { text: String, attachments: Vec< InputAttachment > }, Queued( String ), Exit }
 
-pub async fn run( line: &str, engine: &Engine, store: &SqliteStore, models: &hermes_runtime::ModelSettings, config: &RuntimeConfig, session: &mut Session, cancel: &CancellationToken ) -> Result< Outcome, AgentError > {
+pub async fn run( line: &str, engine: &Engine, store: &SqliteStore, models: Option< &hermes_runtime::ModelSettings >, config: &RuntimeConfig, session: &mut Session, cancel: &CancellationToken ) -> Result< Outcome, AgentError > {
 	let ( command, argument ) = match line.trim().split_once( char::is_whitespace ) { Some( ( command, argument ) ) => ( command, argument.trim() ), None => ( line.trim(), "" ) };
+	if models.is_none() {
+		match command {
+			"/help" => return Ok( Outcome::Display( json!( { "会话": "/new /sessions /resume /history /title /usage /model /exit" } ) ) ),
+			"/exit" | "/quit" | "/new" | "/sessions" | "/resume" | "/history" | "/title" | "/usage" => {},
+			"/model" if argument.is_empty() => return match engine.runtime_info() { Ok( info ) => Ok( Outcome::Display( info ) ), Err( error ) => Err( error ) },
+			_ => return Err( AgentError::InvalidInput( "最小模式不支持此命令，输入 /help 查看可用命令".into() ) ),
+		}
+	}
 	let result = match command {
 		"/exit" | "/quit" => return Ok( Outcome::Exit ),
-		"/help" => Ok( json!( { "会话": "/new [标题] · /clear · /redraw · /sessions · /resume ID或标题 · /title 标题 · /branch 标题 · /fork 标题", "历史": "/history · /save 路径.json|md|html · /undo [回合数] · /retry · /revisions", "文件恢复": "/rollback [ID] [--all] · /rollback archive ID · /rollback archived · /rollback unarchive ID；默认保留手动修改，--all仍先保存恢复副本", "备份": "/snapshot 新文件.db · /backup 新文件.zip；完整资料备份和恢复也可用 hermes backup --help", "编辑": "/prompt · /compose 初始内容（使用HERMES_EDITOR、VISUAL或EDITOR）", "工作目录": "/worktree [list|new 名称|prune --dry-run] · /profile [名称] · /workspace [目录]；配置和目录调整在重启后生效", "运行信息": "/status · /usage · /context · /compress [preview] · /tools · /todo · /notifications", "队列": "/queue list · /queue add 内容 · /steer 内容 · /queue edit ID 内容 · /queue move ID 位置 · /queue remove ID · /queue clear · /queue run ID", "配置": "/config · /config setup · /config key [clear] · /config set 字段 值 · /config reload（或 /reload）· /models [refresh] · /model 模型名；连接设置后续回合生效，外部CLI桥接需重启", "说明": "撤销/重试只改变会话历史；文件检查点覆盖Rust文件工具。终端、浏览器和外部程序的写入不会自动回退。" } ) ),
+		"/help" => Ok( json!( { "会话": "/new [标题] · /clear · /redraw · /sessions · /resume ID或标题 · /title 标题 · /branch 标题 · /fork 标题", "历史": "/history · /save 路径.json|md|html · /undo [回合数] · /retry · /revisions", "文件恢复": "/rollback [ID] [--all] · /rollback archive ID · /rollback archived · /rollback unarchive ID；默认保留手动修改，--all仍先保存恢复副本", "备份": "/snapshot 新文件.db · /backup 新文件.zip；完整资料备份和恢复也可用 hermes backup --help", "编辑": "/prompt · /compose 初始内容（使用HERMES_EDITOR、VISUAL或EDITOR）", "工作目录": "/worktree [list|new 名称|prune --dry-run] · /profile [名称] · /workspace [目录]；配置和目录调整在重启后生效", "运行信息": "/status · /usage · /context · /compress [preview] · /tools · /todo · /notifications", "队列": "/queue list · /queue add 内容 · /steer 内容 · /queue edit ID 内容 · /queue move ID 位置 · /queue remove ID · /queue clear · /queue run ID", "配置": "/config · /config setup · /config compression · /config key [clear] · /config set 字段 值 · /config reload（或 /reload）· /models [refresh] · /model 模型名；连接设置后续回合生效，外部CLI桥接需重启", "说明": "撤销/重试只改变会话历史；文件检查点覆盖Rust文件工具。终端、浏览器和外部程序的写入不会自动回退。" } ) ),
 		"/new" | "/reset" | "/clear" => {
 			if let Err( error ) = engine.close_session( session.id, SessionEndReason::NewSession ).await { return Err( error ); }
 			let title = if argument.is_empty() { "新会话" } else { argument };
@@ -96,8 +104,15 @@ pub async fn run( line: &str, engine: &Engine, store: &SqliteStore, models: &her
 		"/tools" => Ok( json!( engine.tool_specifications() ) ),
 		"/todo" => store.session_todos( session.id, None ).await,
 		"/notifications" => match engine.notifications( session.id ).await { Ok( value ) => Ok( json!( value ) ), Err( error ) => Err( error ) },
-		"/config" => crate::configuration::slash( argument, engine, models, session.id, cancel ).await,
-		"/reload" => models.reload( engine ).await,
+		"/config" | "/reload" | "/models" | "/model" => {
+			let Some( models ) = models else { return Err( AgentError::InvalidInput( "最小模式未加载设置服务".into() ) ); };
+			match command {
+				"/config" => crate::configuration::slash( argument, engine, models, session.id, cancel ).await,
+				"/reload" => models.reload( engine ).await,
+				"/model" => if argument.is_empty() { engine.runtime_info() } else { models.change_model( engine, argument ).await },
+				_ => if matches!( argument, "" | "refresh" | "--refresh" ) { match models.models( !argument.is_empty() ).await { Ok( value ) => Ok( json!( value ) ), Err( error ) => Err( error ) } } else { Err( AgentError::InvalidInput( "用法：/models [refresh]".into() ) ) },
+			}
+		},
 		"/worktree" => {
 			let action = match argument { "" | "list" => crate::git_workspace::Action::List, "prune" => crate::git_workspace::Action::Prune { dry_run: false }, "prune --dry-run" => crate::git_workspace::Action::Prune { dry_run: true }, "new" => crate::git_workspace::Action::New { name: None }, _ => match argument.strip_prefix( "new " ) { Some( name ) => crate::git_workspace::Action::New { name: Some( name.trim().into() ) }, None => return Err( AgentError::InvalidInput( "用法：/worktree [list|new 名称|prune [--dry-run]]".into() ) ) } };
 			crate::git_workspace::run( &config.home, &config.workspace, &action ).await
@@ -109,8 +124,6 @@ pub async fn run( line: &str, engine: &Engine, store: &SqliteStore, models: &her
 		"/workspace" => {
 			if argument.is_empty() { Ok( json!( { "workspace": config.workspace, "profile": config.profile_name } ) ) } else { let profiles = match hermes_runtime::ProfileService::open( config.profile_root.clone() ) { Ok( value ) => value, Err( error ) => return Err( error ) }; profiles.set_workspace( &config.profile_name, std::path::Path::new( argument ) ) }
 		},
-		"/models" => if matches!( argument, "" | "refresh" | "--refresh" ) { match models.models( !argument.is_empty() ).await { Ok( value ) => Ok( json!( value ) ), Err( error ) => Err( error ) } } else { Err( AgentError::InvalidInput( "用法：/models [refresh]".into() ) ) },
-		"/model" => if argument.is_empty() { engine.runtime_info() } else { models.change_model( engine, argument ).await },
 		_ => Err( AgentError::InvalidInput( "未知命令；输入 /help 查看可用命令。要发送以 / 开头的原文，请加一个空格前缀。".into() ) ),
 	};
 	match result { Ok( value ) => Ok( Outcome::Display( value ) ), Err( error ) => Err( error ) }

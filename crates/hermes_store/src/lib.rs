@@ -19,6 +19,7 @@ mod usage;
 mod session_ops;
 mod session_queue;
 mod snapshots;
+mod memory_trace;
 
 #[ cfg( test ) ]
 mod tests;

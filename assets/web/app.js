@@ -5,6 +5,12 @@ Created Time  ->  2026-10-25 21:50:00 Sun
 */
 "use strict";
 
+const personal = document.documentElement.dataset.mode === "personal";
+let ctrlEnter = false;
+let modelSelected = !personal;
+let modelRevision = null;
+let desktop = false;
+let assistantName = personal ? "AiWS" : "Hermes";
 const byId = ( id ) => document.getElementById( id );
 const elements = {
 	list: byId( "session-list" ), count: byId( "session-count" ), search: byId( "search-sessions" ), title: byId( "session-title" ),
@@ -31,7 +37,7 @@ function notice( text, informational = false ) {
 function controls() {
 	const running = busy();
 	const locked = state.loading || state.managing || state.attachmentLoading;
-	elements.send.disabled = !state.ready || locked || running || ( !elements.prompt.value.trim() && !state.attachments.length );
+	elements.send.disabled = !modelSelected || !state.ready || locked || running || ( !elements.prompt.value.trim() && !state.attachments.length );
 	elements.send.hidden = running;
 	elements.stop.hidden = !running;
 	elements.stop.disabled = !state.selected;
@@ -40,7 +46,7 @@ function controls() {
 	elements.prompt.disabled = locked || !state.ready;
 	elements.manage.disabled = !state.ready || locked || running || !state.selected;
 	elements.attach.disabled = !state.ready || locked || running;
-	for( const button of [ elements.queue, elements.steer ] ) { button.hidden = !running; button.disabled = queuePosting || locked || !state.selected || ( !elements.prompt.value.trim() && !state.attachments.length ); }
+	for( const button of [ elements.queue, elements.steer ] ) { button.hidden = personal || !running; button.disabled = queuePosting || locked || !state.selected || ( !elements.prompt.value.trim() && !state.attachments.length ); }
 	for( const list of [ elements.list, elements.mobileList ] ) {
 		for( const button of list.querySelectorAll( "button" ) ) { button.disabled = running || locked; }
 	}
@@ -73,9 +79,9 @@ function message( role, text ) {
 	heading.className = "message-heading";
 	const avatar = document.createElement( "span" );
 	avatar.className = "message-avatar";
-	avatar.textContent = role === "user" ? "你" : "H";
+	avatar.textContent = role === "user" ? ( personal ? "" : "你" ) : personal ? "✦" : "H";
 	const label = document.createElement( "span" );
-	label.textContent = role === "user" ? "你" : role === "system" ? "会话提示" : "Hermes";
+	label.textContent = role === "user" ? "你" : role === "system" ? "会话提示" : assistantName;
 	heading.append( avatar, label );
 	const body = document.createElement( "div" );
 	body.className = "message-body";
@@ -150,6 +156,7 @@ function renderMessages( messages ) {
 		if( tool.status.textContent === "执行中" ) { tool.status.textContent = state.remoteRunning ? "执行中" : "未完成"; }
 	}
 	scrollToEnd();
+	if( personal ) { refreshUsage(); }
 }
 
 function displayDate( milliseconds ) {
@@ -190,10 +197,11 @@ function renderSessions() {
 			} );
 			list.append( button );
 		}
+		if( personal ) { elements.count.textContent = String( count ); }
 		if( !count ) {
 			const empty = document.createElement( "p" );
 			empty.className = "sidebar-empty";
-			empty.textContent = filter ? "没有匹配的会话" : "新想法，从第一条消息开始";
+			empty.textContent = filter ? "没有匹配的会话" : personal ? "发送第一条消息后，会话会出现在这里。" : "新想法，从第一条消息开始";
 			list.append( empty );
 		}
 	}
@@ -214,14 +222,18 @@ async function selectSession( id, fromManagement = false ) {
 	state.loading = true;
 	controls();
 	try {
-		const response = await api( "/api/sessions/" + encodeURIComponent( id ) + "/messages" );
+		// 主动选择才更新便携档案的续聊位置。刷新消息仍使用只读接口。
+		const path = "/api/sessions/" + encodeURIComponent( id );
+		const response = personal ? await api( path + "/select", { method: "POST", body: "{}" } ) : await api( path + "/messages" );
 		const body = await response.json();
+		if( personal ) { switchDraft( id ); }
 		state.selected = id;
 		state.remoteRunning = body.running;
 		const session = state.sessions.find( ( item ) => item.id === id );
 		elements.title.textContent = session ? session.title : "会话";
 		history.replaceState( null, "", "#" + id );
 		renderMessages( body.messages );
+		if( personal && readingBySession.get( id ) != null ) { elements.scroll.scrollTop = readingBySession.get( id ); }
 		renderSessions();
 		notice( body.running ? "此会话正在另一个连接中运行。可等待完成后刷新，或点击停止。" : "", true );
 		elements.status.textContent = body.running ? "会话运行中" : "已恢复会话";
@@ -236,6 +248,7 @@ async function createSession( title ) {
 	const response = await api( "/api/sessions", { method: "POST", body: JSON.stringify( { title } ) } );
 	const session = await response.json();
 	await refreshSessions();
+	if( personal && !state.selected ) { draftBySession.delete( null ); }
 	state.selected = session.id;
 	state.remoteRunning = false;
 	elements.title.textContent = session.title;
@@ -290,6 +303,7 @@ async function consumeEvents( response, onEvent ) {
 async function sendMessage( event, queued = null ) {
 	event.preventDefault();
 	if( busy() || state.loading || state.managing || state.attachmentLoading || !state.ready ) { return; }
+	if( !modelSelected ) { byId( "choose-model" ).click(); return; }
 	const text = queued ? queued.text : elements.prompt.value;
 	const attachments = queued ? [] : state.attachments;
 	if( !text.trim() && !attachments.length && !( queued && queued.has_attachments ) ) { return; }
@@ -307,12 +321,16 @@ async function sendMessage( event, queued = null ) {
 		state.tools.clear();
 		notice( "" );
 		updateAttachmentSummary();
-		elements.status.textContent = "Hermes 正在思考…";
+		elements.status.textContent = assistantName + " 正在思考…";
 		controls();
 		scrollToEnd();
 		const endpoint = queued ? "/queue/" + encodeURIComponent( queued.id ) + "/run" : "/turns";
-		const response = await api( "/api/sessions/" + encodeURIComponent( selected ) + endpoint, { method: "POST", body: JSON.stringify( queued ? {} : { text, attachments } ), signal: controller.signal } );
-		if( !queued && elements.prompt.value === text ) { elements.prompt.value = ""; }
+		const response = await api( "/api/sessions/" + encodeURIComponent( selected ) + endpoint, { method: "POST", body: JSON.stringify( queued ? {} : { text, attachments, revision: personal ? modelRevision : undefined } ), signal: controller.signal } );
+		if( !queued && elements.prompt.value === text ) {
+			elements.prompt.value = "";
+			if( personal ) { resizePrompt(); }
+			if( desktop ) { window.ipc.postMessage( "draft:" ); }
+		}
 		if( !queued && state.attachments === attachments ) { state.attachments = []; }
 		updateAttachmentSummary();
 		message( "user", text + attachmentLabels( attachments ) );
@@ -568,7 +586,7 @@ byId( "export-session" ).addEventListener( "click", () => manageAction( async ()
 elements.form.addEventListener( "submit", sendMessage );
 elements.prompt.addEventListener( "input", controls );
 elements.prompt.addEventListener( "keydown", ( event ) => {
-	if( event.key === "Enter" && !event.shiftKey && !event.isComposing ) {
+	if( event.key === "Enter" && !event.shiftKey && !event.isComposing && ( !ctrlEnter || event.ctrlKey ) ) {
 		event.preventDefault();
 		if( !elements.send.disabled && !busy() ) { elements.form.requestSubmit(); }
 	}
@@ -585,6 +603,19 @@ byId( "back-to-chat" ).addEventListener( "click", () => { elements.sessionsDialo
 elements.stop.addEventListener( "click", () => { stopTurn().catch( showError ); } );
 elements.newButton.addEventListener( "click", () => {
 	if( busy() || state.loading || !state.ready ) { return; }
+	if( personal ) {
+		// 用户可以先写草稿或试选模型，首次真正发送再建立会话。
+		switchDraft( null );
+		state.selected = null;
+		elements.title.textContent = "新会话";
+		history.replaceState( null, "", location.pathname + location.search );
+		renderMessages( [] );
+		renderSessions();
+		notice( "" );
+		elements.status.textContent = "准备就绪";
+		elements.prompt.focus();
+		return;
+	}
 	elements.newTitle.value = "";
 	elements.dialog.showModal();
 	elements.newTitle.focus();
@@ -609,7 +640,9 @@ elements.newForm.addEventListener( "submit", async ( event ) => {
 } );
 for( const button of document.querySelectorAll( "[data-prompt]" ) ) {
 	button.addEventListener( "click", () => {
+		if( personal && elements.prompt.value.trim() ) { elements.prompt.focus(); return; }
 		elements.prompt.value = button.dataset.prompt;
+		if( personal ) { elements.prompt.dispatchEvent( new Event( "input" ) ); }
 		elements.prompt.focus();
 		controls();
 	} );
@@ -622,21 +655,292 @@ document.addEventListener( "keydown", ( event ) => {
 	}
 } );
 
+// ND-Astralan · 草稿属于会话，空白页也有独立草稿。只保留在当前窗口，避免浏览器写入明文。
+const draftBySession = new Map();
+const readingBySession = new Map();
+function switchDraft( next ) {
+	if( !personal || next === state.selected ) { return; }
+	const box = elements.scroll;
+	if( state.selected ) {
+		const atBottom = box.scrollHeight - box.clientHeight - box.scrollTop <= 4;
+		readingBySession.set( state.selected, atBottom ? null : box.scrollTop );
+	}
+	if( elements.prompt.value ) { draftBySession.set( state.selected, elements.prompt.value ); }
+	else { draftBySession.delete( state.selected ); }
+	elements.prompt.value = draftBySession.get( next ) || "";
+	if( desktop ) { window.ipc.postMessage( "draft:" + elements.prompt.value ); }
+	resizePrompt();
+}
+function resizePrompt() {
+	const field = elements.prompt;
+	const box = elements.scroll;
+	const bottom = box.scrollHeight - box.clientHeight - box.scrollTop < 4;
+	field.style.height = "auto";
+	field.style.height = Math.max( 52, field.scrollHeight ) + "px";
+	if( bottom && state.selected ) { scrollToEnd(); }
+}
+
+// 仅展示存储层记录的实际用量。累计请求量不能代替当前上下文占用。
+let usageVersion = 0;
+async function refreshUsage() {
+	const version = ++usageVersion;
+	const button = byId( "session-usage" );
+	button.hidden = true;
+	byId( "save-state" ).textContent = state.selected ? "本机会话" : "草稿仅在本窗口保留";
+	if( !state.selected || !state.messages.length ) { return; }
+	const rounds = state.messages.filter( item => item.role === "user" || item.role === "user_rich" ).length;
+	const value = number => Number.isSafeInteger( number ) ? number.toLocaleString( "zh-CN" ) : "未报告";
+	try {
+		const data = await ( await api( sessionPath( "usage" ) ) ).json();
+		if( version !== usageVersion ) { return; }
+		const usage = data.usage;
+		const detail = byId( "usage-details" );
+		detail.replaceChildren();
+		const add = ( name, content ) => {
+			const label = document.createElement( "dt" ), number = document.createElement( "dd" );
+			label.textContent = name;
+			number.textContent = content;
+			detail.append( label, number );
+		};
+		add( "用户消息", value( rounds ) );
+		add( "已报告用量的请求", value( data.requests_with_usage ) );
+		add( "输入 tokens", value( usage.input_tokens ) );
+		add( "输出 tokens", value( usage.output_tokens ) );
+		if( usage.cached_input_tokens != null ) { add( "其中缓存输入", value( usage.cached_input_tokens ) ); }
+		if( usage.reasoning_tokens != null ) { add( "其中推理", value( usage.reasoning_tokens ) ); }
+		if( usage.cost?.amount_usd != null ) { add( usage.cost.status === "known" ? "估算费用" : "已知部分费用", "$" + usage.cost.amount_usd ); }
+		byId( "usage-scope" ).textContent = data.scope || "只统计模型服务返回的数据";
+		const total = data.requests_with_usage && Number.isSafeInteger( usage.input_tokens ) && Number.isSafeInteger( usage.output_tokens )
+			? "累计 " + value( usage.input_tokens + usage.output_tokens ) + " tok" : "会话用量";
+		button.textContent = rounds + " 轮  ·  " + total + "  ⌃";
+		button.hidden = false;
+	} catch {
+		if( version === usageVersion ) { button.hidden = true; }
+	}
+}
+
+function personalPage() {
+	document.title = "AiWS · 个人智能体";
+	const find = selector => document.querySelector( selector );
+	find( ".brand" ).setAttribute( "aria-label", "AiWS · 新会话" );
+	find( ".brand" ).onclick = event => { event.preventDefault(); elements.newButton.click(); };
+	find( ".brand-mark" ).textContent = "✦";
+	find( ".brand > :last-child" ).textContent = "AiWS";
+	find( ".star-orbit" ).removeAttribute( "hidden" );
+	find( ".welcome-emblem" ).hidden = true;
+	find( ".eyebrow" ).hidden = true;
+	find( ".workspace-icon" ).textContent = "✧";
+	find( ".workspace-label" ).textContent = "个人档案";
+	find( "label[for=prompt]" ).textContent = "发送消息";
+	elements.prompt.rows = 1;
+	elements.prompt.addEventListener( "input", resizePrompt );
+	window.addEventListener( "resize", resizePrompt );
+	// 搜索只过滤导航列表，不会离开正在阅读的消息。Esc 清除过滤并回到草稿。
+	elements.search.placeholder = "搜索会话    Ctrl + K";
+	document.addEventListener( "keydown", event => {
+		if( event.isComposing ) { return; }
+		if( event.key === "Escape" && ( event.target === elements.search || event.target === elements.mobileSearch ) ) {
+			event.preventDefault();
+			elements.search.value = elements.mobileSearch.value = "";
+			renderSessions();
+			if( elements.sessionsDialog.open ) { elements.sessionsDialog.close(); }
+			elements.prompt.focus();
+		} else if( ( event.ctrlKey || event.metaKey ) && event.key.toLowerCase() === "k" && !document.querySelector( "dialog[open]" ) ) {
+			event.preventDefault();
+			if( elements.search.getClientRects().length ) { elements.search.focus(); elements.search.select(); }
+			else { elements.openSessions.click(); }
+		}
+	} );
+	elements.attach.hidden = true;
+	byId( "open-workbench" ).hidden = true;
+
+	// 窄屏和桌面共用同一套操作，避免复制控件导致状态不一致。
+	const nav = byId( "personal-nav" );
+	nav.hidden = false;
+	nav.prepend( elements.manage );
+	nav.append( byId( "personal-settings" ) );
+	for( const icon of nav.querySelectorAll( "svg" ) ) { icon.removeAttribute( "hidden" ); }
+	find( ".topbar-actions" ).hidden = true;
+	find( ".composer-toolbar" ).prepend( find( ".model-pill" ) );
+	const stage = document.createElement( "div" );
+	stage.className = "chat-stage";
+	elements.scroll.before( stage );
+	stage.append( elements.scroll, elements.welcome, find( ".composer-area" ), find( ".suggestions" ) );
+	const footer = byId( "personal-status" );
+	footer.hidden = false;
+	footer.prepend( elements.status );
+	find( ".bottom-note" ).hidden = true;
+	const usage = byId( "usage-dialog" );
+	byId( "session-usage" ).onclick = () => usage.showModal();
+	usage.querySelector( ".close-dialog" ).onclick = () => usage.close();
+	refreshUsage();
+	const examples = [
+		[ "一起想点子", "我有一个还没想清楚的点子。请先问我一个问题，帮我把它说清楚。" ],
+		[ "整理笔记", "请帮我整理接下来发给你的笔记，保留原意，单独列出还需要确认的地方。" ],
+		[ "规划下一步", "请帮我把接下来要做的事拆成几个能验证的步骤。先问问我的目标和时间安排。" ],
+	];
+	find( ".suggestions" ).querySelectorAll( "button" ).forEach( ( button, i ) => {
+		const [ title, prompt ] = examples[ i ];
+		button.textContent = title;
+		button.dataset.prompt = prompt;
+	} );
+}
+
+// 个人入口共用同一个设置文件，保存界面偏好时不改变绑定的模型和档案。
+function connectionSettings( status ) {
+	const info = status.personal;
+	const pill = document.querySelector( ".model-pill" );
+	const dot = document.querySelector( ".model-dot" );
+	const configure = byId( "choose-model" );
+	pill.setAttribute( "role", "button" );
+	pill.setAttribute( "aria-haspopup", "dialog" );
+	pill.tabIndex = 0;
+	pill.onclick = () => quickModels( info, changed );
+	pill.onkeydown = ( event ) => {
+		if( event.key === "Enter" || event.key === " " ) { event.preventDefault(); pill.click(); }
+	};
+	const dialog = byId( "preferences" );
+	const probe = byId( "probe-model" );
+	const result = byId( "probe-result" );
+	const apply = ( next ) => {
+		info.preferences = next;
+		ctrlEnter = next.ctrl_enter;
+		document.documentElement.classList.toggle( "plain", next.plain );
+		document.documentElement.classList.toggle( "has-photo", info.photo && !next.plain );
+		document.querySelector( ".keyboard-hint" ).textContent = ctrlEnter ? "Ctrl + Enter 发送 · Enter 换行" : "Enter 发送 · Shift + Enter 换行";
+	};
+	apply( info.preferences );
+	function displayModel() {
+		modelSelected = Boolean( info.saved_model && !info.problem );
+		modelRevision = info.revision;
+		const id = info.saved_model || "";
+		const entry = info.services?.[0]?.models.find( model => model.id === id );
+		const label = ( entry?.label || ( info.local_url ? id.split( /[\\/]/ ).pop() || id : id ) ) + ( entry?.effort ? " · " + entry.effort : "" );
+		byId( "model-name" ).textContent = modelSelected ? label : info.problem ? "检查模型设置" : "选择模型";
+		pill.title = info.problem || ( info.endpoint ? info.endpoint + " · " + id : "添加本机模型或 API" );
+		byId( "model-name" ).title = info.problem || id || "未配置模型，仍可查看和管理会话";
+		byId( "saved-model" ).textContent = label || "尚未配置模型";
+		byId( "saved-model" ).title = id;
+		byId( "saved-url" ).textContent = info.problem || info.endpoint || "可以先浏览会话，发送前再选择模型。";
+		configure.textContent = "管理模型与服务商";
+		probe.hidden = !info.local_url || Boolean( info.services?.[0]?.needs_key );
+		result.textContent = "";
+		dot.dataset.probe = info.problem ? "warning" : "";
+		dot.title = modelSelected ? "已配置模型，尚未检测连接" : "未连接模型";
+		document.querySelector( ".welcome-description" ).textContent = modelSelected ? "今天，想从哪里开始？" : "可以先写草稿，准备好后再选模型。";
+		elements.prompt.placeholder = "写下你的想法…";
+		elements.send.title = modelSelected ? "发送" : "请先选择模型";
+		controls();
+	}
+	displayModel();
+	function changed( next ) {
+		Object.assign( info, next );
+		displayModel();
+	}
+	configure.onclick = byId( "model-library" ).onclick = () => openModelPicker( info, changed );
+	probe.onclick = async () => {
+		probe.disabled = true;
+		const revision = modelRevision;
+		dot.dataset.probe = "pending";
+		result.textContent = "正在读取本机模型列表…";
+		try {
+			const data = await ( await api( "/api/personal/probe", { method: "POST" } ) ).json();
+			if( modelRevision !== revision ) { return; }
+			dot.dataset.probe = data.matches ? "ok" : "warning";
+			result.textContent = data.matches ? "连接正常，模型与配置一致。" : "服务正常，但列表中没有当前模型，请重新选择。";
+		} catch( error ) { if( revision === modelRevision ) { result.textContent = error.message; dot.dataset.probe = "warning"; } }
+		finally { probe.disabled = false; if( revision === modelRevision ) { dot.title = "上次检测 · " + result.textContent; } }
+	};
+	const settings = byId( "personal-settings" );
+	settings.hidden = false;
+	settings.onclick = () => {
+		byId( "sky" ).checked = !info.preferences.plain;
+		byId( "ctrl-enter" ).checked = ctrlEnter;
+		if( !probe.disabled ) { result.textContent = ""; }
+		byId( "preferences-result" ).textContent = "";
+		dialog.showModal();
+	};
+	byId( "dismiss-preferences" ).onclick = () => dialog.close();
+	byId( "preferences-form" ).onsubmit = async ( event ) => {
+		event.preventDefault();
+		const next = { plain: !byId( "sky" ).checked, ctrl_enter: byId( "ctrl-enter" ).checked };
+		byId( "save-preferences" ).disabled = true;
+		try {
+			await api( "/api/personal/preferences", { method: "POST", body: JSON.stringify( next ) } );
+			apply( next );
+			dialog.close();
+		} catch( error ) { byId( "preferences-result" ).textContent = error.message; }
+		finally { byId( "save-preferences" ).disabled = false; }
+	};
+}
+
+// 只在桌面宿主中保留未发出的输入。重建页面后等待原回合落库，不重放发送操作。
+function bindWindow() {
+	window.restoreDraft = ( text, position ) => {
+		elements.prompt.value = text;
+		resizePrompt();
+		if( position && position.id === state.selected && position.y !== null && !state.remoteRunning ) {
+			elements.scroll.scrollTop = position.y;
+		}
+		controls();
+	};
+	elements.prompt.addEventListener( "input", () => window.ipc.postMessage( "draft:" + elements.prompt.value ) );
+	window.ipc.postMessage( "ready" );
+	elements.scroll.addEventListener( "scroll", () => {
+		if( !busy() && state.selected && !state.loading ) {
+			const box = elements.scroll;
+			const atEnd = box.scrollHeight - box.clientHeight - box.scrollTop < 3;
+			window.ipc.postMessage( "position:" + JSON.stringify( { id: state.selected, y: atEnd ? null : Math.max( 0, Math.round( box.scrollTop ) ) } ) );
+		}
+	}, { passive: true } );
+	if( state.remoteRunning ) {
+		const session = state.selected;
+		notice( "已恢复窗口，正在等待原来的回复。", true );
+		const refresh = async () => {
+			if( !state.remoteRunning || state.selected !== session ) { return; }
+			try {
+				const status = await ( await api( "/api/status" ) ).json();
+				if( !state.remoteRunning || state.selected !== session ) { return; }
+				if( status.active_sessions.includes( session ) ) { setTimeout( refresh, 1000 ); return; }
+				state.remoteRunning = false;
+				await selectSession( session );
+			} catch( error ) { showError( error ); }
+		};
+		setTimeout( refresh, 500 );
+	}
+}
+
 async function start() {
+	if( personal ) { personalPage(); }
 	try {
 		const response = await api( "/api/status" );
 		const status = await response.json();
 		byId( "model-name" ).textContent = status.model;
+		byId( "model-name" ).title = status.model;
 		const workspaceParts = status.workspace.split( /[\\/]/ ).filter( Boolean );
 		byId( "workspace-name" ).textContent = workspaceParts.length ? workspaceParts[ workspaceParts.length - 1 ] : "本地工作空间";
 		byId( "workspace-path" ).textContent = status.workspace;
 		byId( "workspace-path" ).title = status.workspace;
+		if( personal ) {
+			if( status.personal ) {
+				connectionSettings( status );
+				desktop = Boolean( status.personal.desktop && window.ipc );
+			}
+			assistantName = status.profile === "default" ? "AiWS" : status.profile;
+			const display = status.profile === "default" ? "默认档案" : status.profile;
+			document.querySelector( ".welcome h1" ).textContent = assistantName;
+			byId( "workspace-name" ).textContent = display;
+			byId( "workspace-path" ).textContent = "本地服务已连接";
+			byId( "workspace-path" ).title = status.workspace;
+			document.querySelector( ".workspace-label" ).textContent = display;
+		}
 		byId( "connection-dot" ).classList.add( "connected" );
 		byId( "connection-dot" ).title = "已连接本机服务";
 		state.ready = !status.shutting_down;
 		await refreshSessions();
-		const requested = location.hash.slice( 1 );
+		const requested = location.hash.slice( 1 ) || ( personal && status.selected );
 		if( requested && state.sessions.some( ( session ) => session.id === requested ) ) { await selectSession( requested ); }
+		if( desktop ) { bindWindow(); }
 		controls();
 	} catch( error ) {
 		state.ready = false;
@@ -648,4 +952,3 @@ document.addEventListener( "hermes-model-changed", async () => {
 	try { const response = await api( "/api/status" ); const status = await response.json(); byId( "model-name" ).textContent = status.model; } catch( error ) { showError( error ); }
 } );
 start();
-

@@ -3,7 +3,7 @@
 //! ::  Created Time  ->  2026-10-25 22:04:00 Sun
 
 pub(crate) mod files;
-mod process;
+pub(crate) mod process;
 pub(crate) mod extended;
 mod patch;
 mod checkpoints;
@@ -58,12 +58,16 @@ pub struct BuiltinTools {
 	media: Option< media::MediaTools >,
 	read_versions: tokio::sync::Mutex< std::collections::HashMap< ( SessionId, String ), String > >,
 	checkpoints: Option< FileCheckpoints >,
+	mcp: Option< Arc< crate::McpTools > >,
+	hermes_plugins: Option< Arc< crate::hermes_native_plugins::HermesNativePlugins > >,
 }
 
 impl BuiltinTools {
 	pub async fn register_browser_secret( &self, session: SessionId, value: &str ) -> Result< (), AgentError > { match &self.browser { Some( browser ) => browser.register_secret( session, value ).await, None => Err( AgentError::Tool( "浏览器未配置".into() ) ) } }
-	pub fn new( workspace: PathBuf, store: Arc< SqliteStore >, allow_shell: bool ) -> Self { let execution = execution::ExecutionTools::new( workspace.clone(), ExecutionConfig::default() ); Self { workspace, store, allow_shell, memory: None, feedback: None, local_models: None, extended: None, skills: None, execution, browser: None, computer: None, media: None, read_versions: tokio::sync::Mutex::new( std::collections::HashMap::new() ), checkpoints: None } }
+	pub fn new( workspace: PathBuf, store: Arc< SqliteStore >, allow_shell: bool ) -> Self { let execution = execution::ExecutionTools::new( workspace.clone(), ExecutionConfig::default() ); Self { workspace, store, allow_shell, memory: None, feedback: None, local_models: None, extended: None, skills: None, execution, browser: None, computer: None, media: None, read_versions: tokio::sync::Mutex::new( std::collections::HashMap::new() ), checkpoints: None, mcp: None, hermes_plugins: None } }
 	pub fn with_checkpoints( mut self, checkpoints: FileCheckpoints ) -> Self { self.checkpoints = Some( checkpoints ); self }
+	pub fn with_mcp( mut self, mcp: Arc< crate::McpTools > ) -> Self { self.mcp = Some( mcp ); self }
+	pub fn with_hermes_plugins( mut self, plugins: Arc< crate::hermes_native_plugins::HermesNativePlugins > ) -> Self { self.hermes_plugins = Some( plugins ); self }
 
 	pub fn with_config( mut self, config: ToolsConfig ) -> Result< Self, AgentError > {
 		self.execution = match execution::ExecutionTools::configured( self.workspace.clone(), config.execution ) { Ok( value ) => value, Err( error ) => return Err( error ) };
@@ -95,6 +99,8 @@ impl BuiltinTools {
 
 	async fn dispatch( &self, session: SessionId, call: &ToolCall, cancel: &CancellationToken ) -> Result< ToolOutput, AgentError > {
 		if cancel.is_cancelled() { return Err( AgentError::Cancelled ); }
+		if let Some( mcp ) = &self.mcp && mcp.specifications().iter().any( |spec| spec.name == call.name ) { return mcp.execute( call, cancel ).await; }
+		if let Some( plugins ) = &self.hermes_plugins && plugins.supports( &call.name ) { return plugins.execute( session, call, cancel ).await; }
 		if matches!( call.name.as_str(), "terminal" | "process_manage" | "execute_code" ) {
 			if !self.allow_shell { return Err( AgentError::Tool( "命令执行尚未启用；启动时使用--allow-shell或配置allow_shell".into() ) ); }
 			return self.execution.execute( session, call, cancel ).await;
@@ -212,15 +218,28 @@ impl ToolExecutor for BuiltinTools {
 		if self.local_models.is_some() { tools.extend( LocalModels::specifications() ); }
 		if let Some( extended ) = &self.extended { tools.extend( extended.specifications() ); }
 		if self.skills.is_some() { tools.extend( SkillLibrary::specifications() ); }
+		if let Some( mcp ) = &self.mcp { tools.extend( mcp.specifications() ); }
+		if let Some( plugins ) = &self.hermes_plugins { tools.extend( plugins.specifications().iter().cloned() ); }
 		tools
 	}
 
 	async fn execute( &self, session: SessionId, call: &ToolCall, cancel: &CancellationToken ) -> Result< ToolOutput, AgentError > {
 		let started = std::time::Instant::now();
-		let pending = match &self.checkpoints { Some( checkpoints ) => match checkpoints.capture( session, call ).await { Ok( value ) => value, Err( error ) => return self.finish_tool( session, call, started, Err( error ) ).await }, None => None };
-		let result = self.dispatch( session, call, cancel ).await;
-		if let ( Some( checkpoints ), Some( pending ) ) = ( &self.checkpoints, pending ) && let Err( error ) = checkpoints.finish( pending, matches!( &result, Ok( output ) if !output.is_error ) ).await { return self.finish_tool( session, call, started, Err( error ) ).await; }
-		self.finish_tool( session, call, started, result ).await
+		let mut effective_call = call.clone();
+		let blocked = match &self.hermes_plugins { Some( plugins ) => match plugins.pre_tool_call( &mut effective_call, session, cancel ).await { Ok( message ) => message, Err( error ) => return Err( error ) }, None => None };
+		let was_blocked = blocked.is_some();
+		let ( pending, mut result ) = match blocked {
+			Some( message ) => ( None, Err( AgentError::Tool( message ) ) ),
+			None => {
+				match &self.checkpoints {
+					Some( checkpoints ) => match checkpoints.capture( session, &effective_call ).await { Ok( pending ) => ( pending, self.dispatch( session, &effective_call, cancel ).await ), Err( error ) => ( None, Err( error ) ) },
+					None => ( None, self.dispatch( session, &effective_call, cancel ).await ),
+				}
+			}
+		};
+		if let ( Some( checkpoints ), Some( pending ) ) = ( &self.checkpoints, pending ) && let Err( error ) = checkpoints.finish( pending, matches!( &result, Ok( output ) if !output.is_error ) ).await { result = Err( error ); }
+		if let Some( plugins ) = &self.hermes_plugins { plugins.post_tool_call( &effective_call, session, &result, started, was_blocked ).await; }
+		self.finish_tool( session, &effective_call, started, result ).await
 	}
 
 	async fn shutdown( &self ) -> Result< (), AgentError > {
@@ -230,6 +249,7 @@ impl ToolExecutor for BuiltinTools {
 		if let Some( computer ) = &self.computer && let Err( error ) = computer.shutdown().await { errors.push( error.to_string() ); }
 		if let Some( media ) = &self.media && let Err( error ) = media.shutdown().await { errors.push( error.to_string() ); }
 		if let Some( models ) = &self.local_models && let Err( error ) = models.shutdown().await { errors.push( error.to_string() ); }
+		if let Some( plugins ) = &self.hermes_plugins && let Err( error ) = plugins.shutdown().await { errors.push( error.to_string() ); }
 		if errors.is_empty() { Ok( () ) } else { Err( AgentError::Tool( errors.join( "; " ) ) ) }
 	}
 

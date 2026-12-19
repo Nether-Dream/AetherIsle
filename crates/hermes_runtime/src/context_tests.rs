@@ -7,6 +7,9 @@ use hermes_core::{ ToolExecutor, render_blocks };
 use serde_json::Value;
 use crate::BuiltinTools;
 
+#[ path = "memory_trace_tests.rs" ]
+mod memory_trace;
+
 struct TestDirectory {
 	root: PathBuf,
 	parent: PathBuf,
@@ -38,7 +41,7 @@ fn fixture( allow_shell: bool ) -> Fixture {
 		if let Err( error ) = std::fs::create_dir_all( path ) { panic!( "创建测试目录：{error}" ); }
 	}
 	let store = match SqliteStore::open( home.join( "state.db" ) ) { Ok( store ) => Arc::new( store ), Err( error ) => panic!( "{error}" ) };
-	let config = RuntimeConfig { launch: crate::LaunchOptions::default(), profile_root: home.clone(), profile_name: "default".into(), home, workspace, model: "configured-model-alias".into(), base_url: "https://service.example/private-routing-token/v1".into(), allow_shell, max_tool_rounds: 4, request_timeout_seconds: 10, system_prompt: "custom prompt".into(), api_key: Some( "sentinel-not-a-real-api-key".into() ), compression: None, local_models: crate::LocalModelsConfig::default(), provider: crate::ProviderOptions::default(), web_tools: crate::WebToolsConfig::default(), skills: crate::SkillsConfig::default(), tools: crate::ToolsConfig::default(), bridge: None, moa: None };
+	let config = RuntimeConfig { launch: crate::LaunchOptions::default(), profile_root: home.clone(), profile_name: "default".into(), home, workspace, model: "configured-model-alias".into(), base_url: "https://service.example/private-routing-token/v1".into(), allow_shell, max_tool_rounds: 4, request_timeout_seconds: 10, system_prompt: "custom prompt".into(), api_key: Some( "sentinel-not-a-real-api-key".into() ), compression: None, compression_review: None, compression_self_review: false, local_models: crate::LocalModelsConfig::default(), provider: crate::ProviderOptions::default(), web_tools: crate::WebToolsConfig::default(), skills: crate::SkillsConfig::default(), tools: crate::ToolsConfig::default(), bridge: None, moa: None };
 	Fixture { store, config, _directory: TestDirectory { root, parent } }
 }
 

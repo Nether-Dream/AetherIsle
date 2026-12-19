@@ -1,0 +1,9 @@
+[package]
+name = "aiws-slint"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+demo = { path = "../demo" }
+slint = { version = "=1.14.1", default-features = false, features = ["std", "unstable-winit-030", "backend-winit", "renderer-software", "compat-1-2"] }

@@ -10,7 +10,12 @@ rust-version.workspace = true
 authors.workspace = true
 license.workspace = true
 
+[ features ]
+default = [ "native-speech" ]
+native-speech = [ "dep:kittentts", "dep:hound", "dep:neutts", "dep:ort" ]
+
 [ dependencies ]
+dunce.workspace = true
 httpdate.workspace = true
 hmac.workspace = true
 time.workspace = true
@@ -20,10 +25,10 @@ portable-pty.workspace = true
 tokio-tungstenite.workspace = true
 image.workspace = true
 kothok-edge-tts.workspace = true
-kittentts.workspace = true
-hound.workspace = true
-neutts.workspace = true
-ort.workspace = true
+kittentts = { workspace = true, optional = true }
+hound = { workspace = true, optional = true }
+neutts = { workspace = true, optional = true }
+ort = { workspace = true, optional = true }
 chacha20poly1305.workspace = true
 argon2.workspace = true
 zeroize.workspace = true
@@ -33,6 +38,7 @@ sha1.workspace = true
 regex.workspace = true
 globset.workspace = true
 scraper.workspace = true
+semver.workspace = true
 zip.workspace = true
 quick-xml.workspace = true
 pdf-extract.workspace = true

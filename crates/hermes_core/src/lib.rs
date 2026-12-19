@@ -17,7 +17,7 @@ use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 pub use engine::{ Engine, EngineModel, EngineOptions };
-pub use compression::{ CompressionCheckpoint, CompressionOptions, CompressionStore, ContextCompressor, compression_digest, summary_projection, validate_compression_checkpoint };
+pub use compression::{ CompressionCheckpoint, CompressionOptions, CompressionStore, ContextCompressor, compression_digest, estimate_request, summary_projection, validate_compression_checkpoint };
 pub use injection::{ ContextBlock, ContextRow, render_blocks };
 pub use lifecycle::{ SessionEndReason, SessionLifecycle };
 
@@ -273,4 +273,25 @@ pub trait SessionStore: Send + Sync {
 #[ async_trait ]
 pub trait ContextProvider: Send + Sync {
 	async fn context( &self, session: SessionId, messages: &[ Message ] ) -> Result< Vec< ContextBlock >, AgentError >;
+	async fn prepare_context( &self, session: SessionId, messages: &[ Message ] ) -> Result< PreparedContext, AgentError > {
+		match self.context( session, messages ).await {
+			Ok( blocks ) => Ok( PreparedContext { blocks, observer: None } ),
+			Err( error ) => Err( error ),
+		}
+	}
+}
+
+// ND-Astralan：观察器只随本次组装结果传递，预览、并行会话、压缩重试互不共享。
+pub struct PreparedContext {
+	pub blocks: Vec< ContextBlock >,
+	pub observer: Option< Box< dyn RequestObserver > >,
+}
+
+#[ derive( Clone, Copy, Serialize ) ]
+#[ serde( rename_all = "snake_case" ) ]
+pub enum AdapterOutcome { Returned, ContextExceeded, Failed, Cancelled }
+
+#[ async_trait ]
+pub trait RequestObserver: Send + Sync {
+	async fn observe( &self, turn: TurnId, request: &[ Message ], estimated_tokens: Option< usize >, retry: bool, outcome: AdapterOutcome ) -> Result< (), AgentError >;
 }

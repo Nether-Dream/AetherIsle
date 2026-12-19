@@ -39,6 +39,9 @@ pub struct CompressionCheckpoint {
 
 #[ async_trait ]
 pub trait ContextCompressor: Send + Sync {
+	// 仅当每段候选都经主模型审核后才允许复用带审核标记的检查点。
+	fn requires_review( &self ) -> bool { false }
+	fn self_review( &self ) -> bool { false }
 	async fn summarize( &self, previous_summary: Option< &str >, messages: &[ Message ], max_summary_chars: usize, cancel: &CancellationToken ) -> Result< String, AgentError >;
 	async fn summarize_for_session( &self, _session: SessionId, previous_summary: Option< &str >, messages: &[ Message ], max_summary_chars: usize, cancel: &CancellationToken ) -> Result< String, AgentError > { self.summarize( previous_summary, messages, max_summary_chars, cancel ).await }
 }
@@ -47,6 +50,18 @@ pub trait ContextCompressor: Send + Sync {
 pub trait CompressionStore: Send + Sync {
 	async fn load_checkpoint( &self, session: SessionId ) -> Result< Option< CompressionCheckpoint >, AgentError >;
 	async fn save_checkpoint( &self, session: SessionId, previous: Option< &CompressionCheckpoint >, checkpoint: &CompressionCheckpoint ) -> Result< (), AgentError >;
+}
+
+// 将审核版本绑定到原始历史和最终摘要，旧格式仍按原有摘要校验。
+const REVIEW_VERSION: &str = "review-v1:";
+const SELF_REVIEW_VERSION: &str = "self-review-v1:";
+// 双模型沿用已有的校验算法。自审额外把版本写入哈希，防止只改前缀就把自审结果当成双模型审核结果。
+fn reviewed_digest( source: &str, summary: &str, version: &str ) -> String {
+	let mut hash = Sha256::new();
+	if version == SELF_REVIEW_VERSION { hash.update( version.as_bytes() ); }
+	hash.update( source.as_bytes() );
+	hash.update( summary.as_bytes() );
+	format!( "{version}{:x}", hash.finalize() )
 }
 
 pub fn compression_digest( messages: &[ Message ] ) -> Result< String, AgentError > {
@@ -85,7 +100,8 @@ pub fn validate_compression_checkpoint( checkpoint: &CompressionCheckpoint, mess
 	let head_end = match boundaries.get( 1 ) { Some( boundary ) => *boundary, None => return Err( AgentError::Storage( "压缩检查点缺少受保护的首回合".into() ) ) };
 	if checkpoint.through_messages <= head_end || !boundaries.contains( &checkpoint.through_messages ) { return Err( AgentError::Storage( "压缩检查点不在完整回合边界".into() ) ); }
 	let digest = match compression_digest( &messages[ ..checkpoint.through_messages ] ) { Ok( digest ) => digest, Err( error ) => return Err( error ) };
-	if checkpoint.source_digest != digest { return Err( AgentError::Storage( "压缩检查点与原始历史不一致，拒绝使用过期摘要".into() ) ); }
+	let version = if checkpoint.source_digest.starts_with( SELF_REVIEW_VERSION ) { SELF_REVIEW_VERSION } else { REVIEW_VERSION };
+	if checkpoint.source_digest != digest && checkpoint.source_digest != reviewed_digest( &digest, &checkpoint.summary, version ) { return Err( AgentError::Storage( "压缩检查点与原始历史不一致，拒绝使用过期摘要".into() ) ); }
 	Ok( () )
 }
 
@@ -96,7 +112,7 @@ fn estimate_text( text: &str ) -> usize {
 	other.saturating_add( ascii.div_ceil( 4 ) )
 }
 
-pub(crate) fn estimate_request( messages: &[ Message ], tools: &[ ToolSpec ] ) -> Result< usize, AgentError > {
+pub fn estimate_request( messages: &[ Message ], tools: &[ ToolSpec ] ) -> Result< usize, AgentError > {
 	let projection = summary_projection( messages );
 	let serialized = match serde_json::to_string( &( projection, tools ) ) { Ok( text ) => text, Err( error ) => return Err( AgentError::InvalidInput( format!( "上下文估算序列化失败：{error}" ) ) ) };
 	let mut tokens = estimate_text( &serialized ).saturating_add( messages.len().saturating_mul( 10 ) );
@@ -160,32 +176,39 @@ impl Compression {
 		if cancel.is_cancelled() { return Err( AgentError::Cancelled ); }
 		let boundaries = match user_boundaries( messages ) { Ok( boundaries ) => boundaries, Err( error ) => return Err( error ) };
 		let head_end = match boundaries.get( 1 ) { Some( value ) => *value, None => messages.len() };
-		let previous = match self.store.load_checkpoint( session ).await { Ok( previous ) => previous, Err( error ) => return Err( error ) };
-		if let Some( checkpoint ) = &previous && let Err( error ) = validate_compression_checkpoint( checkpoint, messages ) { return Err( error ); }
+		let stored = match self.store.load_checkpoint( session ).await { Ok( previous ) => previous, Err( error ) => return Err( error ) };
+		// 升级到审核模式时从原文重建，但提交时仍用读取到的旧值检查并发更新。
+		let reviewed = self.compressor.requires_review();
+		// 切换审核方式后，不把上一种方式的结论直接交给新模型。直压模式则允许继续使用已验证的旧摘要。
+		let version = if self.compressor.self_review() { SELF_REVIEW_VERSION } else { REVIEW_VERSION };
+		let previous = stored.as_ref().filter( |item| !reviewed || item.source_digest.starts_with( version ) );
+		if let Some( checkpoint ) = previous && let Err( error ) = validate_compression_checkpoint( checkpoint, messages ) { return Err( error ); }
 		let mut request = prefix.to_vec();
-		request.extend( history_view( messages, previous.as_ref(), head_end ) );
+		request.extend( history_view( messages, previous, head_end ) );
 		let estimate = match estimate_request( &request, tools ) { Ok( estimate ) => estimate, Err( error ) => return Err( error ) };
 		if !force && estimate < self.options.trigger_estimated_tokens { return Ok( request ); }
 		let cutoff = match boundaries.len().checked_sub( self.options.keep_recent_turns.saturating_add( 1 ) ) { Some( index ) => boundaries[ index ], None => 0 };
-		let start = match &previous { Some( checkpoint ) => checkpoint.through_messages, None => head_end };
+		let start = match previous { Some( checkpoint ) => checkpoint.through_messages, None => head_end };
 		if cutoff > start {
 			let minimal = CompressionCheckpoint { through_messages: cutoff, source_digest: String::new(), summary: String::new() };
 			let mut protected = prefix.to_vec();
 			protected.extend( history_view( messages, Some( &minimal ), head_end ) );
 			let protected_estimate = match estimate_request( &protected, tools ) { Ok( estimate ) => estimate, Err( error ) => return Err( error ) };
 			if protected_estimate >= self.options.max_estimated_tokens { return Err( budget_error( protected_estimate, self.options.max_estimated_tokens ) ); }
-			let previous_summary = match &previous { Some( checkpoint ) => Some( checkpoint.summary.as_str() ), None => None };
+			let previous_summary = match previous { Some( checkpoint ) => Some( checkpoint.summary.as_str() ), None => None };
 			let summary = match self.summarize_window( session, previous_summary, messages, &boundaries, start, cutoff, cancel ).await { Ok( summary ) => summary, Err( error ) => return Err( error ) };
 			if cancel.is_cancelled() { return Err( AgentError::Cancelled ); }
 			if summary.trim().is_empty() || summary.chars().count() > self.options.max_summary_chars { return Err( AgentError::Provider( "压缩模型未返回完整且符合长度限制的摘要；原始历史和旧检查点保持不变".into() ) ); }
 			let digest = match compression_digest( &messages[ ..cutoff ] ) { Ok( digest ) => digest, Err( error ) => return Err( error ) };
-			let checkpoint = CompressionCheckpoint { through_messages: cutoff, source_digest: digest, summary };
+			let source_digest = if reviewed { reviewed_digest( &digest, &summary, version ) } else { digest };
+			let checkpoint = CompressionCheckpoint { through_messages: cutoff, source_digest, summary };
 			let mut compressed = prefix.to_vec();
 			compressed.extend( history_view( messages, Some( &checkpoint ), head_end ) );
 			let compressed_estimate = match estimate_request( &compressed, tools ) { Ok( estimate ) => estimate, Err( error ) => return Err( error ) };
 			if compressed_estimate >= estimate { return Err( AgentError::LimitExceeded( "摘要没有减少上下文；原始历史和旧检查点保持不变，请减少近期输入或提高合理的上下文预算".into() ) ); }
 			if compressed_estimate > self.options.max_estimated_tokens { return Err( budget_error( compressed_estimate, self.options.max_estimated_tokens ) ); }
-			if let Err( error ) = self.store.save_checkpoint( session, previous.as_ref(), &checkpoint ).await { return Err( error ); }
+			// 所有分段都处理完、确认压缩有效后才写一次。提交时再比对最初读到的记录，避免覆盖另一轮更新。
+			if let Err( error ) = self.store.save_checkpoint( session, stored.as_ref(), &checkpoint ).await { return Err( error ); }
 			request = compressed;
 		} else if estimate > self.options.max_estimated_tokens { return Err( budget_error( estimate, self.options.max_estimated_tokens ) ); }
 		Ok( request )
@@ -196,7 +219,10 @@ impl Compression {
 		let mut summary = match previous { Some( summary ) => Some( summary.to_owned() ), None => None };
 		while start < cutoff {
 			let previous_tokens = match &summary { Some( summary ) => estimate_text( summary ), None => 0 };
-			let reserve = 2048usize.min( self.options.max_estimated_tokens / 4 );
+			// 审核输入还包含候选摘要，同时为修订全文和指令留出预算。
+			let reserve = if self.compressor.requires_review() {
+				self.options.max_summary_chars.saturating_mul( 2 ).saturating_add( 1024 )
+			} else { 2048usize.min( self.options.max_estimated_tokens / 4 ) };
 			let budget = self.options.max_estimated_tokens.saturating_sub( reserve ).saturating_sub( previous_tokens );
 			let mut end = start;
 			for boundary in boundaries.iter().copied().filter( | boundary | *boundary > start && *boundary <= cutoff ) {
@@ -205,6 +231,7 @@ impl Compression {
 				end = boundary;
 			}
 			if end == start { return Err( AgentError::LimitExceeded( "一个完整历史回合已超过压缩模型的估算输入预算；未截断原文，请提高合理预算或开始新会话".into() ) ); }
+			// 每段都接着上一段的结果写。启用审核时，这里拿到的是通过或修订后的摘要，不能把待审稿传给下一段。
 			let next = match self.compressor.summarize_for_session( session, summary.as_deref(), &messages[ start..end ], self.options.max_summary_chars, cancel ).await { Ok( summary ) => summary, Err( error ) => return Err( error ) };
 			if cancel.is_cancelled() { return Err( AgentError::Cancelled ); }
 			if next.trim().is_empty() || next.chars().count() > self.options.max_summary_chars { return Err( AgentError::Provider( "压缩模型返回空摘要或超出字符限制，摘要未保存".into() ) ); }

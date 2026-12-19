@@ -5,6 +5,7 @@
 #![ forbid( unsafe_code ) ]
 
 mod cli;
+mod personal;
 mod web;
 mod attachments;
 mod administration;
@@ -13,6 +14,7 @@ mod interaction;
 mod configuration;
 mod commands;
 mod profiles;
+mod plugins;
 mod snapshots;
 mod backups;
 mod transcript;
@@ -20,6 +22,7 @@ mod composer;
 mod git_workspace;
 
 fn main() -> std::process::ExitCode {
+	#[ cfg( feature = "native-speech" ) ]
 	if matches!( std::env::args().nth( 1 ).as_deref(), Some( "--internal-native-tts" ) ) { return match hermes_runtime::run_native_speech_worker() { Ok( () ) => std::process::ExitCode::SUCCESS, Err( error ) => { eprintln!( "{error}" ); std::process::ExitCode::FAILURE } }; }
 	let runtime = match tokio::runtime::Builder::new_multi_thread().enable_all().build() {
 		Ok( runtime ) => runtime,

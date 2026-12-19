@@ -15,6 +15,8 @@ pub enum ConfigAction {
 	Show,
 	#[ command( about = "交互配置模型服务、地址、模型与密钥；密钥隐藏输入并存入 Windows 凭据管理器" ) ]
 	Setup,
+	#[ command( about = "交互选择单模型直压、单模型自审或双模型审核" ) ]
+	Compression,
 	#[ command( about = "隐藏输入并保存 API 密钥；--clear 清除当前保存的密钥引用" ) ]
 	Key { #[ arg( long ) ] clear: bool },
 	Set { #[ arg( long, help = "JSON 设置补丁路径；- 表示标准输入。密钥请使用 config key 隐藏输入。" ) ] file: PathBuf },
@@ -32,7 +34,7 @@ pub async fn config( runtime: &RuntimeConfig, action: &ConfigAction ) -> Result<
 	let settings = SettingsService::new( runtime.home.clone() );
 	match action {
 		ConfigAction::Show => match settings.read() { Ok( mut value ) => { value[ "active" ] = runtime.connection_info(); value[ "config_path" ] = json!( runtime.home.join( "rust-config.toml" ) ); Ok( value ) }, Err( error ) => Err( error ) },
-		ConfigAction::Setup | ConfigAction::Key { .. } => Err( AgentError::InvalidInput( "交互设置需要终端输入".into() ) ),
+		ConfigAction::Setup | ConfigAction::Compression | ConfigAction::Key { .. } => Err( AgentError::InvalidInput( "交互设置需要终端输入".into() ) ),
 		ConfigAction::Providers => Ok( SettingsService::presets() ),
 		ConfigAction::Set { file } => {
 			let mut bytes = Vec::new();
@@ -64,9 +66,17 @@ pub async fn slash( argument: &str, engine: &Engine, models: &ModelSettings, ses
 			let secret = match ask( models, session, &format!( "为 {} 输入 API 密钥（Esc 取消）", config.base_url ), true, cancel ).await { Ok( value ) => value, Err( error ) => return Err( error ) };
 			models.apply( engine, json!( {} ), Some( secret ) ).await
 		},
+		"compression" => {
+			let current = models.current().await;
+			match Box::pin( compression_choice( models, session, &current, cancel ) ).await {
+				Ok( Some( value ) ) => models.apply( engine, json!( { "compression": value } ), None ).await,
+				Ok( None ) => Ok( json!( { "saved": false, "compression": compression_label( &current ) } ) ),
+				Err( error ) => Err( error ),
+			}
+		},
 		"setup" => Box::pin( setup( engine, models, session, cancel ) ).await,
 		_ => {
-			let Some( arguments ) = argument.strip_prefix( "set " ) else { return Err( AgentError::InvalidInput( "用法：/config [setup | key [clear] | reload | providers | set 字段 值]".into() ) ); };
+			let Some( arguments ) = argument.strip_prefix( "set " ) else { return Err( AgentError::InvalidInput( "用法：/config [setup | compression | key [clear] | reload | providers | set 字段 值]".into() ) ); };
 			let Some( ( field, value ) ) = arguments.trim().split_once( char::is_whitespace ) else { return Err( AgentError::InvalidInput( "用法：/config set model|base_url|api_key_env|request_timeout_seconds|max_tool_rounds 值".into() ) ); };
 			let value = value.trim();
 			let value = match field {
@@ -78,6 +88,33 @@ pub async fn slash( argument: &str, engine: &Engine, models: &ModelSettings, ses
 			if field == "api_key_env" { patch[ "provider" ] = json!( { "auth": { "type": "legacy" } } ); }
 			models.apply( engine, patch, None ).await
 		},
+	}
+}
+
+fn compression_label( current: &RuntimeConfig ) -> &'static str {
+	if current.compression.is_none() { "关闭" }
+	else if current.compression_review.is_some() { "双模型审核" }
+	else if current.compression_self_review { "单模型自审" }
+	else { "单模型直压" }
+}
+
+// ND-Astralan：向导和独立入口共享选择逻辑；收集完成前不落盘，回车保留所有旧设置。
+async fn compression_choice( models: &ModelSettings, session: SessionId, current: &RuntimeConfig, cancel: &CancellationToken ) -> Result< Option< Value >, AgentError > {
+	let title = format!( "上下文压缩：1 单模型直压（省用量） / 2 单模型自审（同一模型再核对一次） / 3 双模型审核（另发历史给摘要服务） / 0 关闭。回车保留{}，/cancel 取消", compression_label( current ) );
+	let answer = match ask( models, session, &title, false, cancel ).await { Ok( value ) => value, Err( error ) => return Err( error ) };
+	match answer.trim() {
+		"" => Ok( None ),
+		// 合并设置时，省略字段表示保留，写入 null 表示移除。离开双模型模式要移除旧端点，保留原有压缩阈值。
+		"0" | "1" | "2" => Ok( Some( json!( { "enabled": answer.trim() != "0", "self_review": answer.trim() == "2", "review": null } ) ) ),
+		"3" => {
+			let model = match ask( models, session, "独立摘要模型名称（主模型负责审核）", false, cancel ).await { Ok( value ) => value, Err( error ) => return Err( error ) };
+			let base = match ask( models, session, "摘要服务基地址（OpenAI 兼容，接收历史和工具结果，请确认可信）", false, cancel ).await { Ok( value ) => value, Err( error ) => return Err( error ) };
+			let key = match ask( models, session, "摘要服务密钥的环境变量名（无需认证直接回车，切勿输入密钥）", false, cancel ).await { Ok( value ) => value, Err( error ) => return Err( error ) };
+			// 这里只保存环境变量名。更换摘要服务时留空会清除旧引用，避免新服务沿用之前的认证。
+			let key = match key.trim() { "" => None, name => Some( name ) };
+			Ok( Some( json!( { "enabled": true, "self_review": false, "review": { "model": model.trim(), "base_url": base.trim(), "api_key_env": key } } ) ) )
+		},
+		_ => Err( AgentError::InvalidInput( "请选择 0、1、2 或 3，未保存修改".into() ) ),
 	}
 }
 
@@ -97,6 +134,11 @@ async fn setup( engine: &Engine, models: &ModelSettings, session: SessionId, can
 	provider.name = Some( preset.name.into() ); if !same || preset.name != "custom" { provider.protocol = preset.protocol; }
 	let mut patch = json!( { "model": model, "base_url": base, "provider": provider } );
 	if !same { patch[ "api_key_env" ] = Value::Null; }
+	match Box::pin( compression_choice( models, session, &current, cancel ) ).await {
+		Ok( Some( value ) ) => patch[ "compression" ] = value,
+		Ok( None ) => {},
+		Err( error ) => return Err( error ),
+	}
 	let secret = match ask( models, session, &format!( "为 {base} 输入 API 密钥；回车保留认证，输入 - 使用无认证，Esc 取消全部修改" ), true, cancel ).await { Ok( value ) => value, Err( error ) => return Err( error ) };
 	let secret = if secret == "-" { patch[ "provider" ][ "auth" ] = json!( { "type": "none" } ); None } else if secret.is_empty() { None } else { Some( secret ) };
 	models.apply( engine, patch, secret ).await

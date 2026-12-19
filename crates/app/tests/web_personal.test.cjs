@@ -1,0 +1,137 @@
+/*
+Project Path  ->  AiWS :: crates/app/tests/web_personal.test.cjs
+Created User  ->  ND-Astralan
+Created Time  ->  2026-12-18
+*/
+"use strict";
+const test = require( "node:test" );
+const assert = require( "node:assert/strict" );
+const fs = require( "node:fs" );
+const path = require( "node:path" );
+const vm = require( "node:vm" );
+const { parseHTML } = require( "linkedom" );
+const load = file => fs.readFileSync( path.join( __dirname, "../../../assets/web", file ), "utf8" );
+const json = data => new Response( JSON.stringify( data ), { headers: { "Content-Type": "application/json" } } );
+const tick = () => new Promise( resolve => setImmediate( resolve ) );
+const info = { preferences: { plain: false, ctrl_enter: false }, photo: true, saved_model: "", services: [] };
+
+async function startPage( override = {}, handler = () => {} ) {
+	const { document, window } = parseHTML( load( "index.html" ).replace( 'data-mode="full"', 'data-mode="personal"' ) );
+	const id = name => document.getElementById( name );
+	for( const dialog of document.querySelectorAll( "dialog" ) ) {
+		dialog.showModal = () => { dialog.open = true; };
+		dialog.close = () => { dialog.open = false; dialog.onclose?.(); };
+	}
+	for( const field of document.querySelectorAll( "input" ) ) { Object.defineProperty( field, "validity", { value: { valid: true } } ); }
+	for( const field of document.querySelectorAll( "select" ) ) {
+		Object.defineProperty( field, "value", {
+			get() { return Array.from( field.children ).find( option => option.selected )?.value || ""; },
+			set( value ) { for( const option of field.children ) { option.selected = option.value === value; } },
+		} );
+	}
+	const calls = [];
+	const fetch = async ( url, opts ) => {
+		calls.push( url );
+		const result = handler( url, opts.body && JSON.parse( opts.body ) );
+		if( result ) { return result; }
+		if( url === "/api/status" ) { return json( { profile: "星澜", workspace: "D:/AiWS", personal: { ...info, ...override } } ); }
+		if( url === "/api/sessions" ) { return json( { sessions: [ { id: "test", title: "留在本机", updated_at: 12 } ] } ); }
+		if( url.endsWith( "/select" ) ) { return json( { messages: [ { role: "user", content: "内容" } ] } ); }
+		if( url.endsWith( "/usage" ) ) { return json( { requests_with_usage: 1, usage: { input_tokens: 30, output_tokens: 4 } } ); }
+		if( url.endsWith( "/providers" ) ) { return json( [ { name: "deepseek", endpoint: "https://example.invalid", protocol: "chat_completions", key_env: "DEEPSEEK_API_KEY" } ] ); }
+		throw Error( url );
+	};
+	const ctx = vm.createContext( { document, window, HTMLElement: window.HTMLElement, Event: window.Event, fetch, AbortController,
+		JSON, Intl, Date, URL, setTimeout, history: { replaceState() {} }, location: { hash: "", pathname: "/", search: "" } } );
+	vm.runInContext( load( "model-picker.js" ), ctx );
+	const result = vm.runInContext( load( "app.js" ).split( "\nstart();" )[0] + "\n({ start, selectSession, state, elements });", ctx );
+	await result.start();
+	assert.equal( result.state.ready, true, result.elements.notice.textContent );
+	return { ...result, calls, id, document, window };
+}
+
+test( "无模型可进入，切换历史与空白草稿相互隔离，统计使用真实接口", async () => {
+	const { calls, id, document, elements, selectSession } = await startPage();
+	assert.deepEqual( calls, [ "/api/status", "/api/sessions" ] );
+	assert.ok( elements.send.disabled );
+	assert.equal( elements.manage.parentElement, id( "personal-nav" ) );
+	assert.equal( id( "personal-settings" ).parentElement, id( "personal-nav" ) );
+	assert.equal( document.querySelector( ".welcome h1" ).textContent, "星澜" );
+	assert.ok( elements.form.contains( id( "model-name" ) ) );
+	elements.prompt.value = "空白页的草稿";
+	await selectSession( "test" );
+	await tick();
+	assert.equal( elements.prompt.value, "" );
+	assert.match( id( "session-usage" ).textContent, /34 tok/ );
+	elements.prompt.value = "旧会话的草稿";
+	elements.newButton.click();
+	assert.equal( elements.prompt.value, "空白页的草稿" );
+	assert.equal( id( "session-usage" ).hidden, true );
+	assert.equal( calls.filter( url => url === "/api/sessions" ).length, 1 );
+	await selectSession( "test" );
+	assert.equal( elements.prompt.value, "旧会话的草稿" );
+} );
+
+test( "预设支持直接输入密钥，读取列表后选用，无额外勾选，切换保留草稿", async () => {
+	let request;
+	const { id, elements, document } = await startPage( {}, ( url, body ) => {
+		if( url.endsWith( "/models" ) ) { request = body; return json( { models: [ "alpha", "beta" ] } ); }
+		if( url.endsWith( "/connect" ) ) { request = body; return json( { saved_model: body.model, revision: "r1" } ); }
+	} );
+	elements.prompt.value = "不传送这段草稿";
+	await id( "model-library" ).onclick();
+	const button = Array.from( id( "provider-list" ).children ).find( el => el.textContent === "DeepSeek" );
+	button.click();
+	id( "service-key" ).value = "fictional-key";
+	await id( "fetch-models" ).onclick();
+	assert.deepEqual( request, { provider: "deepseek", api_key: "fictional-key" } );
+	id( "model-list" ).querySelector( "button" ).click();
+	await id( "use-model" ).onclick();
+	assert.equal( request.model, "alpha" );
+	assert.equal( request.confirm, true );
+	assert.equal( document.getElementById( "allow-service" ), null );
+	assert.equal( id( "service-key" ).value, "" );
+	assert.equal( elements.prompt.value, "不传送这段草稿" );
+	assert.equal( elements.send.disabled, false );
+} );
+
+test( "快捷模型在本地分组搜索，点击即切换，不重新读取目录", async () => {
+	const service = { name: "试验服", provider: "custom", protocol: "responses", endpoint: "https://example.invalid/v1",
+		models: [ { id: "a" }, { id: "b", effort: "high" } ] };
+	let request;
+	const { id, calls, document } = await startPage( { services: [ service ], saved_model: "a" }, ( url, body ) => {
+		if( url.endsWith( "/connect" ) ) { request = body; return json( { saved_model: body.model, revision: "r2" } ); }
+	} );
+	document.querySelector( ".model-pill" ).click();
+	id( "quick-search" ).value = "b";
+	id( "quick-search" ).oninput();
+	const buttons = id( "quick-list" ).querySelectorAll( "button" );
+	assert.equal( buttons.length, 1 );
+	buttons[0].click();
+	await tick();
+	assert.equal( request.model, "b" );
+	assert.equal( request.source.protocol, "responses" );
+	assert.equal( request.options.effort, "high" );
+	assert.equal( calls.some( url => url.endsWith( "/models" ) ), false );
+	assert.equal( id( "quick-models" ).open, false );
+} );
+
+test( "更改自定义服务会清除旧密钥，迟到的模型列表不得覆盖新地址", async () => {
+	let resolve;
+	const pending = new Promise( done => { resolve = done; } );
+	const { id } = await startPage( {}, url => url.endsWith( "/models" ) ? pending : null );
+	await id( "model-library" ).onclick();
+	id( "provider-list" ).children[1].click();
+	const url = id( "service-url" );
+	url.value = "https://example.invalid/v1";
+	url.oninput();
+	id( "service-key" ).value = "test";
+	const loading = id( "fetch-models" ).onclick();
+	url.value = "https://other.invalid/v1";
+	url.oninput();
+	resolve( json( { models: [ "stale" ] } ) );
+	await loading;
+	assert.equal( id( "service-key" ).value, "" );
+	assert.equal( id( "model-list" ).children.length, 0 );
+	assert.equal( id( "use-model" ).disabled, true );
+} );

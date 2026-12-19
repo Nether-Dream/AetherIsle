@@ -1,0 +1,10 @@
+# ND-Astralan · 独立实验，两个程序分别链接自己的渲染库。
+[workspace]
+members = ["wry", "slint", "demo"]
+resolver = "3"
+
+[profile.release]
+opt-level = 2
+debug = 0
+incremental = false
+strip = "debuginfo"

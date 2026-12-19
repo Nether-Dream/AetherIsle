@@ -5,6 +5,8 @@ Created Time  ->  2026-10-26 10:15:00 Mon
 */
 "use strict";
 ( () => {
+	// 个人版没有完整工作台的服务，不创建面板，也不轮询这些接口。
+	if( document.documentElement.dataset.mode === "personal" ) { return; }
 	const node = ( tag, text, className ) => { const item = document.createElement( tag ); if( text ) { item.textContent = text; } if( className ) { item.className = className; } return item; };
 	const button = ( text, action ) => { const item = node( "button", text, "secondary-button" ); item.type = "button"; item.addEventListener( "click", action ); return item; };
 	const dialog = node( "dialog" ); dialog.id = "workbench-dialog";

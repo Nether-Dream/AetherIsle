@@ -15,6 +15,14 @@ use tokio_util::sync::CancellationToken;
 #[ derive( Parser ) ]
 #[ command( name = "hermes", version, about = "HermesAgent Rust：命令行与本地 WebUI" ) ]
 struct Cli {
+	#[ arg( long, global = true, help = "个人模式，交互时记住连接与会话，支持本地提示插件。首次搭配 --local 或 --minimal" ) ]
+	personal: bool,
+	#[ arg( long, global = true, help = "便携个人模式，配置、会话和插件放在程序旁。--home 可另指定便携根目录" ) ]
+	portable: bool,
+	#[ arg( long, global = true, conflicts_with = "local", help = "仅连接指定对话 API 和 SQLite，不加载插件、工具、记忆或档案设置。认证用 AIWS_API_KEY" ) ]
+	minimal: bool,
+	#[ arg( long, global = true, help = "本机最小对话，默认 http://127.0.0.1:8080/v1，单个模型可自动识别" ) ]
+	local: bool,
 	#[ arg( long, global = true ) ]
 	home: Option< PathBuf >,
 	#[ arg( long, global = true, help = "独立配置名称；省略使用上次选定的配置" ) ]
@@ -59,6 +67,10 @@ struct Cli {
 	skills: Vec< String >,
 	#[ arg( long, global = true ) ]
 	ignore_rules: bool,
+	#[ arg( long, global = true, help = "记录最近 256 次事实检索和请求诊断，不记录正文" ) ]
+	trace_memory: bool,
+	#[ arg( long, global = true, help = "自动检索事实 JSON 的 UTF-8 字节预算，0 关闭自动事实检索" ) ]
+	fact_budget_bytes: Option< usize >,
 	#[ arg( long, global = true ) ]
 	ignore_user_config: bool,
 	#[ arg( short = 'w', long = "worktree", global = true ) ]
@@ -73,10 +85,20 @@ struct Cli {
 
 #[ derive( Subcommand ) ]
 enum Command {
+	#[ command( about = "显示当前二进制文件的编译能力，不加载档案或连接模型" ) ]
+	BuildInfo,
 	Backup { #[ command( subcommand ) ] action: crate::backups::BackupAction },
 	Worktree { #[ command( subcommand ) ] action: Option< crate::git_workspace::Action > },
 	Snapshot { #[ command( subcommand ) ] action: crate::snapshots::SnapshotAction },
 	Profile { #[ command( subcommand ) ] action: crate::profiles::ProfileAction },
+	#[ command( about = "高级模式：列出、运行或按事件触发本地可信脚本" ) ]
+	Scripts {
+		#[ arg( long, global = true, help = "仅本次允许访问脚本框架；脚本具有当前用户的系统权限" ) ]
+		advanced: bool,
+		#[ command( subcommand ) ] action: ScriptAction,
+	},
+	Plugins { #[ command( subcommand ) ] action: crate::plugins::PluginAction },
+	Mcp { #[ command( subcommand ) ] action: crate::plugins::McpAction },
 	Chat( ChatArgs ),
 	Tui,
 	#[ command( about = "使用Rust将本地NeuCodec模型转换为推理权重；不下载或执行Python" ) ]
@@ -87,12 +109,15 @@ enum Command {
 	Tools,
 	Toolsets,
 	Context,
+	#[ command( about = "查看当前档案的事实记忆诊断，最新的在前" ) ]
+	MemoryTrace,
 	Sessions,
 	Session { #[ command( subcommand ) ] action: crate::administration::SessionAction },
 	Resources { #[ command( subcommand ) ] action: ResourceAction },
 	#[ command( about = "只读导入旧 AiWS 插件数据，原始资料保存在归档中" ) ]
 	ImportAiws { #[ arg( long ) ] source_home: PathBuf, #[ arg( long ) ] dry_run: bool },
 	AiwsArchive { #[ arg( long ) ] source: Option< String >, #[ arg( long ) ] area: Option< String >, #[ arg( long, default_value_t = 0 ) ] offset: usize, #[ arg( long, default_value_t = 20 ) ] limit: usize },
+	#[ command( about = "启动本机 WebUI，使用 --open 自动打开浏览器" ) ]
 	Web( WebArgs ),
 	#[ command( about = "只读导入 Python state.db 到独立 Rust 数据库" ) ]
 	ImportHistory( ImportHistoryArgs ),
@@ -143,11 +168,16 @@ struct ChatArgs {
 }
 
 #[ derive( Args ) ]
-struct WebArgs {
+pub(crate) struct WebArgs {
+	// 桌面窗口从管道读取实际端口，关闭时由管道通知服务器收尾。
+	#[ arg( long, hide = true, conflicts_with = "open" ) ]
+	pub desktop_stdio: bool,
+	#[ arg( long, help = "启动成功后用默认浏览器打开" ) ]
+	pub open: bool,
 	#[ arg( long, default_value = "127.0.0.1" ) ]
-	host: String,
+	pub host: String,
 	#[ arg( long, default_value_t = 8080 ) ]
-	port: u16,
+	pub port: u16,
 }
 
 #[ derive( Clone, Copy, Default, PartialEq, Eq, ValueEnum ) ]
@@ -169,14 +199,34 @@ impl Cli {
 }
 
 pub async fn run() -> Result< u8, AgentError > {
-	let cli = match Cli::parse().normalize() { Ok( value ) => value, Err( error ) => return Err( error ) };
+	let mut cli = match Cli::parse().normalize() { Ok( value ) => value, Err( error ) => return Err( error ) };
+	// 在档案选择和扩展扫描前分流，保证最小模式没有启动完整服务的副作用。
+	if !matches!( cli.command, Some( Command::BuildInfo ) ) {
+		let exe = match std::env::current_exe() { Ok( path ) => path, Err( error ) => return Err( AgentError::Io( error.to_string() ) ) };
+		// 便携版不继承其他智能体的数据目录，目录不可用时直接报错。
+		if cli.portable || exe.with_extension( "portable" ).is_file() {
+			cli.personal = true;
+			cli.portable = true;
+			if cli.home.is_none() {
+				let Some( parent ) = exe.parent() else { return Err( AgentError::InvalidInput( "无法定位便携目录".into() ) ); };
+				cli.home = Some( parent.to_path_buf() );
+			}
+		} else if !cli.minimal && !cli.local && exe.with_extension( "personal" ).is_file() {
+			cli.personal = true;
+		}
+	}
+	if cli.personal || cli.minimal || cli.local { return minimal_chat( cli ).await; }
 	match &cli.command {
+		Some( Command::BuildInfo ) => return print_report( &json!( { "version": env!( "CARGO_PKG_VERSION" ), "native_speech": hermes_runtime::NATIVE_SPEECH } ) ),
 		Some( Command::Backup { action: crate::backups::BackupAction::Inspect { source } } ) => { let report = match hermes_runtime::inspect_profile_backup( source ) { Ok( value ) => value, Err( error ) => return Err( error ) }; return print_report( &report ); },
 		Some( Command::Backup { action: crate::backups::BackupAction::Restore { source, output } } ) => { let report = match hermes_runtime::restore_profile_backup( source, output ) { Ok( value ) => value, Err( error ) => return Err( error ) }; return print_report( &report ); },
 		Some( Command::Snapshot { action: crate::snapshots::SnapshotAction::Inspect { source } } ) => { let report = match SqliteStore::inspect_snapshot( source ) { Ok( value ) => value, Err( error ) => return Err( error ) }; return print_report( &report ); },
 		Some( Command::Snapshot { action: crate::snapshots::SnapshotAction::Restore { source, output } } ) => { let report = match SqliteStore::restore_snapshot( source, output ) { Ok( value ) => value, Err( error ) => return Err( error ) }; return print_report( &report ); },
 		_ => {},
 	}
+	#[ cfg( not( feature = "native-speech" ) ) ]
+	if let Some( Command::ConvertNeucodec { .. } ) = &cli.command { return Err( AgentError::InvalidInput( "NeuCodec 转换需要启用 native-speech 的完整版".into() ) ); }
+	#[ cfg( feature = "native-speech" ) ]
 	if let Some( Command::ConvertNeucodec { source, output } ) = &cli.command { if let Err( error ) = hermes_runtime::convert_neucodec( source, output ) { return Err( error ); } return print_report( &json!( { "output": output, "converted": true, "runtime": "rust" } ) ); }
 	if let Some( Command::ImportConfig( arguments ) ) = &cli.command {
 		let report = match import_legacy_config( &arguments.source, &arguments.output, arguments.write ) { Ok( report ) => report, Err( error ) => return Err( error ) };
@@ -187,7 +237,18 @@ pub async fn run() -> Result< u8, AgentError > {
 	if let Some( Command::Profile { action } ) = &cli.command { let result = match crate::profiles::run( &profiles, action ) { Ok( value ) => value, Err( error ) => return Err( error ) }; return print_report( &result ); }
 	let requested = match cli.profile { Some( value ) => Some( value ), None => match std::env::var( "HERMES_PROFILE" ) { Ok( value ) if !value.is_empty() => Some( value ), _ => None } };
 	let selection = match profiles.select( requested.as_deref() ) { Ok( value ) => value, Err( error ) => return Err( error ) };
-	let launch = hermes_runtime::LaunchOptions { provider: cli.provider, ignore_user_config: cli.ignore_user_config, ignore_rules: cli.ignore_rules, skills: cli.skills, toolsets: cli.toolsets };
+	if let Some( Command::Scripts { advanced, action } ) = &cli.command {
+		let scripts = match hermes_runtime::scripts::Scripts::open( selection.home, *advanced ) { Ok( value ) => value, Err( error ) => return Err( error ) };
+		let report = match action {
+			ScriptAction::List => scripts.list(),
+			ScriptAction::Run { name, data } => scripts.run( name, data ).await,
+			ScriptAction::Trigger { event, data } => scripts.trigger( event, data ).await,
+		};
+		return match report { Ok( value ) => print_report( &value ), Err( error ) => Err( error ) };
+	}
+	if let Some( Command::Plugins { action } ) = &cli.command { let result = match crate::plugins::run( &selection.home, action ) { Ok( value ) => value, Err( error ) => return Err( error ) }; return print_report( &result ); }
+	if let Some( Command::Mcp { action } ) = &cli.command { let result = match crate::plugins::run_mcp( &selection.home, action ) { Ok( value ) => value, Err( error ) => return Err( error ) }; return print_report( &result ); }
+	let launch = hermes_runtime::LaunchOptions { trace_memory: cli.trace_memory, fact_budget_bytes: cli.fact_budget_bytes, provider: cli.provider, ignore_user_config: cli.ignore_user_config, ignore_rules: cli.ignore_rules, skills: cli.skills, toolsets: cli.toolsets };
 	let mut config = match RuntimeConfig::load_for_run( Some( selection.home.clone() ), cli.workspace.or_else( || selection.workspace.clone() ), cli.model, cli.base_url, launch ) {
 		Ok( config ) => config,
 		Err( error ) => return Err( error ),
@@ -207,9 +268,15 @@ pub async fn run() -> Result< u8, AgentError > {
 	match &cli.command {
 		Some( Command::Snapshot { action: crate::snapshots::SnapshotAction::Create { output } } ) => { let store = match SqliteStore::open( config.home.join( "rust-state-v1.db" ) ) { Ok( value ) => value, Err( error ) => return Err( error ) }; let report = match store.create_snapshot( output ).await { Ok( value ) => value, Err( error ) => return Err( error ) }; return print_report( &report ); },
 		Some( Command::Worktree { action } ) => { let report = match crate::git_workspace::run( &config.home, &config.workspace, match action { Some( action ) => action, None => &crate::git_workspace::Action::List } ).await { Ok( value ) => value, Err( error ) => return Err( error ) }; return print_report( &report ); },
-		Some( Command::Config { action } ) if !matches!( action, crate::configuration::ConfigAction::Setup | crate::configuration::ConfigAction::Key { .. } ) => { let value = match crate::configuration::config( &config, action ).await { Ok( value ) => value, Err( error ) => return Err( error ) }; return print_report( &value ); },
+		Some( Command::Config { action } ) if !matches!( action, crate::configuration::ConfigAction::Setup | crate::configuration::ConfigAction::Compression | crate::configuration::ConfigAction::Key { .. } ) => { let value = match crate::configuration::config( &config, action ).await { Ok( value ) => value, Err( error ) => return Err( error ) }; return print_report( &value ); },
 		Some( Command::Account { action } ) => { let value = match crate::configuration::account( &config, action ).await { Ok( value ) => value, Err( error ) => return Err( error ) }; return print_report( &value ); },
 		Some( Command::Models { refresh } ) => { let value = match hermes_runtime::SettingsService::new( config.home.clone() ).models( *refresh ).await { Ok( value ) => value, Err( error ) => return Err( error ) }; return print_report( &value ); },
+		Some( Command::MemoryTrace ) => {
+			let path = config.home.join( "rust-state-v1.db" );
+			if !path.exists() { return print_report( &json!( [] ) ); }
+			let store = match SqliteStore::open( path ) { Ok( value ) => value, Err( error ) => return Err( error ) };
+			return match store.memory_traces().await { Ok( items ) => print_report( &items ), Err( error ) => Err( error ) };
+		},
 		Some( Command::Context ) => { let value = match hermes_runtime::context_sources( &config.home, &config.workspace ).await { Ok( value ) => value, Err( error ) => return Err( error ) }; return print_report( &value ); },
 		Some( Command::ImportAiws { source_home, dry_run } ) => {
 			let store = match SqliteStore::open( config.home.join( "rust-state-v1.db" ) ) { Ok( store ) => store, Err( error ) => return Err( error ) };
@@ -259,29 +326,29 @@ pub async fn run() -> Result< u8, AgentError > {
 	let result = match cli.command {
 		Some( Command::Config { action } ) => {
 			if !std::io::stdin().is_terminal() { Err( AgentError::InvalidInput( "交互配置需要终端；自动化请用 config set --file 并引用密钥环境变量".into() ) ) } else {
-				let argument = match action { crate::configuration::ConfigAction::Setup => "setup", crate::configuration::ConfigAction::Key { clear: true } => "key clear", crate::configuration::ConfigAction::Key { clear: false } => "key", _ => "show" };
+				let argument = match action { crate::configuration::ConfigAction::Setup => "setup", crate::configuration::ConfigAction::Compression => "compression", crate::configuration::ConfigAction::Key { clear: true } => "key clear", crate::configuration::ConfigAction::Key { clear: false } => "key", _ => "show" };
 				let _attached = services.interactions.attach(); let session = SessionId::new(); let cancel = CancellationToken::new(); let mut input = BufReader::new( tokio::io::stdin() );
 				match crate::interaction::drive( Box::pin( crate::configuration::slash( argument, &engine, &services.models, session, &cancel ) ), &services.interactions, session, &mut input, &cancel ).await { Ok( value ) => print_report( &value ), Err( error ) => Err( error ) }
 			}
 		},
-		Some( Command::Account { .. } | Command::Models { .. } | Command::Context | Command::ConvertNeucodec { .. } | Command::Profile { .. } | Command::Snapshot { .. } | Command::Backup { .. } | Command::Worktree { .. } ) => Err( AgentError::InvalidInput( "设置命令路由异常".into() ) ),
+		Some( Command::BuildInfo | Command::Account { .. } | Command::Models { .. } | Command::MemoryTrace | Command::Context | Command::ConvertNeucodec { .. } | Command::Profile { .. } | Command::Scripts { .. } | Command::Plugins { .. } | Command::Mcp { .. } | Command::Snapshot { .. } | Command::Backup { .. } | Command::Worktree { .. } ) => Err( AgentError::InvalidInput( "设置命令路由异常".into() ) ),
 		Some( Command::Tools ) => print_report( &engine.tool_specifications() ),
 		Some( Command::Toolsets ) => print_report( &hermes_runtime::toolsets( &engine.tool_specifications() ) ),
 		Some( Command::ImportHistory( _ ) | Command::ImportConfig( _ ) | Command::HistoryArchive { .. } | Command::Session { .. } | Command::Resources { .. } | Command::ImportAiws { .. } | Command::AiwsArchive { .. } ) => Err( AgentError::InvalidInput( "管理命令路由异常".into() ) ),
 		Some( Command::Sessions ) => { print_sessions( &store ).await },
 		Some( Command::Web( arguments ) ) => {
-			match crate::web::serve( engine, store, services.clone(), &config, &arguments.host, arguments.port ).await {
+			match crate::web::serve( engine, store, crate::web::Mode::Full( services.clone() ), &config, &arguments ).await {
 				Ok( () ) => Ok( 0 ),
 				Err( error ) => Err( error ),
 			}
 		},
-		Some( Command::Chat( arguments ) ) => chat( engine, store, services.clone(), &config, resume, arguments ).await,
+		Some( Command::Chat( arguments ) ) => chat( engine, store, Some( services.clone() ), &config, resume, arguments, None ).await,
 		Some( Command::Tui ) => {
 			match select_session( &store, &config.workspace.to_string_lossy(), resume, None ).await { Ok( session ) => crate::tui::run( engine, store, services.clone(), &config, session ).await, Err( error ) => Err( error ) }
 		},
 		None => {
 			let oneshot = cli.oneshot.is_some();
-			chat( engine, store, services.clone(), &config, resume, ChatArgs { query: cli.oneshot, oneshot, ..ChatArgs::default() } ).await
+			chat( engine, store, Some( services.clone() ), &config, resume, ChatArgs { query: cli.oneshot, oneshot, ..ChatArgs::default() }, None ).await
 		},
 	};
 	match cleanup.shutdown().await {
@@ -344,8 +411,117 @@ async fn select_session( store: &SqliteStore, workspace: &str, selection: Option
 	store.create_session( workspace, &title ).await
 }
 
-async fn chat( engine: Arc< Engine >, store: Arc< SqliteStore >, services: Arc< hermes_runtime::RuntimeServices >, config: &RuntimeConfig, resume: Option< String >, mut arguments: ChatArgs ) -> Result< u8, AgentError > {
-	let interactions = services.interactions.clone();
+async fn minimal_chat( cli: Cli ) -> Result< u8, AgentError > {
+	if cli.profile.is_some() || cli.provider.is_some() || cli.api_key.is_some() || cli.allow_shell || cli.isolated_worktree
+		|| cli.toolsets.is_some() || !cli.skills.is_empty() || cli.reasoning.is_some() || cli.max_turns.is_some() || cli.trace_memory || cli.fact_budget_bytes.is_some() {
+		return Err( AgentError::InvalidInput( "文本模式使用 --home、--model、--base-url 和会话参数，不加载完整模式的配置".into() ) );
+	}
+	let directory = if cli.personal { "personal" } else if cli.local { "local" } else { "minimal" };
+	let home = match cli.home {
+		Some( path ) => path,
+		None => match std::env::var_os( if cfg!( windows ) { "USERPROFILE" } else { "HOME" } ) {
+			Some( root ) if !root.is_empty() => PathBuf::from( root ).join( ".aiws" ).join( directory ),
+			_ => return Err( AgentError::InvalidInput( "请指定 --home".into() ) ),
+		},
+	};
+	// 读取会话只依赖档案和数据库，首次使用也无需连模型。
+	if ( cli.local || cli.personal ) && matches!( &cli.command, Some( Command::Sessions ) ) {
+		let portable = if cli.portable {
+			match hermes_runtime::PortableProfile::open( &home ) { Ok( value ) => Some( value ), Err( error ) => return Err( error ) }
+		} else { None };
+		let layout = crate::personal::Layout::new( home, portable.as_ref() );
+		let db = layout.profile.join( "rust-state-v1.db" );
+		let selection = cli.resume.or( cli.continue_session );
+		match db.try_exists() {
+			Err( error ) => return Err( AgentError::Io( error.to_string() ) ),
+			Ok( false ) if selection.is_some() => return Err( AgentError::NotFound( "没有可恢复的会话".into() ) ),
+			Ok( false ) => return print_report( &json!( { "sessions": [] } ) ),
+			Ok( true ) => {},
+		}
+		let store = match SqliteStore::open( db ) { Ok( value ) => value, Err( error ) => return Err( error ) };
+		if let Some( id ) = selection {
+			// select_session 只在没有传入选择时创建新会话。
+			let selected = match select_session( &store, "", Some( id ), None ).await { Ok( value ) => value, Err( error ) => return Err( error ) };
+			let messages = match store.load_messages( selected.id ).await { Ok( value ) => value, Err( error ) => return Err( error ) };
+			return print_report( &json!( { "session_id": selected.id, "messages": messages } ) );
+		}
+		let sessions = match store.list_sessions().await { Ok( value ) => value, Err( error ) => return Err( error ) };
+		return print_report( &json!( { "sessions": sessions } ) );
+	}
+	if cli.local && !cli.personal && matches!( cli.command, Some( Command::Models { .. } ) ) {
+		let config = match hermes_runtime::minimal_config( home, cli.workspace, true, cli.base_url, None ).await {
+			Ok( value ) => value, Err( error ) => return Err( error ),
+		};
+		return print_report( &json!( { "model": config.model, "base_url": config.base_url } ) );
+	}
+	// 安装第一个插件只依赖本地文件，即便还没有配置模型也能管理。
+	if cli.portable && let Some( Command::Profile { action } ) = &cli.command {
+		let result = match action {
+			crate::profiles::ProfileAction::List => hermes_runtime::PortableProfile::open( &home ),
+			crate::profiles::ProfileAction::Rename { name, new_name } => hermes_runtime::PortableProfile::rename( &home, name, new_name ),
+			_ => return Err( AgentError::InvalidInput( "便携版支持 profile list 和 profile rename 原名 新名".into() ) ),
+		};
+		let profile = match result { Ok( value ) => value, Err( error ) => return Err( error ) };
+		let info = json!( { "name": profile.name, "agent_id": profile.agent_id, "directory": profile.home } );
+		return match action {
+			crate::profiles::ProfileAction::List => print_report( &json!( { "profiles": [ info ] } ) ),
+			_ => print_report( &info ),
+		};
+	}
+	// 只在无参数双击或直接启动时显示入口。脚本、管道和显式子命令保持原来的行为。
+	let command = if cli.portable && std::env::args_os().len() == 1 && std::io::stdin().is_terminal() {
+		loop {
+			eprintln!( "\n  ✦  AiWS   ·   个人智能体\n\n  1   CLI     终端对话（回车）\n  2   WebUI   在浏览器中打开\n  Q   退出\n" );
+			match crate::personal::ask( "选择入口 > " ) {
+				Ok( answer ) => match answer.to_ascii_lowercase().as_str() {
+					"" | "1" | "cli" => break None,
+					"2" | "web" => break Some( Command::Web( WebArgs { host: "127.0.0.1".into(), port: 0, open: true, desktop_stdio: false } ) ),
+					"q" => return Ok( 0 ),
+					_ => continue,
+				},
+				Err( error ) => return Err( error ),
+			}
+		}
+	} else { cli.command };
+	let ( arguments, web ) = match command {
+		Some( Command::Plugins { action } ) if cli.personal => {
+			let result = match crate::plugins::run_personal( &home, &action ) { Ok( value ) => value, Err( error ) => return Err( error ) };
+			return print_report( &result );
+		},
+		None => ( ChatArgs::default(), None ),
+		Some( Command::Chat( args ) ) if args.attach.is_empty() => ( args, None ),
+		Some( Command::Web( args ) ) if cli.personal => {
+			if cli.resume.is_some() || cli.continue_session.is_some() { return Err( AgentError::InvalidInput( "请在 WebUI 内选择会话".into() ) ); }
+			( ChatArgs::default(), Some( args ) )
+		},
+		_ => return Err( AgentError::InvalidInput( "文本模式支持 chat，个人模式还可使用 web、sessions 和 plugins".into() ) ),
+	};
+	// 便携档案锁覆盖整个会话，插件管理不要求预先创建任何档案。
+	let portable = if cli.portable {
+		match hermes_runtime::PortableProfile::open( &home ) { Ok( value ) => Some( value ), Err( error ) => return Err( error ) }
+	} else { None };
+	let layout = crate::personal::Layout::new( home, portable.as_ref() );
+	let ( config, personal ) = if cli.personal {
+		match crate::personal::Personal::open( &layout, web.is_some(), cli.workspace, cli.local, cli.minimal, cli.base_url, cli.model ).await {
+			Ok( ( config, saved ) ) => ( config, Some( saved ) ), Err( error ) => return Err( error ),
+		}
+	} else {
+		match hermes_runtime::minimal_config( layout.profile, cli.workspace, cli.local, cli.base_url, cli.model ).await {
+			Ok( config ) => ( config, None ), Err( error ) => return Err( error ),
+		}
+	};
+	let built = if cli.personal { hermes_runtime::build_personal_engine( &config, &layout.root ).await } else { hermes_runtime::build_minimal_engine( &config ).await };
+	let ( engine, store ) = match built { Ok( value ) => value, Err( error ) => return Err( error ) };
+	let result = match ( web, personal ) {
+		( Some( args ), Some( settings ) ) => crate::web::serve( engine.clone(), store, crate::web::Mode::Personal( settings ), &config, &args ).await.map( |()| 0 ),
+		( _, settings ) => chat( engine.clone(), store, None, &config, match cli.resume { Some( id ) => Some( id ), None => cli.continue_session }, arguments, settings ).await,
+	};
+	if let Err( error ) = engine.shutdown().await { return Err( error ); }
+	result
+}
+
+async fn chat( engine: Arc< Engine >, store: Arc< SqliteStore >, services: Option< Arc< hermes_runtime::RuntimeServices > >, config: &RuntimeConfig, mut resume: Option< String >, mut arguments: ChatArgs, mut personal: Option< crate::personal::Personal > ) -> Result< u8, AgentError > {
+	let interactions = match &services { Some( services ) => services.interactions.clone(), None => Arc::new( hermes_runtime::InteractionHub::default() ) };
 	let attachments = match crate::attachments::load( &arguments.attach ).await { Ok( attachments ) => attachments, Err( error ) => return Err( error ) };
 	let mut query = match read_query( &mut arguments ).await { Ok( query ) => query, Err( error ) => return Err( error ) };
 	if query.is_none() && !attachments.is_empty() { query = Some( String::new() ); }
@@ -362,10 +538,18 @@ async fn chat( engine: Arc< Engine >, store: Arc< SqliteStore >, services: Arc< 
 	let _attached = if interactive { Some( interactions.attach() ) } else { None };
 	let mut input = BufReader::new( tokio::io::stdin() );
 	let workspace = config.workspace.to_string_lossy().into_owned();
+	if interactive && resume.is_none() && let Some( settings ) = &personal && let Some( id ) = settings.session {
+		resume = Some( id.to_string() );
+	}
 	let mut session = match select_session( &store, &workspace, resume, query.as_deref() ).await { Ok( session ) => session, Err( error ) => return Err( error ) };
 	if interactive {
-		eprintln!( "HermesAgent · {}\n会话 {}\n/exit 退出  /new 新会话  /sessions 会话列表  /config 设置；Ctrl+C 停止当前回答", config.model, session.id );
-		if config.connection_info()[ "authentication" ][ "needs_setup" ] == true {
+		if let Some( settings ) = &mut personal {
+			if let Err( error ) = settings.remember( session.id ) { return Err( error ); }
+			eprintln!( "AiWS 个人模式 · {} · {}\n档案 {} · 数据目录 {}\n会话 {} · /history 查看记录  /new 新会话  /sessions 列表  /resume ID 续聊  /exit 退出", config.model, config.base_url, config.profile_name, config.home.display(), session.id );
+		} else if services.is_none() {
+			eprintln!( "AiWS 最小模式 · {} · 会话 {}\n/new 新会话  /sessions 会话列表  /resume ID 续聊  /exit 退出", config.model, session.id );
+		} else { eprintln!( "HermesAgent · {}\n会话 {}\n/exit 退出  /new 新会话  /sessions 会话列表  /config 设置；Ctrl+C 停止当前回答", config.model, session.id ); }
+		if let Some( services ) = &services && config.connection_info()[ "authentication" ][ "needs_setup" ] == true {
 			eprintln!( "尚未找到可用的本地认证配置，进入设置向导。取消后也可输入 /config setup 重新打开。" );
 			let cancel = CancellationToken::new();
 			match crate::interaction::drive( Box::pin( crate::configuration::slash( "setup", &engine, &services.models, session.id, &cancel ) ), &interactions, session.id, &mut input, &cancel ).await { Ok( value ) => { if let Err( error ) = print_report( &value ) { eprintln!( "{error}" ); } }, Err( error ) => { eprintln!( "{error}" ); query = None; } }
@@ -388,7 +572,7 @@ async fn chat( engine: Arc< Engine >, store: Arc< SqliteStore >, services: Arc< 
 		};
 		match read { Ok( 0 ) => break, Ok( _ ) => {}, Err( error ) => return Err( AgentError::Io( error.to_string() ) ) }
 		if line.trim().is_empty() { continue; }
-		if let Some( initial ) = crate::composer::initial( &line ) {
+		if services.is_some() && let Some( initial ) = crate::composer::initial( &line ) {
 			match crate::composer::edit( &config.home, &config.workspace, initial ).await { Ok( Some( text ) ) => { if let Err( error ) = run_query( &engine, &interactions, &mut input, session.id, &text, &[], None, &config.model, arguments.format, true ).await { eprintln!( "{error}" ); } }, Ok( None ) => {}, Err( error ) => eprintln!( "{error}" ) } continue;
 		}
 		if matches!( line.trim(), "/clear" | "/redraw" ) {
@@ -399,8 +583,10 @@ async fn chat( engine: Arc< Engine >, store: Arc< SqliteStore >, services: Arc< 
 			let cancel = CancellationToken::new();
 			let result = {
 				let id = session.id;
-				crate::interaction::drive( Box::pin( crate::commands::run( &line, &engine, &store, &services.models, config, &mut session, &cancel ) ), &interactions, id, &mut input, &cancel ).await
+				crate::interaction::drive( Box::pin( crate::commands::run( &line, &engine, &store, match &services { Some( value ) => Some( value.models.as_ref() ), None => None }, config, &mut session, &cancel ) ), &interactions, id, &mut input, &cancel ).await
 			};
+			if let Some( settings ) = &mut personal && settings.session != Some( session.id )
+				&& let Err( error ) = settings.remember( session.id ) { return Err( error ); }
 			match result {
 				Ok( crate::commands::Outcome::Exit ) => break,
 				Ok( crate::commands::Outcome::Display( value ) ) => { if let Err( error ) = print_report( &value ) { eprintln!( "{error}" ); } },
@@ -558,3 +744,13 @@ mod tests {
 	}
 }
 
+
+#[ derive( clap::Subcommand ) ]
+enum ScriptAction {
+	#[ command( about = "查看当前资料目录下的脚本和事件绑定，不执行脚本" ) ]
+	List,
+	#[ command( about = "按目录名运行一个已启用脚本" ) ]
+	Run { name: String, #[ arg( long, default_value = "{}" ) ] data: String },
+	#[ command( about = "按目录名顺序触发订阅了此事件的脚本，遇错停止" ) ]
+	Trigger { event: String, #[ arg( long, default_value = "{}" ) ] data: String },
+}

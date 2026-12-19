@@ -1,24 +1,88 @@
 //! ::  Project Path  ->  HermesAgent :: crates/hermes_runtime/src/profiles.rs :: main
 //! ::  Created User  ->  Studio :: Ep
 //! ::  Created Time  ->  2026-10-26 13:22:35 Mon
+//! ::  Agent Profiles  ->  ND-Astralan
 
 use std::{ collections::BTreeMap, fs::{ File, OpenOptions }, io::{ Read, Write }, path::{ Path, PathBuf } };
 use hermes_core::AgentError;
+use uuid::Uuid;
 use serde::{ Deserialize, Serialize };
 use serde_json::{ Value, json };
 use sha2::{ Digest, Sha256 };
 
 const FORMAT: &str = "hermes-rust-profile-v1";
+// 独立版本号避免新档案丢失 ID 时被当成未升级的旧档案。导出模板仍使用原格式。
+const IDENTIFIED: &str = "hermes-rust-profile-v2";
 const LIMIT: usize = 32 * 1024 * 1024;
 
 pub struct ProfileService { root: PathBuf }
-pub struct ProfileSelection { pub root: PathBuf, pub home: PathBuf, pub name: String, pub workspace: Option< PathBuf >, _lease: File }
+pub struct ProfileSelection { pub agent_id: Uuid, pub root: PathBuf, pub home: PathBuf, pub name: String, pub workspace: Option< PathBuf >, _lease: File }
+
+#[ path = "portable_profile.rs" ]
+mod portable;
+pub use portable::PortableProfile;
 #[ derive( Serialize, Deserialize ) ]
 #[ serde( deny_unknown_fields ) ]
-struct Manifest { format: String, name: String, workspace: Option< PathBuf > }
+struct Manifest {
+	#[ serde( default, skip_serializing_if = "Option::is_none" ) ]
+	agent_id: Option< Uuid >,
+	#[ serde( default, skip_serializing_if = "Option::is_none" ) ]
+	cloned_from: Option< Uuid >,
+	format: String,
+	name: String,
+	workspace: Option< PathBuf >,
+}
 #[ derive( Serialize, Deserialize ) ]
 #[ serde( deny_unknown_fields ) ]
 struct Bundle { format: String, files: BTreeMap< String, String > }
+
+// ND-Astralan：旧档案没有 ID。仅在持有档案管理锁并实际使用时升级，列出档案不会改写文件。
+impl Manifest {
+	fn fresh( name: &str, workspace: Option< PathBuf >, cloned_from: Option< Uuid > ) -> Self {
+		Self { format: IDENTIFIED.into(), name: name.into(), workspace, agent_id: Some( Uuid::new_v4() ), cloned_from }
+	}
+	fn valid( &self ) -> bool {
+		if name( &self.name ).is_err() { return false; }
+		match ( self.format.as_str(), self.agent_id ) {
+			( FORMAT, None ) => self.cloned_from.is_none(),
+			( IDENTIFIED, Some( id ) ) => !id.is_nil() && self.cloned_from.is_none_or( |parent| !parent.is_nil() && parent != id ),
+			_ => false,
+		}
+	}
+}
+
+// 备份携带身份，不沿用旧机器的工作区路径。恢复为独立 home 时档案名为 default。
+#[ derive( Serialize, Deserialize ) ]
+#[ serde( deny_unknown_fields ) ]
+pub(crate) struct BackupIdentity {
+	agent_id: Uuid,
+	cloned_from: Option< Uuid >,
+	source_profile: String,
+	had_workspace: bool,
+}
+
+impl BackupIdentity {
+	pub(crate) fn read( home: &Path ) -> Result< Option< Self >, AgentError > {
+		let path = home.join( "profile.json" );
+		if matches!( std::fs::symlink_metadata( &path ), Err( error ) if error.kind() == std::io::ErrorKind::NotFound ) { return Ok( None ); }
+		let text = match bounded( &path, 16 * 1024 ) { Ok( value ) => value, Err( error ) => return Err( error ) };
+		let manifest = match serde_json::from_str::< Manifest >( &text ) {
+			Ok( item ) if item.valid() => item,
+			_ => return Err( invalid( "备份源档案身份无效" ) ),
+		};
+		let Some( agent_id ) = manifest.agent_id else { return Err( invalid( "请先选择旧档案以生成 ID，再创建备份" ) ); };
+		Ok( Some( Self { agent_id, cloned_from: manifest.cloned_from, source_profile: manifest.name, had_workspace: manifest.workspace.is_some() } ) )
+	}
+
+	pub(crate) fn stage( &self, directory: &Path ) -> Result< (), AgentError > {
+		let manifest = Manifest {
+			format: IDENTIFIED.into(), name: "default".into(), workspace: None,
+			agent_id: Some( self.agent_id ), cloned_from: self.cloned_from,
+		};
+		if !manifest.valid() || name( &self.source_profile ).is_err() { return Err( invalid( "备份中的档案身份无效" ) ); }
+		write_json( &directory.join( "profile.json" ), &manifest )
+	}
+}
 
 fn io( cause: std::io::Error ) -> AgentError { AgentError::Io( cause.to_string() ) }
 fn invalid( text: &str ) -> AgentError { AgentError::InvalidInput( text.into() ) }
@@ -80,27 +144,37 @@ impl ProfileService {
 	}
 	fn manifest( &self, value: &str ) -> Result< Manifest, AgentError > {
 		let home = match self.home( value ) { Ok( value ) => value, Err( error ) => return Err( error ) }; let path = home.join( "profile.json" );
-		if value == "default" && !path.exists() { return Ok( Manifest { format: FORMAT.into(), name: value.into(), workspace: None } ); }
+		if value == "default" && matches!( std::fs::symlink_metadata( &path ), Err( error ) if error.kind() == std::io::ErrorKind::NotFound ) { return Ok( Manifest { format: FORMAT.into(), name: value.into(), workspace: None, agent_id: None, cloned_from: None } ); }
 		let text = match bounded( &path, 16 * 1024 ) { Ok( value ) => value, Err( error ) => return Err( error ) };
-		match serde_json::from_str::< Manifest >( &text ) { Ok( item ) if item.format == FORMAT => Ok( item ), _ => Err( invalid( "配置身份文件无效" ) ) }
+		match serde_json::from_str::< Manifest >( &text ) { Ok( item ) if item.valid() && item.name == value => Ok( item ), _ => Err( invalid( "配置身份文件无效" ) ) }
 	}
 	fn active( &self ) -> Result< String, AgentError > {
 		let path = self.root.join( "active-profile.json" ); if !path.exists() { return Ok( "default".into() ); }
 		let text = match bounded( &path, 1024 ) { Ok( value ) => value, Err( error ) => return Err( error ) };
 		let value: String = match serde_json::from_str( &text ) { Ok( value ) => value, Err( _ ) => return Err( invalid( "默认配置记录无效" ) ) }; if let Err( error ) = name( &value ) { return Err( error ); } Ok( value )
 	}
+	fn identified( &self, selected: &str ) -> Result< ( Manifest, Uuid ), AgentError > {
+		let mut manifest = match self.manifest( selected ) { Ok( value ) => value, Err( error ) => return Err( error ) };
+		if let Some( id ) = manifest.agent_id { return Ok( ( manifest, id ) ); }
+		let home = match self.home( selected ) { Ok( value ) => value, Err( error ) => return Err( error ) };
+		let id = Uuid::new_v4();
+		manifest.format = IDENTIFIED.into();
+		manifest.agent_id = Some( id );
+		if let Err( error ) = write_json( &home.join( "profile.json" ), &manifest ) { return Err( error ); }
+		Ok( ( manifest, id ) )
+	}
 	pub fn select( &self, requested: Option< &str > ) -> Result< ProfileSelection, AgentError > {
 		let _guard = match self.guard() { Ok( value ) => value, Err( error ) => return Err( error ) };
 		let selected = match requested { Some( value ) => value.to_owned(), None => match self.active() { Ok( value ) => value, Err( error ) => return Err( error ) } };
-		let manifest = match self.manifest( &selected ) { Ok( value ) => value, Err( error ) => return Err( error ) }; let home = match self.home( &selected ) { Ok( value ) => value, Err( error ) => return Err( error ) };
+		let ( manifest, agent_id ) = match self.identified( &selected ) { Ok( value ) => value, Err( error ) => return Err( error ) }; let home = match self.home( &selected ) { Ok( value ) => value, Err( error ) => return Err( error ) };
 		let lease = match lease( &home, false ) { Ok( value ) => value, Err( error ) => return Err( error ) };
-		Ok( ProfileSelection { root: self.root.clone(), home, name: selected, workspace: manifest.workspace, _lease: lease } )
+		Ok( ProfileSelection { agent_id, root: self.root.clone(), home, name: selected, workspace: manifest.workspace, _lease: lease } )
 	}
 	pub fn list( &self ) -> Result< Value, AgentError > {
 		let _guard = match self.guard() { Ok( value ) => value, Err( error ) => return Err( error ) }; let active = match self.active() { Ok( value ) => value, Err( error ) => return Err( error ) }; let mut names = vec![ "default".to_owned() ];
 		let entries = match std::fs::read_dir( self.root.join( "profiles" ) ) { Ok( value ) => value, Err( error ) => return Err( io( error ) ) };
 		for entry in entries { let entry = match entry { Ok( value ) => value, Err( error ) => return Err( io( error ) ) }; if let Some( value ) = entry.file_name().to_str() && name( value ).is_ok() && value != "default" { names.push( value.into() ); } }
-		names.sort(); let mut items = Vec::new(); for value in names { match self.manifest( &value ) { Ok( manifest ) => items.push( json!( { "name": value, "default": value == active, "workspace": manifest.workspace, "valid": true } ) ), Err( _ ) => items.push( json!( { "name": value, "valid": false } ) ) } } Ok( json!( { "root": self.root, "profiles": items } ) )
+		names.sort(); let mut items = Vec::new(); for value in names { match self.manifest( &value ) { Ok( manifest ) => items.push( json!( { "name": value, "agent_id": manifest.agent_id, "cloned_from": manifest.cloned_from, "default": value == active, "workspace": manifest.workspace, "valid": true } ) ), Err( _ ) => items.push( json!( { "name": value, "valid": false } ) ) } } Ok( json!( { "root": self.root, "profiles": items } ) )
 	}
 	pub fn activate( &self, selected: &str ) -> Result< Value, AgentError > {
 		let _guard = match self.guard() { Ok( value ) => value, Err( error ) => return Err( error ) }; if let Err( error ) = self.manifest( selected ) { return Err( error ); }
@@ -113,14 +187,38 @@ impl ProfileService {
 	}
 	pub fn create( &self, selected: &str, clone: Option< &str >, directory: Option< &Path > ) -> Result< Value, AgentError > {
 		let _guard = match self.guard() { Ok( value ) => value, Err( error ) => return Err( error ) };
-		let files = match clone { Some( source ) => match self.collect( source ) { Ok( value ) => value.files, Err( error ) => return Err( error ) }, None => BTreeMap::new() };
-		self.install( selected, files, directory )
+		let ( files, cloned_from ) = match clone {
+			Some( source ) => {
+				let ( _, id ) = match self.identified( source ) { Ok( value ) => value, Err( error ) => return Err( error ) };
+				let files = match self.collect( source ) { Ok( value ) => value.files, Err( error ) => return Err( error ) };
+				( files, Some( id ) )
+			},
+			None => ( BTreeMap::new(), None ),
+		};
+		self.install( selected, files, directory, cloned_from )
 	}
-	fn install( &self, selected: &str, files: BTreeMap< String, String >, directory: Option< &Path > ) -> Result< Value, AgentError > {
+	pub fn create_agent( &self, selected: &str, display_name: &str, directory: Option< &Path > ) -> Result< Value, AgentError > {
+		// 档案名决定目录，中文显示名只写进身份文件，重命名目录时不会改变身份。
+		let display_name = display_name.trim();
+		if display_name.is_empty() || display_name.chars().count() > 64
+			|| display_name.chars().any( |ch| ch.is_control() || matches!( ch, '\u{2028}' | '\u{2029}' ) ) {
+			return Err( invalid( "显示名须为 1 到 64 个字符，不能含换行或控制字符" ) );
+		}
+		// 空记忆不会占用模型上下文。复用已有的临时目录安装流程，避免写到一半留下残缺档案。
+		let files = BTreeMap::from( [
+			( "SOUL.md".into(), format!( "你的名字是「{display_name}」。\n" ) ),
+			( "memories/USER.md".into(), String::new() ),
+			( "memories/MEMORY.md".into(), String::new() ),
+		] );
+		let _guard = match self.guard() { Ok( value ) => value, Err( error ) => return Err( error ) };
+		self.install( selected, files, directory, None )
+	}
+	fn install( &self, selected: &str, files: BTreeMap< String, String >, directory: Option< &Path >, cloned_from: Option< Uuid > ) -> Result< Value, AgentError > {
 		if let Err( error ) = name( selected ) { return Err( error ); }
 		if selected == "default" { return Err( invalid( "default为保留配置" ) ); }
 		let destination = self.root.join( "profiles" ).join( selected ); if destination.exists() { return Err( invalid( "配置已存在，不覆盖" ) ); }
-		let manifest = Manifest { format: FORMAT.into(), name: selected.into(), workspace: match workspace( directory ) { Ok( value ) => value, Err( error ) => return Err( error ) } };
+		let workspace = match workspace( directory ) { Ok( value ) => value, Err( error ) => return Err( error ) };
+		let manifest = Manifest::fresh( selected, workspace, cloned_from );
 		if let Err( error ) = validate_bundle( &files ) { return Err( error ); }
 		let temporary = self.root.join( "profiles" ).join( format!( ".create-{}", uuid::Uuid::new_v4() ) ); if let Err( error ) = std::fs::create_dir( &temporary ) { return Err( io( error ) ); }
 		let result = ( || {
@@ -130,7 +228,7 @@ impl ProfileService {
 			}
 			if let Err( error ) = write_json( &temporary.join( "profile.json" ), &manifest ) { return Err( error ); } match std::fs::rename( &temporary, &destination ) { Ok( () ) => Ok( () ), Err( error ) => Err( io( error ) ) }
 		} )();
-		if let Err( error ) = result { let _ = std::fs::remove_dir_all( &temporary ); return Err( error ); } Ok( json!( { "created": selected, "home": destination, "files": files.len(), "credentials_files_copied": false, "history_copied": false } ) )
+		if let Err( error ) = result { let _ = std::fs::remove_dir_all( &temporary ); return Err( error ); } Ok( json!( { "created": selected, "agent_id": manifest.agent_id, "cloned_from": manifest.cloned_from, "home": destination, "files": files.len(), "credentials_files_copied": false, "history_copied": false } ) )
 	}
 	fn collect( &self, selected: &str ) -> Result< Bundle, AgentError > {
 		if let Err( error ) = self.manifest( selected ) { return Err( error ); } let home = match self.home( selected ) { Ok( value ) => value, Err( error ) => return Err( error ) }; let mut files = BTreeMap::new(); let mut stack = vec![ home.clone() ]; let mut total = 0;
@@ -154,7 +252,7 @@ impl ProfileService {
 	}
 	pub fn import( &self, selected: &str, source: &Path, directory: Option< &Path > ) -> Result< Value, AgentError > {
 		let _guard = match self.guard() { Ok( value ) => value, Err( error ) => return Err( error ) }; let text = match bounded( source, LIMIT ) { Ok( value ) => value, Err( error ) => return Err( error ) };
-		let bundle: Bundle = match serde_json::from_str( &text ) { Ok( value ) => value, Err( _ ) => return Err( invalid( "配置包格式无效，未输出正文" ) ) }; if bundle.format != FORMAT { return Err( invalid( "不支持此配置包格式" ) ); } self.install( selected, bundle.files, directory )
+		let bundle: Bundle = match serde_json::from_str( &text ) { Ok( value ) => value, Err( _ ) => return Err( invalid( "配置包格式无效，未输出正文" ) ) }; if bundle.format != FORMAT { return Err( invalid( "不支持此配置包格式" ) ); } self.install( selected, bundle.files, directory, None )
 	}
 	pub fn rename( &self, old: &str, new: &str ) -> Result< Value, AgentError > {
 		let _guard = match self.guard() { Ok( value ) => value, Err( error ) => return Err( error ) }; if let Err( error ) = name( new ) { return Err( error ); }
@@ -180,7 +278,7 @@ impl ProfileService {
 			let entry = match entry { Ok( value ) => value, Err( error ) => return Err( io( error ) ) }; let id = entry.file_name().to_string_lossy().into_owned();
 			if archive_id( &id ).is_err() || regular( &entry.path(), true ).is_err() { continue; }
 			let text = match bounded( &entry.path().join( "profile.json" ), 16 * 1024 ) { Ok( value ) => value, Err( _ ) => continue };
-			if let Ok( manifest ) = serde_json::from_str::< Manifest >( &text ) && manifest.format == FORMAT { items.push( json!( { "id": id, "name": manifest.name, "workspace": manifest.workspace } ) ); }
+			if let Ok( manifest ) = serde_json::from_str::< Manifest >( &text ) && manifest.valid() { items.push( json!( { "id": id, "name": manifest.name, "workspace": manifest.workspace } ) ); }
 			if items.len() >= 2048 { return Err( AgentError::LimitExceeded( "归档配置超过2048个".into() ) ); }
 		}
 		items.sort_by( |left, right| left[ "id" ].as_str().cmp( &right[ "id" ].as_str() ) ); Ok( json!( items ) )
@@ -193,7 +291,7 @@ impl ProfileService {
 		if let Err( error ) = regular( &source, true ) { return Err( error ); }
 		if destination.exists() { return Err( invalid( "目标配置已存在，不覆盖" ) ); }
 		let text = match bounded( &source.join( "profile.json" ), 16 * 1024 ) { Ok( value ) => value, Err( error ) => return Err( error ) };
-		let mut manifest = match serde_json::from_str::< Manifest >( &text ) { Ok( value ) if value.format == FORMAT => value, _ => return Err( invalid( "归档配置身份无效" ) ) };
+		let mut manifest = match serde_json::from_str::< Manifest >( &text ) { Ok( value ) if value.valid() => value, _ => return Err( invalid( "归档配置身份无效" ) ) };
 		let _lease = match lease( &source, true ) { Ok( value ) => value, Err( error ) => return Err( error ) }; let database = match lock( &source.join( "rust-state-v1.db.lock" ), true ) { Ok( value ) => value, Err( error ) => return Err( error ) }; drop( database );
 		if let Err( error ) = std::fs::rename( &source, &destination ) { return Err( io( error ) ); } manifest.name = selected.into();
 		if let Err( error ) = write_json( &destination.join( "profile.json" ), &manifest ) { match std::fs::rename( &destination, &source ) { Ok( () ) => return Err( error ), Err( rollback ) => return Err( AgentError::Io( format!( "资料已移至{}，身份更新及回退失败：{error}; {rollback}", destination.display() ) ) ) } }

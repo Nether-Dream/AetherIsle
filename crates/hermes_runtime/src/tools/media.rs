@@ -35,7 +35,7 @@ pub struct MediaServiceConfig { pub endpoint: String, pub model: String, pub api
 #[ serde( rename_all = "snake_case" ) ]
 pub enum MediaProtocol { ChatCompletions, OpenaiImage, XaiImage, CodexImage, ChatImage, KreaImage, OpenaiSpeech, ElevenlabsSpeech, MinimaxSpeech, MistralSpeech, GeminiSpeech, XaiSpeech, EdgeSpeech, OpenaiVideo, XaiVideo, FalQueue, XaiResponses }
 
-pub struct MediaTools { pub(super) workspace: PathBuf, pub(super) config: MediaConfig, native_speech: Option< crate::native_speech::NativeSpeech > }
+pub struct MediaTools { pub(super) workspace: PathBuf, pub(super) config: MediaConfig, #[ cfg( feature = "native-speech" ) ] native_speech: Option< crate::native_speech::NativeSpeech > }
 
 impl MediaTools {
 	pub fn new( workspace: PathBuf, config: MediaConfig ) -> Result< Self, AgentError > {
@@ -46,15 +46,24 @@ impl MediaTools {
 			if !matches!( url.scheme(), "http" | "https" ) || !url.username().is_empty() || url.password().is_some() || url.query().is_some() { return Err( AgentError::InvalidInput( "媒体endpoint须为HTTP(S)，不允许URL凭据或查询字符串".into() ) ); }
 			if service.model.trim().is_empty() { return Err( AgentError::InvalidInput( "媒体服务model不能为空".into() ) ); }
 		}
+		// 不把原本仅供本地合成的文字改发给云服务。
+		#[ cfg( not( feature = "native-speech" ) ) ]
+		if config.local_speech.is_some() { return Err( AgentError::InvalidInput( "当前构建未启用 native-speech，请使用完整版或移除 tools.media.local_speech 配置。不会自动切换至在线服务。".into() ) ); }
+		#[ cfg( feature = "native-speech" ) ]
 		let native_speech = match &config.local_speech { Some( config ) => match crate::native_speech::NativeSpeech::new( config.clone() ) { Ok( value ) => Some( value ), Err( error ) => return Err( error ) }, None => None };
-		Ok( Self { workspace, config, native_speech } )
+		Ok( Self { workspace, config, #[ cfg( feature = "native-speech" ) ] native_speech } )
 	}
-	pub async fn shutdown( &self ) -> Result< (), AgentError > { match &self.native_speech { Some( native ) => native.shutdown().await, None => Ok( () ) } }
+	pub async fn shutdown( &self ) -> Result< (), AgentError > {
+		#[ cfg( feature = "native-speech" ) ]
+		if let Some( native ) = &self.native_speech { return native.shutdown().await; }
+		Ok( () )
+	}
 	pub fn specifications( &self ) -> Vec< ToolSpec > {
 		let mut tools = Vec::new();
 		if self.config.vision.is_some() { tools.push( spec( "vision_analyze", "从工作区文件、data URL或公开图片URL读取图像，通过用户已配置视觉模型回答问题。region为原图像素[x1,y1,x2,y2]，Rust有界解码裁剪。", json!( { "image_url": { "type": "string" }, "question": { "type": "string" }, "region": { "type": "array", "items": { "type": "integer" }, "minItems": 4, "maxItems": 4 } } ), &[ "image_url", "question" ] ) ); }
 		if self.config.image.is_some() { tools.push( spec( "image_generate", "调用显式配置的图像服务生成图片并保存到工作区。模型由配置决定，服务未接受参数时返回失败。", json!( { "prompt": { "type": "string" }, "aspect_ratio": { "type": "string" }, "image_url": { "type": "string" }, "reference_image_urls": { "type": "array", "items": { "type": "string" }, "maxItems": 4 }, "upscale": { "type": "boolean" } } ), &[ "prompt" ] ) ); }
 		if self.config.speech.is_some() { tools.push( spec( "text_to_speech", "通过已配置语音服务合成并保存音频，返回文件路径。长文本最多32768字符，按4096字符上限分段；配置ffmpeg可合并。", json!( { "text": { "type": "string" }, "output_path": { "type": "string" }, "speed": { "type": "number", "minimum": 0.25, "maximum": 4 }, "instructions": { "type": "string" } } ), &[ "text" ] ) ); }
+		#[ cfg( feature = "native-speech" ) ]
 		if self.native_speech.is_some() { tools.push( spec( "text_to_speech", "使用配置的本地Piper、KittenTTS或NeuTTS模型合成WAV，Rust原生推理，不上传文本。最多4096字符；模型短时复用，空闲60秒释放。NeuTTS仅支持speed=1。", json!( { "text": { "type": "string" }, "output_path": { "type": "string" }, "speed": { "type": "number", "minimum": 0.25, "maximum": 4 } } ), &[ "text" ] ) ); }
 		if let Some( video ) = &self.config.video {
 			tools.push( spec( "video_generate", "通过已配置服务创建视频，Rust轮询有界任务；取消轮询不保证远端已取消。模型由配置决定。", json!( { "prompt": { "type": "string" }, "duration": { "type": "integer", "minimum": 1, "maximum": 30 }, "aspect_ratio": { "type": "string" }, "resolution": { "type": "string" }, "image_url": { "type": "string" }, "reference_image_urls": { "type": "array", "items": { "type": "string" } }, "negative_prompt": { "type": "string" }, "audio": { "type": "boolean" }, "seed": { "type": "integer" } } ), &[ "prompt" ] ) );
@@ -139,6 +148,7 @@ impl MediaTools {
 		Ok( json!( { "images": paths, "upscaled": result[ "upscaled" ], "upscale_error": result[ "upscale_error" ] } ) )
 	}
 	async fn speech( &self, args: &Value, cancel: &CancellationToken ) -> Result< Value, AgentError > {
+		#[ cfg( feature = "native-speech" ) ]
 		if let Some( native ) = &self.native_speech {
 			let text = match required( args, "text" ) { Ok( value ) => value, Err( error ) => return Err( error ) };
 			if args.get( "instructions" ).is_some() { return Err( AgentError::InvalidInput( "本地语音模型不接受instructions，未忽略该参数".into() ) ); }

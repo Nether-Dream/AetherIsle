@@ -242,7 +242,7 @@ pub async fn run( engine: Arc< Engine >, store: Arc< SqliteStore >, services: Ar
 						let worker = engine.clone(); let mut session = view.session.clone(); let sender = events.clone(); let cancel = CancellationToken::new(); let signal = cancel.clone(); let storage = store.clone(); let configuration = config.clone(); let models = services.models.clone();
 						running = Some( Running { task: tokio::spawn( async move {
 							if command {
-								match crate::commands::run( &text, &worker, &storage, &models, &configuration, &mut session, &signal ).await {
+								match crate::commands::run( &text, &worker, &storage, Some( &models ), &configuration, &mut session, &signal ).await {
 									Ok( crate::commands::Outcome::Display( value ) ) => Ok( Some( ( session, value ) ) ),
 									Ok( crate::commands::Outcome::Exit ) => Ok( None ),
 									Ok( crate::commands::Outcome::Retry { text, attachments } ) => match worker.run_rich_turn( session.id, &text, &attachments, sender, signal ).await { Ok( _ ) => Ok( None ), Err( error ) => Err( error ) },

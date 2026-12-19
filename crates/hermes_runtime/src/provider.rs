@@ -56,7 +56,10 @@ pub struct OpenAiProvider {
 impl OpenAiProvider {
 	pub fn new( config: &RuntimeConfig ) -> Result< Self, AgentError > {
 		if let Err( error ) = config.provider.validate() { return Err( error ); }
-		let client = match reqwest::Client::builder().connect_timeout( Duration::from_secs( 10 ) ).redirect( reqwest::redirect::Policy::none() ).build() { Ok( client ) => client, Err( error ) => return Err( AgentError::Provider( error.to_string() ) ) };
+		let mut builder = reqwest::Client::builder().connect_timeout( Duration::from_secs( 10 ) ).redirect( reqwest::redirect::Policy::none() );
+		// 回环模型的流式请求不经过系统代理，避免把本地会话送出机器。
+		if let Ok( url ) = reqwest::Url::parse( &config.base_url ) && matches!( url.host_str(), Some( "127.0.0.1" | "[::1]" | "localhost" ) ) { builder = builder.no_proxy(); }
+		let client = match builder.build() { Ok( client ) => client, Err( error ) => return Err( AgentError::Provider( error.to_string() ) ) };
 		let mut options = config.provider.clone(); let mut base = config.base_url.trim_end_matches( "/" ).to_owned();
 		let ( api_key, auth_problem ) = match crate::credentials::resolve( config ) { Ok( value ) => ( value, None ), Err( error ) => ( None, Some( error.to_string() ) ) };
 		if matches!( options.auth, AuthConfig::Stored { .. } ) { options.auth = AuthConfig::Legacy; }

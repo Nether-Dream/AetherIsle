@@ -27,10 +27,19 @@ fn inspect( path: &Path ) -> Result< Value, AgentError > {
 	let schema: i32 = match connection.pragma_query_value( None, "user_version", |row| row.get( 0 ) ) { Ok( value ) => value, Err( error ) => return Err( db::failure( error ) ) };
 	if application != db::APPLICATION_ID || !( 1..=db::SCHEMA_VERSION ).contains( &schema ) { return Err( AgentError::InvalidInput( "不是支持版本的Hermes Rust状态快照".into() ) ); }
 	let check: String = match connection.query_row( "PRAGMA quick_check", [], |row| row.get( 0 ) ) { Ok( value ) => value, Err( error ) => return Err( db::failure( error ) ) }; if check != "ok" { return Err( AgentError::Storage( "状态快照完整性检查失败".into() ) ); }
-	let broken: i64 = match connection.query_row( "SELECT COUNT(*) FROM pragma_foreign_key_check", [], |row| row.get( 0 ) ) { Ok( value ) => value, Err( error ) => return Err( db::failure( error ) ) }; if broken != 0 { return Err( AgentError::Storage( "状态快照包含断裂的记录关系".into() ) ); } drop( connection );
+	let broken: i64 = match connection.query_row( "SELECT COUNT(*) FROM pragma_foreign_key_check", [], |row| row.get( 0 ) ) { Ok( value ) => value, Err( error ) => return Err( db::failure( error ) ) }; if broken != 0 { return Err( AgentError::Storage( "状态快照包含断裂的记录关系".into() ) ); }
+	// ND-Astralan：从已检查的快照读取计数，恢复时不打开或修改正在使用的数据库。
+	let counts = match connection.query_row(
+		"SELECT (SELECT count(*) FROM sessions), (SELECT count(*) FROM messages), (SELECT count(*) FROM facts)",
+		[], |row| Ok( ( row.get::< _, i64 >( 0 ), row.get::< _, i64 >( 1 ), row.get::< _, i64 >( 2 ) ) )
+	) {
+		Ok( ( Ok( sessions ), Ok( messages ), Ok( facts ) ) ) => json!( { "sessions": sessions, "messages": messages, "facts": facts } ),
+		_ => return Err( AgentError::Storage( "无法核对快照中的会话、消息和事实".into() ) ),
+	};
+	drop( connection );
 	let mut file = match File::open( path ) { Ok( value ) => value, Err( error ) => return Err( failure( error ) ) }; let mut hash = Sha256::new(); let mut bytes = 0_u64; let mut buffer = [ 0_u8; 64 * 1024 ];
 	loop { let count = match file.read( &mut buffer ) { Ok( 0 ) => break, Ok( value ) => value, Err( error ) => return Err( failure( error ) ) }; bytes += count as u64; if bytes > LIMIT { return Err( AgentError::LimitExceeded( "状态快照超过1GiB".into() ) ); } hash.update( &buffer[ ..count ] ); }
-	Ok( json!( { "format": "hermes-rust-state-snapshot-v1", "schema": schema, "bytes": bytes, "sha256": format!( "{:x}", hash.finalize() ), "scope": "SQLite中的会话、事实、反馈、资源账目与队列；不含配置、凭据文件、工作区或文件型记忆候选" } ) )
+	Ok( json!( { "format": "hermes-rust-state-snapshot-v1", "schema": schema, "counts": counts, "bytes": bytes, "sha256": format!( "{:x}", hash.finalize() ), "scope": "SQLite中的会话、事实、反馈、资源账目与队列；不含配置、凭据文件、工作区或文件型记忆候选" } ) )
 }
 fn temporary( output: &Path ) -> Result< PathBuf, AgentError > {
 	if output.exists() { return Err( AgentError::InvalidInput( "目标文件已存在，不覆盖".into() ) ); }

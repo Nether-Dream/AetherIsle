@@ -8,7 +8,7 @@ use hermes_core::{ AgentError, SessionId, ToolCall, ToolExecutor, ToolOutput, To
 use serde_json::{ Value, json };
 use tokio_util::sync::CancellationToken;
 
-const GROUPS: &[ &str ] = &[ "files", "terminal", "web", "browser", "computer", "media", "memory", "feedback", "local_model", "skills", "todo", "clarify", "session", "other" ];
+const GROUPS: &[ &str ] = &[ "files", "terminal", "web", "browser", "computer", "media", "memory", "feedback", "local_model", "skills", "mcp", "todo", "clarify", "session", "other" ];
 
 fn group( name: &str ) -> &'static str {
 	if name.starts_with( "browser_" ) { return "browser"; }
@@ -17,6 +17,7 @@ fn group( name: &str ) -> &'static str {
 	if name.starts_with( "feedback_" ) { return "feedback"; }
 	if name.starts_with( "local_model_" ) || name.starts_with( "model_aiws_" ) { return "local_model"; }
 	if name.starts_with( "skill" ) { return "skills"; }
+	if name.starts_with( "mcp__" ) { return "mcp"; }
 	if name.starts_with( "session_" ) { return "session"; }
 	match name { "read_file" | "write_file" | "edit_file" | "search_files" | "list_directory" | "read_document" | "ocr_document" | "convert_document" => "files", "terminal" | "execute_code" | "process_manage" => "terminal", "web_search" | "web_fetch" | "web_extract" | "x_search" => "web", "image_generate" | "video_generate" | "video_analyze" | "xai_video_edit" | "xai_video_extend" | "text_to_speech" | "transcribe_audio" | "vision_analyze" => "media", "todo" => "todo", "clarify" => "clarify", _ => "other" }
 }

@@ -4,7 +4,7 @@ Created User  ->  Studio :: Ep
 Created Time  ->  2026-10-25 21:50:00 Sun
 -->
 <!doctype html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-mode="full">
 <head>
 	<meta charset="utf-8">
 	<meta name="viewport" content="width=device-width, initial-scale=1">
@@ -14,6 +14,7 @@ Created Time  ->  2026-10-25 21:50:00 Sun
 	<link rel="stylesheet" href="/workbench.css">
 	<script src="/markdown-it.js" defer></script>
 	<script src="/markdown.js" defer></script>
+	<script src="/model-picker.js" defer></script>
 	<script src="/app.js" defer></script>
 	<script src="/workbench.js" defer></script>
 </head>
@@ -28,13 +29,27 @@ Created Time  ->  2026-10-25 21:50:00 Sun
 			<label class="archive-filter"><input id="show-archived" type="checkbox"> 包含已归档</label>
 			<label class="search-box"><span class="sr-only">搜索会话</span><input id="search-sessions" type="search" placeholder="搜索会话…" autocomplete="off"></label>
 			<nav id="session-list" class="session-list" aria-label="已保存的会话"><p class="sidebar-empty">正在读取会话…</p></nav>
+			<div id="personal-nav" hidden>
+				<button id="model-library" type="button" aria-haspopup="dialog"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 2 10 5-10 5L2 7zM2 12l10 5 10-5M2 17l10 5 10-5"/></svg>模型</button>
+			</div>
 			<div class="workspace-card"><span class="workspace-icon" aria-hidden="true">⌘</span><div><strong id="workspace-name">本地工作空间</strong><span id="workspace-path">正在连接</span></div><span class="connection-dot" id="connection-dot" title="连接状态"></span></div>
 		</aside>
 		<main class="main-panel">
-			<header class="topbar"><div class="breadcrumb"><span class="workspace-label">工作空间</span><span class="separator">/</span><strong id="session-title">新会话</strong></div><div class="topbar-actions"><button id="manage-session" class="secondary-button" type="button" aria-haspopup="dialog" disabled>会话管理</button><div class="model-pill"><span class="model-dot"></span><span id="model-name">连接中</span></div></div></header>
+			<header class="topbar"><div class="breadcrumb"><span class="workspace-label">工作空间</span><span class="separator">/</span><strong id="session-title">新会话</strong></div><div class="topbar-actions"><button id="manage-session" class="secondary-button" type="button" aria-haspopup="dialog" disabled><svg hidden viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11a9 9 0 1 1 2 7M3 4v7h7M12 7v5l4 2"/></svg>会话管理</button><div class="model-pill"><span class="model-dot"></span><span id="model-name">连接中</span></div><button id="personal-settings" class="secondary-button" type="button" aria-haspopup="dialog" hidden><svg hidden viewBox="0 0 24 24" aria-hidden="true"><path d="m10 3 4 0 1 2 2 1 2-.2 2 3.4-1 2v2l1 2-2 3.4-2-.3-2 1-1 2h-4l-1-2-2-1-2 .3-2-3.4 1-2v-2l-1-2 2-3.4 2 .2 2-1z"/><circle cx="12" cy="12" r="3"/></svg>设置</button></div></header>
 			<div class="notice" id="notice" role="status" hidden></div>
 			<div class="conversation-scroll" id="conversation-scroll">
 				<section class="welcome" id="welcome">
+					<!-- 个人版的星轨只用矢量图形，不需要联网下载资源。 -->
+					<svg class="star-orbit" viewBox="0 0 280 108" fill="none" aria-hidden="true" hidden>
+						<g stroke="#a6c9ff" stroke-width=".8">
+							<ellipse cx="140" cy="54" rx="94" ry="19" transform="rotate(-17 140 54)" opacity=".6"/>
+							<ellipse cx="140" cy="54" rx="70" ry="25" transform="rotate(27 140 54)" opacity=".35"/>
+							<circle cx="140" cy="54" r="40" stroke-dasharray="1 4" opacity=".65"/>
+						</g>
+						<path fill="#ecf6ff" d="M140 14C143 46 146 50 174 54C146 57 143 62 140 94C137 62 134 57 106 54C134 50 137 46 140 14Z"/>
+						<circle fill="#b5d9ff" cx="216" cy="20" r="3.5"/><circle fill="#a595ff" cx="78" cy="40" r="2.7"/>
+						<path fill="#cfdfff" d="M51 26l2 7 6 2-6 2-2 7-2-7-6-2 6-2ZM226 67l1 5 5 1-5 1-1 5-1-5-5-1 5-1Z"/>
+					</svg>
 					<div class="welcome-emblem" aria-hidden="true">H<span>✦</span></div>
 					<p class="eyebrow">YOUR LOCAL WORKSPACE</p>
 					<h1>今天，想从哪里开始？</h1>
@@ -47,12 +62,81 @@ Created Time  ->  2026-10-25 21:50:00 Sun
 				<form class="composer" id="composer"><label class="sr-only" for="prompt">发送给 Hermes 的消息</label><textarea id="prompt" rows="3" maxlength="262144" placeholder="描述你的想法，或告诉 Hermes 要做什么…"></textarea><div class="attachment-summary" id="attachment-summary" hidden></div><div class="composer-toolbar"><button id="attach-files" class="attachment-button" type="button" aria-haspopup="dialog">＋ 附件</button><div class="composer-actions"><span class="keyboard-hint">Enter 发送 · Shift + Enter 换行</span><button class="secondary-button" id="queue-input" type="button" hidden>稍后发送</button><button class="secondary-button" id="steer-input" type="button" hidden>追加要求</button><button class="stop-button" id="stop" type="button" hidden><span aria-hidden="true">■</span> 停止</button><button class="send-button" id="send" type="submit" disabled aria-label="发送消息">↑</button></div></div></form>
 				<div class="bottom-note"><span id="turn-status">准备就绪</span><span>重要操作，请核对实际结果</span></div>
 			</div>
+			<footer id="personal-status" hidden>
+				<span id="save-state"></span>
+				<button id="session-usage" type="button" aria-haspopup="dialog" hidden>会话用量</button>
+			</footer>
 		</main>
 	</div>
 	<dialog id="new-dialog"><form id="new-session-form"><div class="dialog-heading"><h2>新建会话</h2><button id="close-dialog" class="close-dialog" type="button" aria-label="关闭">×</button></div><label for="new-title">会话名称</label><input id="new-title" maxlength="120" placeholder="例如：项目重构" autocomplete="off"><p>留空时使用“新会话”，消息会自动保存在本机。</p><div class="dialog-actions"><button id="cancel-dialog" class="secondary-button" type="button">取消</button><button id="create-session" class="primary-button" type="submit">创建会话</button></div></form></dialog>
 	<dialog id="sessions-dialog" aria-labelledby="sessions-dialog-title"><div class="dialog-heading"><h2 id="sessions-dialog-title">会话</h2><button id="close-sessions" class="close-dialog" type="button" aria-label="关闭会话列表">×</button></div><label for="search-mobile-sessions">搜索会话</label><input id="search-mobile-sessions" type="search" placeholder="输入名称或会话 ID…" autocomplete="off"><label class="archive-filter"><input id="show-mobile-archived" type="checkbox"> 包含已归档</label><nav id="mobile-session-list" class="session-list" aria-label="选择已保存的会话"></nav><div class="dialog-actions"><button id="back-to-chat" class="secondary-button" type="button">返回聊天</button></div></dialog>
 	<dialog id="manage-dialog" aria-labelledby="manage-title"><div class="dialog-heading"><h2 id="manage-title">会话管理</h2><button id="close-manage" class="close-dialog" type="button" aria-label="关闭会话管理">×</button></div><form id="rename-form"><label for="rename-title">会话名称</label><input id="rename-title" maxlength="120" required><div class="dialog-actions"><button class="primary-button" type="submit">保存名称</button></div></form><form id="fork-form"><label for="fork-title">创建分支</label><input id="fork-title" maxlength="120" required placeholder="新分支名称"><label for="fork-boundary">从哪个位置继续</label><select id="fork-boundary"></select><p>复制选定位置之前的历史；原会话与新分支分别继续。</p><div class="dialog-actions"><button class="secondary-button" type="submit">创建分支</button></div></form><div id="session-links" class="session-links"></div><p id="usage-report">正在读取用量…</p><p id="manage-notice" role="status"></p><div class="export-options"><label for="export-format">导出格式</label><select id="export-format"><option value="json">JSON（完整记录）</option><option value="md">Markdown（可读文本）</option><option value="html">HTML（离线阅读）</option></select><label class="export-redaction"><input id="export-redact" type="checkbox" checked>隐藏密钥并省略附件原文</label></div><div class="dialog-actions"><button id="export-session" class="secondary-button" type="button">导出记录</button><button id="archive-session" class="secondary-button" type="button">归档</button></div></dialog>
 	<dialog id="attachment-dialog" aria-labelledby="attachment-title"><div class="dialog-heading"><h2 id="attachment-title">添加附件</h2><button id="close-attachments" class="close-dialog" type="button" aria-label="关闭附件窗口">×</button></div><form id="attachment-form"><label for="attachment-files">图片、音频或 PDF</label><input id="attachment-files" type="file" accept=".png,.jpg,.jpeg,.gif,.webp,.wav,.mp3,.pdf" multiple><p>最多 8 个文件，合计约 2.25 MiB。音频与 PDF 需要模型支持；不支持时会明确提示。</p><p id="attachment-notice" role="status"></p><div class="dialog-actions"><button id="clear-attachments" class="secondary-button" type="button">清空附件</button><button id="confirm-attachments" class="primary-button" type="submit">使用这些附件</button></div></form></dialog>
+	<!-- ND-Astralan · 输入区只展示已配置的模型，服务地址和密钥留在设置窗口。 -->
+	<dialog id="quick-models" aria-label="切换模型">
+		<div class="dialog-heading"><h2>切换模型</h2><button type="button" class="close-dialog" aria-label="关闭快捷切换">×</button></div>
+		<input id="quick-search" type="search" aria-label="搜索已添加的模型" placeholder="搜索模型或服务商" autocomplete="off">
+		<div id="quick-list" class="picker-list"></div>
+		<p id="quick-status" role="status"></p>
+		<button id="quick-manage" type="button" class="secondary-button">管理模型与服务商</button>
+	</dialog>
+	<dialog id="usage-dialog" aria-labelledby="usage-title">
+		<div class="dialog-heading"><h2 id="usage-title">本次会话用量</h2><button type="button" class="close-dialog" aria-label="关闭用量详情">×</button></div>
+		<dl id="usage-details"></dl><p id="usage-scope"></p>
+	</dialog>
+	<dialog id="model-picker" aria-labelledby="picker-heading">
+		<div class="dialog-heading"><h2 id="picker-heading">模型与服务商</h2><button id="picker-close" class="close-dialog" type="button" aria-label="关闭模型设置">×</button></div>
+		<div class="picker-columns">
+			<section class="picker-sources">
+				<label for="provider-filter">服务商</label>
+				<input type="search" id="provider-filter" placeholder="搜索服务商" autocomplete="off">
+				<div class="picker-list" id="provider-list" aria-label="模型来源"></div>
+			</section>
+			<section class="picker-models">
+				<div class="picker-row"><strong id="provider-name"></strong><label id="port-label">端口<input id="local-port" type="number" min="1" max="65535" value="8081"></label></div>
+				<small id="provider-url"></small>
+				<div id="custom-fields" hidden>
+					<label>显示名称<input id="service-name" maxlength="60" placeholder="例如，家里的推理服务器"></label>
+					<label>API 地址<input id="service-url" type="url" placeholder="https://example.com/v1" autocomplete="off" spellcheck="false"></label>
+					<label>API 协议<select id="service-protocol">
+						<option value="chat_completions">OpenAI Chat Completions</option>
+						<option value="responses">OpenAI Responses</option>
+						<option value="anthropic">Anthropic Messages</option>
+						<option value="gemini">Google Gemini</option>
+					</select></label>
+				</div>
+				<label id="key-label">API Key<input id="service-key" type="password" autocomplete="off" spellcheck="false" maxlength="16384"></label>
+				<small id="key-note">手填密钥仅本次运行有效</small>
+				<div class="picker-row"><strong>模型目录</strong><button class="secondary-button" type="button" id="fetch-models">获取模型列表</button></div>
+				<input id="model-filter" type="search" aria-label="筛选已获取的模型" placeholder="搜索模型" autocomplete="off" hidden>
+				<div class="picker-list" id="model-list" aria-label="可用模型"></div>
+				<details id="manual-model"><summary>手动添加模型</summary>
+					<label>模型 ID<input id="model-id" placeholder="服务商提供的完整模型标识" autocomplete="off" maxlength="2048" spellcheck="false"></label>
+				</details>
+				<details id="model-options"><summary>模型参数</summary>
+					<label>显示名称<input id="model-label" maxlength="60" placeholder="默认显示模型 ID"></label>
+					<label>最大输出 token 数<input id="max-output" type="number" min="1" max="1000000" placeholder="沿用运行时默认值"></label>
+					<label>推理等级<select id="reasoning"></select></label>
+					<small>仅在模型支持时指定推理等级。默认不发送此参数。</small>
+				</details>
+			</section>
+		</div>
+		<div class="picker-footer"><span role="status" id="picker-status"></span><button class="primary-button" type="button" id="use-model" disabled>保存并使用</button></div>
+	</dialog>
+	<dialog id="preferences" aria-labelledby="preferences-heading">
+		<div class="dialog-heading"><h2 id="preferences-heading">设置</h2><button id="dismiss-preferences" class="close-dialog" type="button" aria-label="关闭设置">×</button></div>
+		<form id="preferences-form">
+			<div class="connection-info">
+				<strong id="saved-model"></strong><small id="saved-url"></small>
+				<button id="choose-model" type="button" class="secondary-button">选择模型</button>
+				<button id="probe-model" type="button" class="secondary-button">检测连接</button>
+				<p id="probe-result" role="status"></p>
+			</div>
+			<label class="preference-option"><input id="sky" type="checkbox"> 显示星空背景</label>
+			<label class="preference-option"><input id="ctrl-enter" type="checkbox"> Ctrl + Enter 发送，Enter 换行</label>
+			<p id="preferences-result" role="status"></p>
+			<div class="dialog-actions"><button class="primary-button" id="save-preferences" type="submit">保存设置</button></div>
+		</form>
+	</dialog>
 </body>
 </html>
-

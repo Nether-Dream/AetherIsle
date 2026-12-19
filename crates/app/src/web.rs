@@ -23,9 +23,12 @@ use tokio_stream::wrappers::ReceiverStream;
 use tokio_util::{ sync::CancellationToken, task::TaskTracker };
 use uuid::Uuid;
 
+mod personal_models;
+
 const INDEX: &str = include_str!( concat!( env!( "OUT_DIR" ), "/index.html" ) );
 const CSS: &str = include_str!( concat!( env!( "OUT_DIR" ), "/app.css" ) );
 const JAVASCRIPT: &str = include_str!( concat!( env!( "OUT_DIR" ), "/app.js" ) );
+const MODEL_PICKER: &str = include_str!( concat!( env!( "OUT_DIR" ), "/model-picker.js" ) );
 const WORKBENCH_JS: &str = include_str!( concat!( env!( "OUT_DIR" ), "/workbench.js" ) );
 const WORKBENCH_CSS: &str = include_str!( concat!( env!( "OUT_DIR" ), "/workbench.css" ) );
 const MARKDOWN: &str = include_str!( concat!( env!( "OUT_DIR" ), "/markdown.js" ) );
@@ -37,7 +40,14 @@ struct ActiveTurn {
 	cancel: CancellationToken,
 }
 
-struct WebState {
+// 个人版只构造对话所需的状态，CLI 和网页传入同一套装配完成的引擎。
+pub enum Mode {
+	Full( Arc< hermes_runtime::RuntimeServices > ),
+	Personal( crate::personal::Personal ),
+}
+
+struct ChatState {
+	desktop: bool,
 	engine: Arc< Engine >,
 	store: Arc< SqliteStore >,
 	model: String,
@@ -45,12 +55,22 @@ struct WebState {
 	active: Mutex< HashMap< SessionId, ActiveTurn > >,
 	shutdown: CancellationToken,
 	tasks: TaskTracker,
+	personal: Option< Mutex< crate::personal::Personal > >,
+	profile_name: String,
+}
+
+struct WebState {
+	chat: Arc< ChatState >,
 	interactions: Arc< hermes_runtime::InteractionHub >,
 	home: std::path::PathBuf,
 	profile_root: std::path::PathBuf,
-	profile_name: String,
 	accounts: hermes_runtime::AccountService,
 	models: Option< Arc< hermes_runtime::ModelSettings > >,
+}
+
+impl std::ops::Deref for WebState {
+	type Target = ChatState;
+	fn deref( &self ) -> &ChatState { &self.chat }
 }
 
 #[ derive( Clone ) ]
@@ -79,7 +99,7 @@ struct CreateSession { title: Option< String > }
 
 #[ derive( Deserialize ) ]
 #[ serde( deny_unknown_fields ) ]
-struct TurnRequest { text: String, #[ serde( default ) ] attachments: Vec< InputAttachment > }
+struct TurnRequest { text: String, #[ serde( default ) ] revision: Option< Uuid >, #[ serde( default ) ] attachments: Vec< InputAttachment > }
 
 #[ derive( Deserialize ) ]
 #[ serde( deny_unknown_fields ) ]
@@ -93,9 +113,20 @@ struct ArchiveRequest { archived: bool }
 #[ serde( deny_unknown_fields ) ]
 struct ForkRequest { title: String, through: Option< usize > }
 
-pub async fn serve( engine: Arc< Engine >, store: Arc< SqliteStore >, services: Arc< hermes_runtime::RuntimeServices >, config: &RuntimeConfig, host: &str, port: u16 ) -> Result< (), AgentError > {
-	let interactions = services.interactions.clone();
-	let _attached = interactions.attach();
+// 只打开监听成功后拿到的地址，不向系统命令传递用户输入。
+fn open_browser( address: SocketAddr ) {
+	let executable = if cfg!( windows ) { "explorer.exe" } else if cfg!( target_os = "macos" ) { "open" } else { "xdg-open" };
+	if let Err( error ) = std::process::Command::new( executable ).arg( format!( "http://{address}/" ) ).spawn() {
+		eprintln!( "自动打开失败（{error}），请手动打开上面的网址。" );
+	}
+}
+
+pub async fn serve( engine: Arc< Engine >, store: Arc< SqliteStore >, mode: Mode, config: &RuntimeConfig, args: &crate::cli::WebArgs ) -> Result< (), AgentError > {
+	let host = args.host.as_str();
+	let port = args.port;
+	if args.desktop_stdio && ( !matches!( &mode, Mode::Personal( _ ) ) || host != "127.0.0.1" || port != 0 ) {
+		return Err( AgentError::InvalidInput( "桌面入口只使用个人模式的本机动态端口".into() ) );
+	}
 	let ip: IpAddr = if host == "localhost" {
 		IpAddr::V4( Ipv4Addr::LOCALHOST )
 	} else {
@@ -108,15 +139,47 @@ pub async fn serve( engine: Arc< Engine >, store: Arc< SqliteStore >, services: 
 	};
 	let address = match listener.local_addr() { Ok( address ) => address, Err( error ) => return Err( AgentError::Io( error.to_string() ) ) };
 	let shutdown = CancellationToken::new();
-	let accounts = match hermes_runtime::AccountService::new( config.home.clone() ) { Ok( accounts ) => accounts, Err( error ) => return Err( error ) };
-	let state = Arc::new( WebState {
+	let ( services, personal ) = match mode {
+		Mode::Full( value ) => ( Some( value ), None ),
+		Mode::Personal( settings ) => {
+			if let Err( error ) = settings.save() { return Err( error ); }
+			( None, Some( Mutex::new( settings ) ) )
+		},
+	};
+	let state = Arc::new( ChatState {
+		desktop: args.desktop_stdio,
 		engine, store, model: config.model.clone(), workspace: config.workspace.to_string_lossy().into_owned(),
 		active: Mutex::new( HashMap::new() ), shutdown: shutdown.clone(), tasks: TaskTracker::new(),
-		interactions, home: config.home.clone(), profile_root: config.profile_root.clone(), profile_name: config.profile_name.clone(), accounts, models: Some( services.models.clone() ),
+		personal, profile_name: config.profile_name.clone(),
 	} );
 	let policy = RequestPolicy { authorities: vec![ address.to_string().to_lowercase(), format!( "localhost:{}", address.port() ) ] };
-	let application = routes( state.clone(), policy );
-	eprintln!( "HermesAgent WebUI：http://{address}\n模型：{}\n按 Ctrl+C 关闭服务并停止活动回合。", config.model );
+	let _attached = services.as_ref().map( |value| value.interactions.attach() );
+	let ( application, name ) = match services {
+		Some( services ) => {
+			let accounts = match hermes_runtime::AccountService::new( config.home.clone() ) { Ok( accounts ) => accounts, Err( error ) => return Err( error ) };
+			let full = Arc::new( WebState {
+				chat: state.clone(), interactions: services.interactions.clone(), home: config.home.clone(),
+				profile_root: config.profile_root.clone(), accounts, models: Some( services.models.clone() ),
+			} );
+			( routes( full, policy ), "HermesAgent" )
+		},
+		None => ( protect( chat_routes( state.clone() ), policy ), "AiWS" ),
+	};
+	if args.desktop_stdio {
+		// ND-Astralan · 窗口在正常关闭和意外退出时都会释放管道。服务器仍走原来的取消、保存和解锁流程。
+		use std::io::{ Read, Write };
+		let owner = shutdown.clone();
+		if let Err( error ) = std::thread::Builder::new().name( "desktop-owner".into() ).spawn( move || {
+			let _closed = std::io::stdin().read( &mut [ 0u8; 1 ] );
+			owner.cancel();
+		} ) { return Err( AgentError::Io( error.to_string() ) ); }
+		let mut output = std::io::stdout().lock();
+		if let Err( error ) = writeln!( output, "{}", address.port() ).and_then( |()| output.flush() ) { return Err( AgentError::Io( error.to_string() ) ); }
+	} else {
+		let model = if config.model.is_empty() { "未连接，可在页面内选择" } else { &config.model };
+		eprintln!( "{name} WebUI：http://{address}\n档案 {} · 模型 {}\n请保留此窗口，按 Ctrl+C 停止服务。", config.profile_name, model );
+	}
+	if args.open { open_browser( address ); }
 	let signal = shutdown.clone();
 	let result = axum::serve( listener, application ).with_graceful_shutdown( async move {
 		tokio::select! {
@@ -131,10 +194,10 @@ pub async fn serve( engine: Arc< Engine >, store: Arc< SqliteStore >, services: 
 	match result { Ok( () ) => Ok( () ), Err( error ) => Err( AgentError::Io( error.to_string() ) ) }
 }
 
-fn routes( state: Arc< WebState >, policy: RequestPolicy ) -> Router {
-	Router::new()
-		.route( "/", get( || async { Html( INDEX ) } ) )
+fn chat_routes( state: Arc< ChatState > ) -> Router {
+	let mut app = Router::new()
 		.route( "/app.css", get( || async { ( [ ( header::CONTENT_TYPE, "text/css; charset=utf-8" ) ], CSS ) } ) )
+		.route( "/model-picker.js", get( || async { ( [ ( header::CONTENT_TYPE, "text/javascript; charset=utf-8" ) ], MODEL_PICKER ) } ) )
 		.route( "/app.js", get( || async { ( [ ( header::CONTENT_TYPE, "text/javascript; charset=utf-8" ) ], JAVASCRIPT ) } ) )
 		.route( "/workbench.js", get( || async { ( [ ( header::CONTENT_TYPE, "text/javascript; charset=utf-8" ) ], WORKBENCH_JS ) } ) )
 		.route( "/workbench.css", get( || async { ( [ ( header::CONTENT_TYPE, "text/css; charset=utf-8" ) ], WORKBENCH_CSS ) } ) )
@@ -143,8 +206,6 @@ fn routes( state: Arc< WebState >, policy: RequestPolicy ) -> Router {
 		.route( "/markdown-it.LICENSE", get( || async { ( [ ( header::CONTENT_TYPE, "text/plain; charset=utf-8" ) ], MARKDOWN_IT_LICENSE ) } ) )
 		.route( "/api/status", get( status ) )
 		.route( "/api/sessions", get( list_sessions ).post( create_session ) )
-		.route( "/api/sessions/import", post( import_session ).layer( DefaultBodyLimit::max( 65 * 1024 * 1024 ) ) )
-		.route( "/api/sessions/search", post( search_sessions ) )
 		.route( "/api/sessions/{id}/messages", get( messages ) )
 		.route( "/api/sessions/{id}/turns", post( run_turn ) )
 		.route( "/api/sessions/{id}/cancel", post( cancel_turn ) )
@@ -153,7 +214,27 @@ fn routes( state: Arc< WebState >, policy: RequestPolicy ) -> Router {
 		.route( "/api/sessions/{id}/fork", post( fork_session ) )
 		.route( "/api/sessions/{id}/usage", get( session_usage ) )
 		.route( "/api/sessions/{id}/export", get( export_session ) )
-		.route( "/api/sessions/{id}/close", post( close_session ) )
+		.route( "/api/sessions/{id}/close", post( close_session ) );
+	if state.personal.is_some() {
+		app = app.route( "/api/sessions/{id}/select", post( select_session ) )
+			.route( "/api/personal/preferences", post( save_preferences ) )
+			.route( "/api/personal/probe", post( probe_model ) )
+			.route( "/api/personal/providers", get( personal_models::providers ) )
+			.route( "/api/personal/models", post( personal_models::models ) )
+			.route( "/api/personal/connect", post( personal_models::connect ) )
+			.route( "/N90-FHD.jpg", get( background ) )
+			.route( "/", get( || async { Html( INDEX.replace( "data-mode=\"full\"", "data-mode=\"personal\"" ) ) } ) );
+	} else {
+		app = app.route( "/", get( || async { Html( INDEX ) } ) );
+	}
+	app.with_state( state )
+}
+
+fn routes( state: Arc< WebState >, policy: RequestPolicy ) -> Router {
+	let chat = chat_routes( state.chat.clone() );
+	let extra = Router::new()
+		.route( "/api/sessions/import", post( import_session ).layer( DefaultBodyLimit::max( 65 * 1024 * 1024 ) ) )
+		.route( "/api/sessions/search", post( search_sessions ) )
 		.route( "/api/sessions/{id}/notifications", get( notifications ) )
 		.route( "/api/interactions", get( pending_interactions ) )
 		.route( "/api/sessions/{id}/interactions/{request}", post( reply_interaction ) )
@@ -184,9 +265,13 @@ fn routes( state: Arc< WebState >, policy: RequestPolicy ) -> Router {
 		.route( "/api/auth/poll", post( auth_poll ) )
 		.route( "/api/auth/finish", post( auth_finish ) )
 		.route( "/api/auth/logout", post( auth_logout ) )
-		.layer( DefaultBodyLimit::max( 4 * 1024 * 1024 ) )
+		.with_state( state );
+	protect( chat.merge( extra ), policy )
+}
+
+fn protect( app: Router, policy: RequestPolicy ) -> Router {
+	app.layer( DefaultBodyLimit::max( 4 * 1024 * 1024 ) )
 		.layer( middleware::from_fn_with_state( policy, protect_requests ) )
-		.with_state( state )
 }
 
 fn header_text< 'a >( headers: &'a HeaderMap, name: &str ) -> Option< &'a str > {
@@ -214,27 +299,67 @@ async fn protect_requests( State( policy ): State< RequestPolicy >, request: Req
 	response
 }
 
-async fn status( State( state ): State< Arc< WebState > > ) -> Json< serde_json::Value > {
-	let info = match state.engine.runtime_info() { Ok( value ) => value, Err( _ ) => serde_json::Value::Null };
-	let model = match info[ "model" ].as_str() { Some( value ) => value, None => &state.model };
-	Json( json!( { "model": model, "workspace": state.workspace, "active_sessions": state.active.lock().await.keys().collect::< Vec< _ > >(), "shutting_down": state.shutdown.is_cancelled() } ) )
+async fn status( State( state ): State< Arc< ChatState > > ) -> Json< serde_json::Value > {
+	let ( selected, personal, model ) = match &state.personal {
+		Some( settings ) => {
+			let settings = settings.lock().await;
+			let model = if settings.problem.is_some() { String::new() } else { settings.model.clone() };
+			( settings.session, personal_models::info( &settings, state.desktop ), model )
+		},
+		None => {
+			let info = match state.engine.runtime_info() { Ok( value ) => value, Err( _ ) => serde_json::Value::Null };
+			let model = match info[ "model" ].as_str() { Some( value ) => value.to_owned(), None => state.model.clone() };
+			( None, serde_json::Value::Null, model )
+		},
+	};
+	Json( json!( { "profile": state.profile_name, "selected": selected, "personal": personal, "model": model, "workspace": state.workspace, "active_sessions": state.active.lock().await.keys().collect::< Vec< _ > >(), "shutting_down": state.shutdown.is_cancelled() } ) )
 }
 
-async fn list_sessions( State( state ): State< Arc< WebState > > ) -> Result< Json< serde_json::Value >, ApiError > {
+async fn save_preferences( State( state ): State< Arc< ChatState > >, Json( next ): Json< crate::personal::Preferences > ) -> Result< StatusCode, ApiError > {
+	let Some( settings ) = &state.personal else { return Err( ApiError( AgentError::NotFound( "个人档案".into() ) ) ); };
+	match settings.lock().await.update_preferences( next ) {
+		Ok( () ) => Ok( StatusCode::NO_CONTENT ), Err( error ) => Err( ApiError( error ) ),
+	}
+}
+
+// 只检测已绑定的本机地址。浏览器不传入 URL，探测不生成消息或改变当前模型。
+async fn probe_model( State( state ): State< Arc< ChatState > > ) -> Result< Json< serde_json::Value >, ApiError > {
+	let Some( settings ) = &state.personal else { return Err( ApiError( AgentError::NotFound( "个人档案".into() ) ) ); };
+	let saved = settings.lock().await.clone();
+	let Some( url ) = saved.local_url() else {
+		return Err( ApiError( AgentError::InvalidInput( "仅支持检测本机服务".into() ) ) );
+	};
+	match hermes_runtime::list_local_models( url ).await {
+		Ok( models ) => Ok( Json( json!( { "model": saved.model, "matches": models.contains( &saved.model ) } ) ) ),
+		Err( error ) => Err( ApiError( error ) ),
+	}
+}
+
+async fn background( State( state ): State< Arc< ChatState > > ) -> Response {
+	let Some( settings ) = &state.personal else { return StatusCode::NOT_FOUND.into_response(); };
+	let path = settings.lock().await.background();
+	if matches!( tokio::fs::symlink_metadata( &path ).await, Ok( file ) if file.is_file() && file.len() <= 8 * 1024 * 1024 )
+		&& let Ok( bytes ) = tokio::fs::read( path ).await && bytes.starts_with( &[ 0xff, 0xd8, 0xff ] ) {
+		return ( [ ( header::CONTENT_TYPE, "image/jpeg" ) ], bytes ).into_response();
+	}
+	StatusCode::NOT_FOUND.into_response()
+}
+
+async fn list_sessions( State( state ): State< Arc< ChatState > > ) -> Result< Json< serde_json::Value >, ApiError > {
 	let sessions = match state.store.list_sessions().await { Ok( sessions ) => sessions, Err( error ) => return Err( ApiError( error ) ) };
 	let archived = match state.store.archived_ids().await { Ok( ids ) => ids, Err( error ) => return Err( ApiError( error ) ) };
 	let links = match state.store.session_links().await { Ok( links ) => links, Err( error ) => return Err( ApiError( error ) ) };
 	Ok( Json( json!( { "sessions": sessions, "archived": archived, "links": links } ) ) )
 }
 
-async fn rename_session( State( state ): State< Arc< WebState > >, Path( id ): Path< SessionId >, Json( request ): Json< RenameRequest > ) -> Result< Json< serde_json::Value >, ApiError > {
+async fn rename_session( State( state ): State< Arc< ChatState > >, Path( id ): Path< SessionId >, Json( request ): Json< RenameRequest > ) -> Result< Json< serde_json::Value >, ApiError > {
 	let active = state.active.lock().await;
 	if active.contains_key( &id ) { return Err( ApiError( AgentError::Busy( "会话正在运行".into() ) ) ); }
 	if let Err( error ) = state.store.rename_session( id, &request.title ).await { return Err( ApiError( error ) ); }
 	Ok( Json( json!( { "renamed": id } ) ) )
 }
 
-async fn archive_session( State( state ): State< Arc< WebState > >, Path( id ): Path< SessionId >, Json( request ): Json< ArchiveRequest > ) -> Result< Json< serde_json::Value >, ApiError > {
+async fn archive_session( State( state ): State< Arc< ChatState > >, Path( id ): Path< SessionId >, Json( request ): Json< ArchiveRequest > ) -> Result< Json< serde_json::Value >, ApiError > {
 	let active = state.active.lock().await;
 	if active.contains_key( &id ) { return Err( ApiError( AgentError::Busy( "会话正在运行".into() ) ) ); }
 	if request.archived && let Err( error ) = state.engine.close_session( id, hermes_core::SessionEndReason::Archive ).await { return Err( ApiError( error ) ); }
@@ -242,7 +367,7 @@ async fn archive_session( State( state ): State< Arc< WebState > >, Path( id ): 
 	Ok( Json( json!( { "session": id, "archived": request.archived } ) ) )
 }
 
-async fn close_session( State( state ): State< Arc< WebState > >, Path( id ): Path< SessionId > ) -> Result< Json< serde_json::Value >, ApiError > {
+async fn close_session( State( state ): State< Arc< ChatState > >, Path( id ): Path< SessionId > ) -> Result< Json< serde_json::Value >, ApiError > {
 	let active = state.active.lock().await;
 	if active.contains_key( &id ) { return Err( ApiError( AgentError::Busy( "会话正在运行".into() ) ) ); }
 	match state.engine.close_session( id, hermes_core::SessionEndReason::Close ).await { Ok( () ) => Ok( Json( json!( { "closed": id } ) ) ), Err( error ) => Err( ApiError( error ) ) }
@@ -296,6 +421,7 @@ struct QueueRequest { text: String, #[ serde( default ) ] attachments: Vec< Inpu
 async fn queue_add( State( state ): State< Arc< WebState > >, Path( id ): Path< SessionId >, Json( request ): Json< QueueRequest > ) -> Result< Json< serde_json::Value >, ApiError > {
 	if state.shutdown.is_cancelled() { return Err( ApiError( AgentError::Busy( "服务正在关闭".into() ) ) ); }
 	if let Err( error ) = state.engine.validate_input( &request.text, &request.attachments ) { return Err( ApiError( error ) ); }
+	if state.personal.is_some() && !request.attachments.is_empty() { return Err( ApiError( AgentError::InvalidInput( "个人版暂时只接受文本".into() ) ) ); }
 	if let Err( error ) = crate::attachments::validate_size( &request.attachments ) { return Err( ApiError( error ) ); }
 	let message = if request.attachments.is_empty() { hermes_core::Message::User { content: request.text } } else { hermes_core::Message::UserRich { content: request.text, attachments: request.attachments } };
 	match state.store.queue_add( id, message, request.mode ).await { Ok( value ) => Ok( Json( value ) ), Err( error ) => Err( ApiError( error ) ) }
@@ -355,7 +481,7 @@ async fn run_queued( State( state ): State< Arc< WebState > >, Path( ( id, entry
 	let input = match state.store.queued_input( id, &entry ).await { Ok( value ) => value, Err( error ) => return Err( ApiError( error ) ) };
 	let ( text, attachments ) = match &input { hermes_core::Message::User { content } => ( content.as_str(), &[] as &[ InputAttachment ] ), hermes_core::Message::UserRich { content, attachments } => ( content.as_str(), attachments.as_slice() ), _ => return Err( ApiError( AgentError::InvalidInput( "队列消息不是用户输入".into() ) ) ) };
 	if let Err( error ) = state.engine.validate_input( text, attachments ) { return Err( ApiError( error ) ); }
-	spawn_turn( state, id, PendingInput::Queue( entry ) ).await
+	spawn_turn( state.chat.clone(), id, PendingInput::Queue( entry ) ).await
 }
 enum PendingInput { Direct( TurnRequest ), Queue( String ) }
 
@@ -419,13 +545,13 @@ async fn manual_operation( state: Arc< WebState >, session: SessionId, call: Opt
 	drop( guard ); result
 }
 
-async fn fork_session( State( state ): State< Arc< WebState > >, Path( id ): Path< SessionId >, Json( request ): Json< ForkRequest > ) -> Result< ( StatusCode, Json< serde_json::Value > ), ApiError > {
+async fn fork_session( State( state ): State< Arc< ChatState > >, Path( id ): Path< SessionId >, Json( request ): Json< ForkRequest > ) -> Result< ( StatusCode, Json< serde_json::Value > ), ApiError > {
 	let active = state.active.lock().await;
 	if active.contains_key( &id ) { return Err( ApiError( AgentError::Busy( "会话正在运行".into() ) ) ); }
 	match state.store.fork_session( id, request.through, &request.title ).await { Ok( session ) => Ok( ( StatusCode::CREATED, Json( json!( session ) ) ) ), Err( error ) => Err( ApiError( error ) ) }
 }
 
-async fn session_usage( State( state ): State< Arc< WebState > >, Path( id ): Path< SessionId > ) -> Result< Json< serde_json::Value >, ApiError > {
+async fn session_usage( State( state ): State< Arc< ChatState > >, Path( id ): Path< SessionId > ) -> Result< Json< serde_json::Value >, ApiError > {
 	match state.store.session_usage( id ).await { Ok( usage ) => Ok( Json( json!( usage ) ) ), Err( error ) => Err( ApiError( error ) ) }
 }
 
@@ -433,26 +559,39 @@ async fn session_usage( State( state ): State< Arc< WebState > >, Path( id ): Pa
 #[ serde( deny_unknown_fields ) ]
 struct ExportQuery { #[ serde( default ) ] format: crate::transcript::Format, #[ serde( default ) ] redact: bool }
 
-async fn export_session( State( state ): State< Arc< WebState > >, Path( id ): Path< SessionId >, axum::extract::Query( query ): axum::extract::Query< ExportQuery > ) -> Result< impl IntoResponse, ApiError > {
+async fn export_session( State( state ): State< Arc< ChatState > >, Path( id ): Path< SessionId >, axum::extract::Query( query ): axum::extract::Query< ExportQuery > ) -> Result< impl IntoResponse, ApiError > {
 	let value = match crate::administration::export_value( &state.store, id ).await { Ok( value ) => value, Err( error ) => return Err( ApiError( error ) ) };
 	let bytes = match crate::transcript::render_export( &value, query.format, query.redact ) { Ok( value ) => value, Err( error ) => return Err( ApiError( error ) ) };
 	let headers = [ ( header::CONTENT_DISPOSITION, format!( "attachment; filename=\"hermes-{id}.{}\"", query.format.extension() ) ), ( header::CONTENT_TYPE, query.format.content_type().into() ) ];
 	Ok( ( headers, bytes ) )
 }
 
-async fn create_session( State( state ): State< Arc< WebState > >, Json( request ): Json< CreateSession > ) -> Result< ( StatusCode, Json< serde_json::Value > ), ApiError > {
+async fn create_session( State( state ): State< Arc< ChatState > >, Json( request ): Json< CreateSession > ) -> Result< ( StatusCode, Json< serde_json::Value > ), ApiError > {
 	if state.shutdown.is_cancelled() { return Err( ApiError( AgentError::Busy( "服务正在关闭".into() ) ) ); }
 	let title = match request.title {
 		Some( title ) if !title.trim().is_empty() => title.trim().chars().take( 120 ).collect::< String >(),
 		_ => "新会话".into(),
 	};
-	match state.store.create_session( &state.workspace, &title ).await {
-		Ok( session ) => Ok( ( StatusCode::CREATED, Json( json!( session ) ) ) ),
-		Err( error ) => Err( ApiError( error ) ),
+	let session = match state.store.create_session( &state.workspace, &title ).await {
+		Ok( session ) => session, Err( error ) => return Err( ApiError( error ) ),
+	};
+	if let Some( settings ) = &state.personal && let Err( error ) = settings.lock().await.remember( session.id ) {
+		return Err( ApiError( error ) );
 	}
+	Ok( ( StatusCode::CREATED, Json( json!( session ) ) ) )
 }
 
-async fn messages( State( state ): State< Arc< WebState > >, Path( id ): Path< SessionId > ) -> Result< Json< serde_json::Value >, ApiError > {
+// 读取记录没有副作用。显式选中才更新 CLI 下次启动的位置，且先确认会话可读。
+async fn select_session( State( state ): State< Arc< ChatState > >, Path( id ): Path< SessionId >, Json( _ ): Json< serde_json::Value > ) -> Result< Json< serde_json::Value >, ApiError > {
+	let result = match messages( State( state.clone() ), Path( id ) ).await { Ok( value ) => value, Err( error ) => return Err( error ) };
+	if let Some( settings ) = &state.personal {
+		let mut settings = settings.lock().await;
+		if settings.session != Some( id ) && let Err( error ) = settings.remember( id ) { return Err( ApiError( error ) ); }
+	}
+	Ok( result )
+}
+
+async fn messages( State( state ): State< Arc< ChatState > >, Path( id ): Path< SessionId > ) -> Result< Json< serde_json::Value >, ApiError > {
 	match state.store.load_messages( id ).await {
 		Ok( messages ) => Ok( Json( json!( { "messages": display_messages( messages ), "running": state.active.lock().await.contains_key( &id ) } ) ) ),
 		Err( error ) => Err( ApiError( error ) ),
@@ -474,14 +613,15 @@ fn display_messages( messages: Vec< hermes_core::Message > ) -> Vec< serde_json:
 	} ).collect()
 }
 
-async fn run_turn( State( state ): State< Arc< WebState > >, Path( id ): Path< SessionId >, Json( request ): Json< TurnRequest > ) -> Result< impl IntoResponse, ApiError > {
+async fn run_turn( State( state ): State< Arc< ChatState > >, Path( id ): Path< SessionId >, Json( request ): Json< TurnRequest > ) -> Result< impl IntoResponse, ApiError > {
 	if request.text.trim().is_empty() && request.attachments.is_empty() { return Err( ApiError( AgentError::InvalidInput( "提问和附件不能同时为空".into() ) ) ); }
+	if state.personal.is_some() && !request.attachments.is_empty() { return Err( ApiError( AgentError::InvalidInput( "个人版暂时只接受文本".into() ) ) ); }
 	if let Err( error ) = crate::attachments::validate_size( &request.attachments ) { return Err( ApiError( error ) ); }
 	if let Err( error ) = state.engine.validate_input( &request.text, &request.attachments ) { return Err( ApiError( error ) ); }
 	spawn_turn( state, id, PendingInput::Direct( request ) ).await
 }
 
-async fn spawn_turn( state: Arc< WebState >, id: SessionId, input: PendingInput ) -> Result< Response, ApiError > {
+async fn spawn_turn( state: Arc< ChatState >, id: SessionId, input: PendingInput ) -> Result< Response, ApiError > {
 	if state.shutdown.is_cancelled() { return Err( ApiError( AgentError::Busy( "服务正在关闭".into() ) ) ); }
 	if let Err( error ) = state.store.load_messages( id ).await { return Err( ApiError( error ) ); }
 	let cancel = state.shutdown.child_token();
@@ -489,6 +629,11 @@ async fn spawn_turn( state: Arc< WebState >, id: SessionId, input: PendingInput 
 	{
 		let mut active = state.active.lock().await;
 		if active.contains_key( &id ) { return Err( ApiError( AgentError::Busy( "此会话正在运行，请先停止或等待完成".into() ) ) ); }
+		// 和切换服务使用同一把锁，检查与登记回合之间不能更换投递地址。
+		if let ( Some( settings ), PendingInput::Direct( request ) ) = ( &state.personal, &input )
+			&& settings.lock().await.revision != request.revision {
+			return Err( ApiError( AgentError::Busy( "模型已在另一页面切换，请刷新后确认再发送".into() ) ) );
+		}
 		active.insert( id, ActiveTurn { identity, cancel: cancel.clone() } );
 	}
 	let ( sender, receiver ) = mpsc::channel( 64 );
@@ -500,10 +645,22 @@ async fn spawn_turn( state: Arc< WebState >, id: SessionId, input: PendingInput 
 		let mut active = task_state.active.lock().await;
 		if matches!( active.get( &id ), Some( turn ) if turn.identity == identity ) { active.remove( &id ); }
 	} );
-	Ok( Sse::new( EventStream { incoming: ReceiverStream::new( receiver ), cancel } ).keep_alive( KeepAlive::new().interval( Duration::from_secs( 10 ) ).text( "keep-alive" ) ).into_response() )
+	// 桌面窗口由宿主管理生命周期。页面重建时继续接收引擎事件，结果仍写入同一个会话。
+	// 用户按停止或关闭宿主时仍取消原回合。普通浏览器维持断开即取消的行为。
+	let stream = if state.desktop {
+		let ( output, visible ) = mpsc::channel( 64 );
+		let mut receiver = receiver;
+		state.tasks.spawn( async move {
+			while let Some( event ) = receiver.recv().await {
+				if !output.is_closed() { let _sent = output.send( event ).await; }
+			}
+		} );
+		EventStream { incoming: ReceiverStream::new( visible ), cancel: cancel.child_token() }
+	} else { EventStream { incoming: ReceiverStream::new( receiver ), cancel } };
+	Ok( Sse::new( stream ).keep_alive( KeepAlive::new().interval( Duration::from_secs( 10 ) ).text( "keep-alive" ) ).into_response() )
 }
 
-async fn cancel_turn( State( state ): State< Arc< WebState > >, Path( id ): Path< SessionId > ) -> Json< serde_json::Value > {
+async fn cancel_turn( State( state ): State< Arc< ChatState > >, Path( id ): Path< SessionId > ) -> Json< serde_json::Value > {
 	let active = state.active.lock().await;
 	if let Some( turn ) = active.get( &id ) {
 		turn.cancel.cancel();
@@ -591,7 +748,8 @@ mod tests {
 		let engine = Arc::new( Engine::new( Arc::new( TestModel ), Arc::new( NoTools ), store.clone(), EngineOptions::default() ) );
 		let shutdown = CancellationToken::new();
 		let accounts = match hermes_runtime::AccountService::new( folder.clone() ) { Ok( accounts ) => accounts, Err( error ) => return Err( error.to_string() ) };
-		let state = Arc::new( WebState { engine, store, model: "test".into(), workspace: folder.to_string_lossy().into_owned(), active: Mutex::new( HashMap::new() ), shutdown: shutdown.clone(), tasks: TaskTracker::new(), interactions: Arc::new( hermes_runtime::InteractionHub::default() ), home: folder.clone(), profile_root: folder.clone(), profile_name: "default".into(), accounts, models: None } );
+		let chat = Arc::new( ChatState { desktop: false, engine, store, model: "test".into(), workspace: folder.to_string_lossy().into_owned(), active: Mutex::new( HashMap::new() ), shutdown: shutdown.clone(), tasks: TaskTracker::new(), personal: None, profile_name: "default".into() } );
+		let state = Arc::new( WebState { chat, interactions: Arc::new( hermes_runtime::InteractionHub::default() ), home: folder.clone(), profile_root: folder.clone(), accounts, models: None } );
 		let listener = match TcpListener::bind( "127.0.0.1:0" ).await { Ok( listener ) => listener, Err( error ) => return Err( error.to_string() ) };
 		let address = match listener.local_addr() { Ok( address ) => address, Err( error ) => return Err( error.to_string() ) };
 		let server_cancel = shutdown.clone();
@@ -676,6 +834,108 @@ mod tests {
 		drop( state );
 		if folder.parent() == Some( std::env::temp_dir().as_path() ) && let Err( error ) = std::fs::remove_dir_all( &folder ) { return Err( error.to_string() ); }
 		Ok( () )
+	}
+
+	// 验证个人版只开放聊天接口，网页切换的位置也能由终端从同一份配置中恢复。
+	// ND-Astralan · 本地模拟多模型服务，测试不需要真实权重、外网或用户档案。
+	#[ tokio::test ]
+	async fn offline_profile_and_model_switch() {
+		let folder = std::env::temp_dir().join( format!( "aiws-offline-{}", Uuid::new_v4() ) );
+		let layout = crate::personal::Layout::new( folder.clone(), None );
+		let Ok( ( config, mut saved ) ) = crate::personal::Personal::open( &layout, true, None, false, false, None, None ).await else { panic!( "离线档案" ) };
+		assert!( config.model.is_empty() && config.base_url.is_empty() );
+		let Ok( ( engine, store ) ) = hermes_runtime::build_personal_engine( &config, &folder ).await else { panic!( "离线引擎" ) };
+		assert!( matches!( store.list_sessions().await, Ok( list ) if list.is_empty() ) );
+		let Ok( first ) = store.create_session( ".", "离线记录" ).await else { panic!( "创建会话" ) };
+		saved.preferences.plain = true;
+		assert!( saved.remember( first.id ).is_ok() );
+		let state = Arc::new( ChatState {
+			desktop: false, engine, store, model: String::new(), workspace: ".".into(), profile_name: "测试".into(),
+			active: Mutex::new( HashMap::new() ), shutdown: CancellationToken::new(), tasks: TaskTracker::new(), personal: Some( Mutex::new( saved ) ),
+		} );
+		let turn = || TurnRequest { text: "未发送的草稿".into(), attachments: Vec::new(), revision: None };
+		assert!( matches!( run_turn( State( state.clone() ), Path( first.id ), Json( turn() ) ).await, Err( ApiError( AgentError::InvalidInput( _ ) ) ) ) );
+		assert!( matches!( state.store.load_messages( first.id ).await, Ok( entries ) if entries.is_empty() ) );
+		let Ok( listener ) = TcpListener::bind( "127.0.0.1:0" ).await else { panic!( "监听" ) };
+		let Ok( address ) = listener.local_addr() else { panic!( "地址" ) };
+		let app = Router::new().route( "/v1/models", get( |headers: HeaderMap| async move {
+			assert!( headers.get( "authorization" ).is_none() );
+			Json( json!( { "data": [ { "id": "b" }, { "id": "a" }, { "id": "a" }, { "id": "" } ] } ) )
+		} ) );
+		let server = tokio::spawn( async move { axum::serve( listener, app ).await } );
+		let source = json!( { "provider": "local", "port": address.port() } );
+		let Ok( request ) = serde_json::from_value( source.clone() ) else { panic!( "模型来源" ) };
+		assert!( matches!( personal_models::models( State( state.clone() ), Json( request ) ).await, Ok( Json( data ) ) if data[ "models" ] == json!( [ "a", "b" ] ) ) );
+		assert!( hermes_runtime::discover_local_model( &format!( "http://{address}/v1" ) ).await.is_err() );
+		let selection = |provider: serde_json::Value, model: &str, revision: serde_json::Value, confirm: bool| {
+			match serde_json::from_value( json!( { "source": provider, "model": model, "revision": revision, "confirm": confirm } ) ) {
+				Ok( value ) => Json( value ), Err( error ) => panic!( "{error}" ),
+			}
+		};
+		let Ok( Json( data ) ) = personal_models::connect( State( state.clone() ), selection( source.clone(), "b", json!( null ), false ) ).await else { panic!( "挂载模型" ) };
+		assert!( data[ "revision" ].is_string() && data[ "preferences" ][ "plain" ] == true );
+		assert!( matches!( run_turn( State( state.clone() ), Path( first.id ), Json( turn() ) ).await, Err( ApiError( AgentError::Busy( _ ) ) ) ) );
+		let other = json!( { "provider": "local", "port": 1 } );
+		assert!( personal_models::connect( State( state.clone() ), selection( other.clone(), "a", data[ "revision" ].clone(), false ) ).await.is_err() );
+		assert!( personal_models::connect( State( state.clone() ), selection( source, "a", json!( null ), true ) ).await.is_err() );
+		assert!( matches!( state.engine.runtime_info(), Ok( info ) if info[ "model" ] == "b" ) );
+		assert!( personal_models::connect( State( state.clone() ), selection( other, "a", data[ "revision" ].clone(), true ) ).await.is_ok() );
+		server.abort();
+		// 在服务未启动的端口重新打开档案，配置、历史与偏好都应保留。
+		assert!( state.engine.shutdown().await.is_ok() );
+		drop( state );
+		let Ok( ( config, saved ) ) = crate::personal::Personal::open( &layout, true, None, false, false, None, None ).await else { panic!( "重开" ) };
+		assert_eq!( config.base_url, "http://127.0.0.1:1/v1" );
+		assert!( config.model == "a" && saved.session == Some( first.id ) && saved.preferences.plain );
+		let Ok( ( engine, store ) ) = hermes_runtime::build_personal_engine( &config, &folder ).await else { panic!( "重新装配" ) };
+		assert!( matches!( store.list_sessions().await, Ok( list ) if list.len() == 1 && list[ 0 ].title == "离线记录" ) );
+		assert!( matches!( store.load_messages( first.id ).await, Ok( entries ) if entries.is_empty() ) );
+		assert!( engine.shutdown().await.is_ok() );
+		drop( ( engine, store ) );
+		assert!( std::fs::remove_dir_all( folder ).is_ok() );
+	}
+
+	#[ tokio::test ]
+	async fn personal_web_resume_and_routes() {
+		let folder = std::env::temp_dir().join( format!( "aiws-web-{}", Uuid::new_v4() ) );
+		assert!( std::fs::create_dir( &folder ).is_ok() );
+		let layout = crate::personal::Layout::new( folder.clone(), None );
+		let Ok( ( _, settings ) ) = crate::personal::Personal::open( &layout, true, None, true, false, Some( "http://127.0.0.1:8081/v1".into() ), Some( "fixture".into() ) ).await else { panic!( "配置" ) };
+		let Ok( store ) = SqliteStore::open( folder.join( "state.db" ) ) else { panic!( "数据库" ) };
+		let store = Arc::new( store );
+		let Ok( first ) = store.create_session( ".", "终端会话" ).await else { panic!( "会话" ) };
+		let engine = Arc::new( Engine::new( Arc::new( TestModel ), Arc::new( NoTools ), store.clone(), EngineOptions::default() ) );
+		let shutdown = CancellationToken::new();
+		let state = Arc::new( ChatState {
+			desktop: false, engine, store, model: "fixture".into(), workspace: ".".into(), profile_name: "星澜".into(),
+			active: Mutex::new( HashMap::new() ), shutdown: shutdown.clone(), tasks: TaskTracker::new(), personal: Some( Mutex::new( settings ) ),
+		} );
+		let Ok( listener ) = TcpListener::bind( "127.0.0.1:0" ).await else { panic!( "监听" ) };
+		let Ok( address ) = listener.local_addr() else { panic!( "地址" ) };
+		let app = protect( chat_routes( state ), RequestPolicy { authorities: vec![ address.to_string() ] } );
+		let signal = shutdown.clone();
+		let server = tokio::spawn( async move { axum::serve( listener, app ).with_graceful_shutdown( signal.cancelled_owned() ).await } );
+		let base = format!( "http://{address}" );
+		let Ok( client ) = reqwest::Client::builder().no_proxy().timeout( Duration::from_secs( 5 ) ).build() else { panic!( "客户端" ) };
+		let Ok( page ) = client.get( &base ).send().await else { panic!( "页面" ) };
+		assert!( matches!( page.text().await, Ok( html ) if html.contains( "data-mode=\"personal\"" ) ) );
+		let preferences = format!( "{base}/api/personal/preferences" );
+		assert!( matches!( client.post( &preferences ).json( &json!( { "plain": true, "ctrl_enter": true, "model": "other" } ) ).send().await, Ok( r ) if !r.status().is_success() ) );
+		assert!( matches!( client.post( &preferences ).json( &json!( { "plain": true, "ctrl_enter": true } ) ).send().await, Ok( r ) if r.status() == StatusCode::NO_CONTENT ) );
+		for route in [ "accounts", "tools", "settings", "interactions" ] {
+			assert!( matches!( client.get( format!( "{base}/api/{route}" ) ).send().await, Ok( response ) if response.status() == StatusCode::NOT_FOUND ) );
+		}
+		let url = format!( "{base}/api/sessions" );
+		assert!( matches!( client.post( &url ).json( &json!( { "title": "网页会话" } ) ).send().await, Ok( response ) if response.status() == StatusCode::CREATED ) );
+		let Ok( saved ) = std::fs::read( folder.join( "personal.json" ) ) else { panic!( "交互位置" ) };
+		assert!( matches!( client.get( format!( "{url}/{}/messages", first.id ) ).send().await, Ok( response ) if response.status().is_success() ) );
+		assert!( matches!( client.post( format!( "{url}/{}/select", Uuid::new_v4() ) ).json( &json!( {} ) ).send().await, Ok( response ) if response.status() == StatusCode::NOT_FOUND ) );
+		assert!( matches!( std::fs::read( folder.join( "personal.json" ) ), Ok( bytes ) if bytes == saved ) );
+		assert!( matches!( client.post( format!( "{url}/{}/select", first.id ) ).json( &json!( {} ) ).send().await, Ok( response ) if response.status().is_success() ) );
+		assert!( matches!( crate::personal::Personal::open( &layout, true, None, false, false, None, None ).await, Ok( ( _, settings ) ) if settings.session == Some( first.id ) && settings.preferences.plain && settings.preferences.ctrl_enter ) );
+		shutdown.cancel();
+		assert!( matches!( server.await, Ok( Ok( () ) ) ) );
+		assert!( std::fs::remove_dir_all( folder ).is_ok() );
 	}
 
 	fn headers( host: &str, origin: Option< &str >, site: Option< &str > ) -> Result< HeaderMap, Box< dyn std::error::Error > > {

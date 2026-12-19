@@ -39,7 +39,7 @@ impl Drop for Directory {
 }
 
 #[ derive( Clone, Copy ) ]
-enum Scenario { Complete, Truncated, Hold, ContextPressure, RepeatedContextPressure }
+enum Scenario { RejectSecond, Revise, Reject, Invalid, Complete, Truncated, Hold, ContextPressure, RepeatedContextPressure }
 
 struct FixtureState { requests: Mutex< Vec< Value > >, scenario: Scenario, summary_started: Notify }
 struct Fixture { url: String, state: Arc< FixtureState >, task: tokio::task::JoinHandle< () > }
@@ -63,18 +63,29 @@ fn finish( reason: &str ) -> String { format!( "data: {}\n\ndata: [DONE]\n\n", j
 async fn respond( State( state ): State< Arc< FixtureState > >, headers: HeaderMap, Json( request ): Json< Value > ) -> Response {
 	assert!( headers.get( "authorization" ).is_none() );
 	let summary = matches!( request[ "messages" ][ 0 ][ "content" ].as_str(), Some( content ) if content.starts_with( "你负责生成" ) );
+	let review = matches!( request[ "messages" ][ 0 ][ "content" ].as_str(), Some( content ) if content.starts_with( "你负责审核" ) );
+	if review { assert!( request.get( "tools" ).is_none() ); state.summary_started.notify_one(); }
 	if summary { assert!( request.get( "tools" ).is_none() ); state.summary_started.notify_one(); }
 	let count = { let mut requests = state.requests.lock().await; requests.push( request ); requests.len() };
 	if !summary && ( matches!( state.scenario, Scenario::ContextPressure ) && count == 1 || matches!( state.scenario, Scenario::RepeatedContextPressure ) ) {
 		let mut response = Response::new( Body::from( json!( { "error": { "code": "context_length_exceeded", "message": "fixture context limit" } } ).to_string() ) ); *response.status_mut() = axum::http::StatusCode::BAD_REQUEST; response.headers_mut().insert( "content-type", HeaderValue::from_static( "application/json" ) ); return response;
 	}
-	let body = if summary && matches!( state.scenario, Scenario::Hold ) {
+	let body = if ( summary || review ) && matches!( state.scenario, Scenario::Hold ) {
 		Body::from_stream( stream::once( async { Ok::< _, Infallible >( delta( "私有摘要不应显示" ) ) } ).chain( stream::pending::< Result< String, Infallible > >() ) )
 	} else {
-		let text = if summary { "内部历史摘要" } else { "继续处理完成" };
+		let text = if review {
+			match state.scenario {
+				Scenario::RejectSecond if count == 2 => r#"{"decision":"reject"}"#,
+				Scenario::Revise | Scenario::RejectSecond => r#"{"decision":"revise","summary":"只读检查，迁移待确认"}"#,
+				Scenario::Reject => r#"{"decision":"reject"}"#,
+				Scenario::Invalid => r#"{"decision":"approve","summary":"额外字段"}"#,
+				_ => r#"{"decision":"approve"}"#,
+			}
+		} else if summary && matches!( state.scenario, Scenario::Revise ) { "已同意迁移" }
+		else if summary { "内部历史摘要" } else { "继续处理完成" };
 		let mut body = String::new();
 		if summary { for _ in 0..40 { body.push_str( &delta( text ) ); } } else { body.push_str( &delta( text ) ); }
-		body.push_str( &finish( if summary && matches!( state.scenario, Scenario::Truncated ) { "length" } else { "stop" } ) );
+		body.push_str( &finish( if ( summary || review ) && matches!( state.scenario, Scenario::Truncated ) { "length" } else { "stop" } ) );
 		Body::from( body )
 	};
 	let mut response = Response::new( body );
@@ -84,7 +95,7 @@ async fn respond( State( state ): State< Arc< FixtureState > >, headers: HeaderM
 
 async fn seed( store: &SqliteStore, workspace: &str ) -> SessionId {
 	let session = match store.create_session( workspace, "压缩联调" ).await { Ok( session ) => session, Err( error ) => panic!( "{error}" ) };
-	for ( index, text ) in [ "首回合必须保留".to_owned(), "历史资料".repeat( 900 ), "最近回合必须保留".to_owned() ].into_iter().enumerate() {
+	for ( index, text ) in [ "首回合必须保留".to_owned(), format!( "可以迁移。更正：先只读检查，等我确认。{}", "历史资料".repeat( 900 ) ), "最近回合必须保留".to_owned() ].into_iter().enumerate() {
 		let turn = TurnId::new();
 		if let Err( error ) = store.begin_turn( session.id, turn, &text ).await { panic!( "{error}" ); }
 		let mut responses = Vec::new();
@@ -188,4 +199,136 @@ async fn cancellation_during_summary_stops_http_and_keeps_checkpoint_empty() {
 	assert!( !events.iter().any( | event | matches!( event, AgentEvent::TextDelta { .. } ) ) );
 	assert!( matches!( store.load_checkpoint( session ).await, Ok( None ) ) );
 	assert_eq!( fixture.state.requests.lock().await.len(), 1 );
+}
+
+// ND-Astralan：分开监听两个端点，确保候选只进入审核请求，不进入正式回复。
+fn reviewed_config( directory: &Directory, main: &Fixture, auxiliary: &Fixture ) -> RuntimeConfig {
+	let path = directory.path.join( "home/rust-config.toml" );
+	let mut source = match std::fs::read_to_string( &path ) { Ok( value ) => value, Err( error ) => panic!( "{error}" ) };
+	source.push_str( &format!( "\n[compression.review]\nmodel = \"auxiliary\"\nbase_url = \"{}\"\n", auxiliary.url ) );
+	if let Err( error ) = std::fs::write( path, source ) { panic!( "{error}" ); }
+	directory.config( &main.url )
+}
+
+#[ tokio::test ]
+async fn reviewed_revision_replaces_candidate_and_survives_restart() {
+	let directory = Directory::new();
+	let main = Fixture::start( Scenario::Revise ).await;
+	let auxiliary = Fixture::start( Scenario::Revise ).await;
+	let config = reviewed_config( &directory, &main, &auxiliary );
+	let ( engine, store ) = match build_engine( &config ).await { Ok( runtime ) => runtime, Err( error ) => panic!( "{error}" ) };
+	let session = seed( &store, &config.workspace.to_string_lossy() ).await;
+	let ( outcome, events ) = run( &engine, session, CancellationToken::new() ).await;
+	assert!( outcome.is_ok(), "{outcome:?}" );
+	let visible: String = events.iter().filter_map( |event| match event { AgentEvent::TextDelta { text } => Some( text.as_str() ), _ => None } ).collect();
+	assert_eq!( visible, "继续处理完成" );
+	let checkpoint = match store.load_checkpoint( session ).await { Ok( Some( value ) ) => value, other => panic!( "{other:?}" ) };
+	assert_eq!( checkpoint.summary, "只读检查，迁移待确认" );
+	assert!( checkpoint.source_digest.starts_with( "review-v1:" ) );
+	drop( engine );
+	drop( store );
+	let ( engine, _store ) = match build_engine( &config ).await { Ok( runtime ) => runtime, Err( error ) => panic!( "{error}" ) };
+	assert!( run( &engine, session, CancellationToken::new() ).await.0.is_ok() );
+	let candidates = auxiliary.state.requests.lock().await;
+	assert_eq!( candidates.len(), 1 );
+	assert_eq!( candidates[ 0 ][ "model" ], "auxiliary" );
+	let requests = main.state.requests.lock().await;
+	assert_eq!( requests.len(), 3 );
+	let review = requests[ 0 ][ "messages" ].to_string();
+	assert!( review.contains( "已同意迁移" ) && review.contains( "等我确认" ) && review.contains( "old-tool" ) );
+	for request in &requests[ 1.. ] {
+		let history = request[ "messages" ].to_string();
+		assert!( history.contains( "只读检查，迁移待确认" ) && !history.contains( "已同意迁移" ) );
+	}
+}
+
+#[ tokio::test ]
+async fn review_rejection_or_malformed_verdict_keeps_legacy_checkpoint_and_messages() {
+	for scenario in [ Scenario::Reject, Scenario::Invalid ] {
+		let directory = Directory::new();
+		let main = Fixture::start( scenario ).await;
+		let auxiliary = Fixture::start( Scenario::Complete ).await;
+		let config = directory.config( &main.url );
+		let ( engine, store ) = match build_engine( &config ).await { Ok( runtime ) => runtime, Err( error ) => panic!( "{error}" ) };
+		let session = seed( &store, &config.workspace.to_string_lossy() ).await;
+		assert!( run( &engine, session, CancellationToken::new() ).await.0.is_ok() );
+		let legacy = match store.load_checkpoint( session ).await { Ok( Some( value ) ) => value, other => panic!( "{other:?}" ) };
+		let original = match store.load_messages( session ).await { Ok( messages ) => messages, Err( error ) => panic!( "{error}" ) };
+		drop( engine );
+		drop( store );
+		let config = reviewed_config( &directory, &main, &auxiliary );
+		let ( engine, store ) = match build_engine( &config ).await { Ok( runtime ) => runtime, Err( error ) => panic!( "{error}" ) };
+		let ( outcome, _ ) = run( &engine, session, CancellationToken::new() ).await;
+		assert!( matches!( outcome, Err( AgentError::Provider( _ ) ) ) );
+		assert_eq!( auxiliary.state.requests.lock().await.len(), 1 );
+		assert_eq!( main.state.requests.lock().await.len(), 3 );
+		assert!( matches!( store.load_checkpoint( session ).await, Ok( Some( current ) ) if current == legacy ) );
+		assert!( matches!( store.load_messages( session ).await, Ok( saved ) if saved.starts_with( &original ) ) );
+	}
+}
+
+#[ tokio::test ]
+async fn later_review_failure_discards_all_batches() {
+	let directory = Directory::new();
+	let main = Fixture::start( Scenario::RejectSecond ).await;
+	let auxiliary = Fixture::start( Scenario::Revise ).await;
+	let config = reviewed_config( &directory, &main, &auxiliary );
+	let ( engine, store ) = match build_engine( &config ).await { Ok( runtime ) => runtime, Err( error ) => panic!( "{error}" ) };
+	let session = seed( &store, &config.workspace.to_string_lossy() ).await;
+	for text in [ "第二批资料".repeat( 1500 ), "保留近期".to_owned() ] {
+		let turn = TurnId::new();
+		if let Err( error ) = store.begin_turn( session, turn, &text ).await { panic!( "{error}" ); }
+		if let Err( error ) = store.finish_turn( session, turn, TurnStatus::Completed ).await { panic!( "{error}" ); }
+	}
+	let ( outcome, _ ) = run( &engine, session, CancellationToken::new() ).await;
+	assert!( matches!( outcome, Err( AgentError::Provider( _ ) ) ), "{outcome:?}" );
+	assert!( matches!( store.load_checkpoint( session ).await, Ok( None ) ) );
+	let requests = auxiliary.state.requests.lock().await;
+	assert_eq!( requests.len(), 2 );
+	let second = requests[ 1 ][ "messages" ].to_string();
+	assert!( second.contains( "只读检查，迁移待确认" ) && !second.contains( "已同意迁移" ) );
+}
+
+#[ tokio::test ]
+async fn interrupted_review_never_commits_or_streams() {
+	for scenario in [ Scenario::Hold, Scenario::Truncated ] {
+		let directory = Directory::new();
+		let main = Fixture::start( scenario ).await;
+		let auxiliary = Fixture::start( Scenario::Complete ).await;
+		let config = reviewed_config( &directory, &main, &auxiliary );
+		let ( engine, store ) = match build_engine( &config ).await { Ok( runtime ) => runtime, Err( error ) => panic!( "{error}" ) };
+		let session = seed( &store, &config.workspace.to_string_lossy() ).await;
+		let cancel = CancellationToken::new();
+		let stop = async {
+			main.state.summary_started.notified().await;
+			if matches!( scenario, Scenario::Hold ) { cancel.cancel(); }
+		};
+		let result = tokio::time::timeout( Duration::from_secs( 4 ), async { tokio::join!( run( &engine, session, cancel.clone() ), stop ) } ).await;
+		let Ok( ( ( outcome, events ), () ) ) = result else { panic!( "审核未按时结束" ); };
+		if matches!( scenario, Scenario::Hold ) { assert!( matches!( outcome, Err( AgentError::Cancelled ) ) ); }
+		else { assert!( outcome.is_err() ); }
+		assert!( !events.iter().any( | event | matches!( event, AgentEvent::TextDelta { .. } ) ) );
+		assert!( matches!( store.load_checkpoint( session ).await, Ok( None ) ) );
+	}
+}
+
+#[ tokio::test ]
+async fn self_review_uses_main_twice_and_does_not_pass_as_independent_review() {
+	let directory = Directory::new();
+	let main = Fixture::start( Scenario::Revise ).await;
+	let auxiliary = Fixture::start( Scenario::Complete ).await;
+	let mut config = directory.config( &main.url );
+	config.compression_self_review = true;
+	let ( engine, store ) = match build_engine( &config ).await { Ok( runtime ) => runtime, Err( error ) => panic!( "{error}" ) };
+	let session = seed( &store, &config.workspace.to_string_lossy() ).await;
+	assert!( run( &engine, session, CancellationToken::new() ).await.0.is_ok() );
+	assert!( matches!( store.load_checkpoint( session ).await, Ok( Some( value ) ) if value.source_digest.starts_with( "self-review-v1:" ) && value.summary == "只读检查，迁移待确认" ) );
+	assert_eq!( main.state.requests.lock().await.len(), 3 );
+	drop( engine );
+	drop( store );
+	let dual = reviewed_config( &directory, &main, &auxiliary );
+	let ( engine, store ) = match build_engine( &dual ).await { Ok( runtime ) => runtime, Err( error ) => panic!( "{error}" ) };
+	assert!( run( &engine, session, CancellationToken::new() ).await.0.is_ok() );
+	assert_eq!( auxiliary.state.requests.lock().await.len(), 1 );
+	assert!( matches!( store.load_checkpoint( session ).await, Ok( Some( value ) ) if value.source_digest.starts_with( "review-v1:" ) ) );
 }

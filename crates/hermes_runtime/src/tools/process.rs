@@ -37,7 +37,7 @@ pub(super) async fn run_argv( executable: &Path, args: &[ String ], workspace: &
 	match run_command( &mut command, workspace, timeout, cancel ).await { Ok( output ) if !output.is_error => Ok( output.content ), Ok( output ) => Err( AgentError::Tool( output.content ) ), Err( error ) => Err( error ) }
 }
 
-async fn run_command( command: &mut Command, workspace: &Path, timeout: u64, cancel: &CancellationToken ) -> Result< ToolOutput, AgentError > {
+pub(crate) async fn run_command( command: &mut Command, workspace: &Path, timeout: u64, cancel: &CancellationToken ) -> Result< ToolOutput, AgentError > {
 	if cancel.is_cancelled() { return Err( AgentError::Cancelled ); }
 	let mut child = match command.current_dir( workspace ).stdin( Stdio::null() ).stdout( Stdio::piped() ).stderr( Stdio::piped() ).kill_on_drop( true ).spawn() {
 		Ok( child ) => child,

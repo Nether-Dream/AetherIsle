@@ -7,7 +7,8 @@ use base64::Engine;
 use hermes_core::AgentError;
 use ort::{ session::Session, value::Tensor };
 use serde::Deserialize;
-use super::native_speech::{ LocalSpeechModel, PhoneticSegment, SpeechRequest, SpeechResponse, MAX_REQUEST, MAX_WAV };
+use crate::LocalSpeechModel;
+use super::native_speech::{ PhoneticSegment, SpeechRequest, SpeechResponse, MAX_REQUEST, MAX_WAV };
 
 pub(crate) const RESPONSE_PREFIX: &[ u8 ] = b"HERMES_NATIVE_TTS_V1 ";
 

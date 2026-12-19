@@ -10,6 +10,10 @@ rust-version.workspace = true
 authors.workspace = true
 license.workspace = true
 
+[ features ]
+default = [ "native-speech" ]
+native-speech = [ "hermes_runtime/native-speech" ]
+
 [ dependencies ]
 base64.workspace = true
 hermes_core.workspace = true

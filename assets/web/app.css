@@ -219,3 +219,183 @@ dialog p { color: #85937a; font-size: 11px; line-height: 1.8; margin: 12px 0 24p
 	* { transition: none !important; }
 }
 
+/* ND-Astralan · 星空铺在整块主视图下方，消息、草稿和状态栏都不参与背景尺寸计算。 */
+[data-mode="personal"] {
+	--accent: #a4beff; --muted: #aab5d1; --border: #333953;
+	--panel: #191c30; --ink: #f1f4ff;
+	color: var(--ink); background: #101322; accent-color: #789fff;
+}
+[data-mode="personal"] .shell { min-height: 0; }
+[data-mode="personal"] .sidebar { background: #171827; border-color: #30324b; padding-block: 20px 14px; overflow-y: auto; }
+[data-mode="personal"] .brand { margin-bottom: 22px; letter-spacing: .2px; }
+[data-mode="personal"] .brand-mark { color: #b4caff; background: none; font-size: 32px; }
+[data-mode="personal"] .new-session { background: #224494; border-color: #345bbb; color: #f4f7ff; }
+[data-mode="personal"] .new-session:hover { background: #2a51ae; }
+[data-mode="personal"] .new-session kbd { color: #d9e6ff; border-color: #ffffff40; }
+[data-mode="personal"] .navigation-heading { margin-top: 22px; color: var(--muted); }
+[data-mode="personal"] :is(.archive-filter,.session-item small,.sidebar-empty,.workspace-card div > span,.workspace-label) { color: var(--muted); }
+[data-mode="personal"] .session-item { color: #ced5eb; }
+[data-mode="personal"] .session-item strong { font-size: 13px; }
+[data-mode="personal"] .session-item:hover { background: #24283e; }
+[data-mode="personal"] .session-item.active { color: #fff; background: #28355a; border-color: #354775; }
+[data-mode="personal"] :is(.search-box input,.secondary-button,.workspace-icon,.mobile-sessions,dialog,dialog input,dialog select) {
+	color: #dce5ff; background-color: #1f2339; border-color: #353e5a;
+}
+[data-mode="personal"] .search-box input:focus { border-color: var(--accent); }
+[data-mode="personal"] .session-list { scrollbar-color: #3b4565 transparent; min-height: 60px; }
+[data-mode="personal"] .workspace-card { border-color: #30354f; margin-top: 10px; padding-top: 12px; }
+[data-mode="personal"] .connection-dot.connected { background: #71dbc3; }
+#personal-nav { display: grid; gap: 2px; margin-top: 12px; }
+#personal-nav button { display: flex; align-items: center; gap: 11px; border: 0; border-radius: 8px; background: transparent; color: #d4dcf0; font-size: 13px; padding: 10px; }
+#personal-nav button:hover:not(:disabled) { background: #ffffff0d; }
+#personal-nav svg { width: 17px; height: 17px; fill: none; stroke: #b2c3ee; stroke-width: 1.65; stroke-linecap: round; stroke-linejoin: round; }
+[data-mode="personal"] .main-panel {
+	--sky: radial-gradient(ellipse at 60% 35%, #253760, #10152a 85%);
+	background: linear-gradient(#101427ee,#111527f5), var(--sky) center / cover;
+}
+[data-mode="personal"].has-photo .main-panel { --sky: url("/N90-FHD.jpg"); }
+[data-mode="personal"] .main-panel:has(.welcome:not([hidden])) {
+	background: linear-gradient(180deg,#10132469,#10132673 44%,#101225bb 100%), var(--sky) center / cover;
+}
+[data-mode="personal"].plain .main-panel { background: #141829; }
+[data-mode="personal"] .topbar { height: 54px; padding-inline: 26px; border-color: #c7d4ff16; background: #1f1e33bf; }
+[data-mode="personal"] .breadcrumb { font-size: 13px; }
+[data-mode="personal"] .breadcrumb strong { color: #f4f6ff; }
+[data-mode="personal"] .separator { color: #858da9; }
+.chat-stage { min-height: 0; flex: 1; display: flex; flex-direction: column; }
+.chat-stage .conversation-scroll { scroll-behavior: auto; scrollbar-color: #788bc067 transparent; }
+.chat-stage:has(.welcome:not([hidden])) { overflow-y: auto; padding-block: 24px 40px; }
+.chat-stage:has(.welcome:not([hidden])) .conversation-scroll,
+.chat-stage:has(.welcome[hidden]) .suggestions { display: none; }
+.chat-stage .welcome { margin: auto auto 0; width: 100%; color: #fff; text-shadow: 0 2px 20px #000b; }
+.chat-stage .star-orbit { display: block; margin: 0 auto 8px; width: clamp(150px,26vh,236px); max-width: 80%; filter: drop-shadow(0 0 15px #82b0ff); }
+.chat-stage .welcome h1 { font-family: Georgia,"Microsoft YaHei UI",serif; font-size: clamp(38px,5.1vw,66px); font-weight: 400; letter-spacing: .045em; margin: 0 0 10px; overflow-wrap: anywhere; }
+.chat-stage .welcome-description { color: #e1ecff; font-size: 15px; }
+.chat-stage .suggestions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin: 0 12px auto; }
+.chat-stage .suggestions button { display: block; color: #e1eaff; background: #151c33b5; border: 1px solid #c1d1ff38; border-radius: 24px; padding: 8px 15px; font-size: 12px; }
+.chat-stage .suggestions button:hover { background: #24365f; border-color: #a9c0fa80; }
+.chat-stage .composer-area { width: min(900px,100%); padding: 20px clamp(12px,3vw,34px) 14px; }
+.chat-stage .composer { border-radius: 19px; border: 1px solid #acbff659; background: #171e34f2; box-shadow: 0 8px 22px #060d232e; }
+.chat-stage .composer:focus-within { border-color: #88aaff; }
+.chat-stage .composer textarea { resize: none; min-height: 52px; max-height: min(214px,32dvh); padding: 17px 19px 6px; font-size: 15px; line-height: 1.65; color: var(--ink); overflow-y: auto; scrollbar-width: thin; }
+.chat-stage .composer textarea::placeholder { color: #a0adca; }
+.chat-stage .composer-toolbar { padding: 10px 13px 13px; justify-content: space-between; }
+.chat-stage .model-pill { border-radius: 9px; max-width: min(56%,420px); font-size: 13px; cursor: pointer; background: #222e4b; color: #e2ebff; border-color: #455678; }
+.chat-stage .model-pill:hover { border-color: #8daffb; }
+.chat-stage .model-pill::after { content: "⌄"; color: #abc6fa; }
+.chat-stage .model-dot { background: #98a8d1; width: 7px; height: 7px; }
+.chat-stage .model-dot[data-probe="ok"] { background: #66dabf; }
+.chat-stage .model-dot[data-probe="warning"] { background: #ffbd82; }
+.chat-stage .keyboard-hint { color: #a7b6d6; font-size: 11px; }
+.chat-stage .send-button { width: 36px; height: 36px; border-radius: 50%; background: #a9c3ff; color: #121a33; }
+.chat-stage .stop-button { border-color: #78516a; background: #422938; color: #ffdae7; }
+.chat-stage .message-heading { color: #c0ccef; }
+.chat-stage .message-avatar { color: #d2e2ff; background: #273559; }
+.chat-stage .message.user .message-body { background: #242943; border-color: #364264; color: #f1f4ff; }
+.chat-stage .message.user .message-avatar { background: #373451; place-content: center; gap: 2px; }
+.chat-stage .message.user .message-avatar::before { content: ""; width: 6px; height: 6px; border: 1.4px solid #dce0ff; border-radius: 50%; }
+.chat-stage .message.user .message-avatar::after { content: ""; width: 12px; height: 5px; border: 1.4px solid #dce0ff; border-radius: 8px 8px 2px 2px; }
+#personal-status { display: flex; align-items: center; justify-content: flex-end; gap: 12px; min-height: 30px; padding: 3px 20px; font-size: 11px; color: #b8c5df; border-top: 1px solid #edf3ff14; background: #12162873; }
+#turn-status { margin-right: auto; }
+#session-usage { background: none; border: none; color: #c2d6ff; padding: 4px; }
+#session-usage:hover { color: #fff; text-decoration: underline; }
+#usage-details { display: grid; grid-template-columns: 1fr auto; gap: 12px; font-size: 14px; font-variant-numeric: tabular-nums; }
+#usage-details dd { color: #c4d6ff; }
+#usage-scope { margin-bottom: 0; }
+[data-mode="personal"] dialog::backdrop { background: #080c1baa; }
+[data-mode="personal"] dialog { color: #f2f5ff; background: #191d30; border-color: #435271; max-height: 92dvh; }
+[data-mode="personal"] dialog :is(label,p,.close-dialog) { color: #b9c9e5; }
+[data-mode="personal"] .primary-button { background: #aec7ff; color: #10182c; }
+[data-mode="personal"] .secondary-button:not(:disabled):hover { background: #293f69; }
+[data-mode="personal"] #preferences { width: min(430px, 92vw); }
+@media(max-width: 900px) {
+	.chat-stage .model-pill { max-width: calc(100% - 65px); }
+}
+@media(max-width: 650px) {
+	#personal-nav { margin-top: auto; padding-top: 14px; }
+	#personal-nav button { flex-direction: column; gap: 4px; font-size: 11px; padding-inline: 1px; }
+	#personal-nav #manage-session { font-size: 10px; }
+	.chat-stage .suggestions button { padding: 7px 10px; font-size: 11px; }
+	[data-mode="personal"] .topbar { height: 44px; padding-inline: 14px; }
+	[data-mode="personal"] .workspace-label { display: inline; }
+	[data-mode="personal"] .separator { display: inline; }
+	.chat-stage .welcome-description { font-size: 13px; }
+	#personal-status { padding-inline: 10px; }
+	#save-state { display: none; }
+}
+@media(max-height: 600px) {
+	.chat-stage .star-orbit { width: 115px; }
+	.chat-stage .welcome h1 { font-size: 34px; }
+	.chat-stage:has(.welcome:not([hidden])) { padding-block: 10px; }
+	[data-mode="personal"] .brand { margin-bottom: 12px; }
+}
+#preferences .connection-info { background: #14192b; border: 1px solid #394668; padding: 16px; border-radius: 12px; margin-bottom: 22px; overflow-wrap: anywhere; }
+#preferences small { display: block; margin: 7px 0 14px; color: #b7c4e1; }
+#preferences p { color: #c6d7fa; font-size: 13px; margin-bottom: 0; }
+#preferences p:empty { display: none; }
+#preferences .preference-option { display: flex; gap: 10px; align-items: center; color: #e2e9fb; font-size: 14px; margin: 16px 0; }
+#preferences .preference-option input { width: 16px; height: 16px; margin: 0; accent-color: #91b2ff; }
+#preferences .dialog-actions { margin-top: 24px; }
+
+#model-picker { width: min(800px, 94vw); max-height: 92dvh; padding: 0; background: #161e32; color: #edf2ff; border: 1px solid #425073; }
+#model-picker::backdrop { background: #080c1ba8; backdrop-filter: blur(5px); }
+#model-picker [hidden] { display: none; }
+#model-picker .close-dialog, #preferences .close-dialog { color: #b7c9ea; border-radius: 7px; }
+#model-picker .close-dialog:hover, #preferences .close-dialog:hover { background: #2a3855; }
+#model-picker .dialog-heading, .picker-footer { margin: 0; padding: 18px 24px; }
+.picker-columns { display: grid; grid-template-columns: 32% minmax(0, 1fr); height: min(560px, 92dvh - 155px); min-height: 250px; border-block: 1px solid #313e5a; }
+.picker-sources, .picker-models { min-width: 0; min-height: 0; padding: 18px 22px; display: flex; flex-direction: column; overflow-y: auto; }
+.picker-sources { background: #1f1e33; border-right: 1px solid #313e5a; }
+#model-picker label { font-size: 13px; color: #c9d6f3; }
+#model-picker input { padding: 9px 10px; background: #101728; border: 1px solid #364665; }
+#model-picker input:focus { border-color: #86aaff; }
+#model-picker .secondary-button { white-space: nowrap; border-color: #52668e; }
+.picker-list { font-size: 13px; color: #aabad9; line-height: 1.75; margin: 12px -4px 0; padding-right: 4px; overflow: auto; scrollbar-color: #435277 transparent; }
+.picker-list button { width: 100%; display: block; color: #dbe5fa; text-align: left; background: transparent; border-radius: 7px; padding: 9px 12px; font-size: 13px; border: 0; overflow-wrap: anywhere; }
+.picker-list button:hover { background: #2c3956; }
+.picker-list button[aria-pressed="true"] { background: #29488b; color: white; }
+.picker-list button[aria-pressed="true"]::before { content: "✓"; margin-right: 8px; color: #bbddff; }
+#provider-list { flex: 1 1 0; min-height: 140px; }
+#model-list { flex: 1 0 auto; min-height: 58px; max-height: 240px; margin: 12px 0 14px; border-block: 1px solid #303d59; padding-block: 10px; }
+#provider-url, .picker-list small { display: block; font-size: 12px; color: #a6bbdc; overflow-wrap: anywhere; }
+#provider-url { margin: 4px 0 18px; }
+.picker-footer, .picker-row, #model-picker #port-label { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+#port-label { white-space: nowrap; margin: 0; }
+#model-picker #local-port { width: 90px; padding-block: 6px; }
+#picker-status { color: #becdef; font-size: 13px; line-height: 1.6; overflow-wrap: anywhere; }
+#use-model { flex-shrink: 0; }
+@media (max-width: 620px) {
+	.picker-columns { display: block; overflow-y: auto; }
+	.picker-sources, .picker-models { padding: 12px 16px; }
+	#provider-list { min-height: 0; max-height: 90px; flex: none; }
+	#model-picker .dialog-heading, .picker-footer { padding: 12px 16px; }
+}
+/* 配置目录与对话菜单共享按钮样式，只有设置里可编辑密钥。 */
+.picker-models > * { flex-shrink: 0; }
+.picker-models input, .picker-models select { margin-top: 5px; }
+.picker-models select { display: block; width: 100%; border: 1px solid; border-radius: 7px; padding: 9px; }
+.picker-models small { display: block; font-size: 12px; color: #a7badc; }
+.picker-models #provider-url { margin-bottom: 10px; }
+#key-note { margin-bottom: 13px; }
+.picker-models details { border-top: 1px solid #34405b; padding: 10px 0; }
+.picker-models summary { cursor: pointer; color: #d3e1ff; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.picker-models #provider-name { overflow-wrap: anywhere; }
+#model-picker #port-label input { margin-top: 0; }
+.picker-models details[open] summary { margin-bottom: 10px; }
+#model-list > div { display: flex; align-items: center; gap: 8px; }
+#model-picker #model-list input[type="checkbox"] { flex: none; width: 15px; height: 15px; margin: 0; padding: 0; }
+.picker-list > small { color: #98b4e4; padding: 7px 10px; }
+#quick-models { position: fixed; inset: auto; margin: 0; padding: 16px; width: min(350px,100vw - 16px); max-height: min(480px,90dvh); }
+#quick-models::backdrop { background: #04071a35; backdrop-filter: none; }
+#quick-models .dialog-heading { margin: 0 0 9px; }
+#quick-models .dialog-heading h2 { font-size: 15px; }
+#quick-list { max-height: min(260px,42dvh); margin-bottom: 10px; }
+#quick-status:empty { display: none; }
+#quick-manage { width: 100%; }
+@media(max-width: 620px) {
+	#model-picker { overflow: auto; }
+	#provider-list { min-height: 64px; }
+	.picker-sources { border-right: 0; }
+	.picker-footer { padding: 11px 14px; }
+	#model-list { min-height: 45px; max-height: 180px; }
+}

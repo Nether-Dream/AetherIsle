@@ -134,13 +134,27 @@ impl SkillLibrary {
 			}
 		}
 		roots.push( ( 1, "home".into(), self.home.join( "skills" ) ) );
+		let plugins = self.home.join( "plugins" );
+		if let Ok(entries) = std::fs::read_dir( &plugins ) {
+			for entry in entries {
+				let entry = match entry { Ok(entry) => entry, Err(error) => return Err( AgentError::Io( error.to_string() ) ) };
+				let metadata = match std::fs::symlink_metadata( entry.path() ) { Ok(metadata) => metadata, Err(error) => return Err( AgentError::Io( error.to_string() ) ) };
+				if metadata.is_dir() && !linked( &metadata ) && crate::mcp::plugin_enabled( &entry.path() ) {
+					let name = entry.file_name().to_string_lossy().into_owned();
+					roots.push( ( 1, format!( "plugin:{name}" ), entry.path().join( "skills" ) ) );
+				}
+			}
+		}
 		if let Some( path ) = &self.config.create_dir { roots.push( ( 2, "create".into(), if path.is_absolute() { path.clone() } else { self.home.join( path ) } ) ); }
 		for ( index, path ) in self.config.external_dirs.iter().enumerate() { roots.push( ( 3, format!( "external_{index}" ), if path.is_absolute() { path.clone() } else { self.home.join( path ) } ) ); }
 		let mut seen = BTreeSet::new();
 		let mut resolved = Vec::new();
 		for ( tier, label, path ) in roots {
 			let metadata = match std::fs::symlink_metadata( &path ) { Ok( metadata ) => metadata, Err( error ) if error.kind() == std::io::ErrorKind::NotFound => continue, Err( error ) => return Err( AgentError::Io( error.to_string() ) ) };
-			if linked( &metadata ) || !metadata.is_dir() { return Err( AgentError::InvalidInput( format!( "技能目录必须是普通目录：{}", path.display() ) ) ); }
+			if linked( &metadata ) || !metadata.is_dir() {
+				if label.starts_with( "plugin:" ) { eprintln!( "跳过无效插件 Skills 目录：{}", path.display() ); continue; }
+				return Err( AgentError::InvalidInput( format!( "技能目录必须是普通目录：{}", path.display() ) ) );
+			}
 			let path = match std::fs::canonicalize( path ) { Ok( path ) => path, Err( error ) => return Err( AgentError::Io( error.to_string() ) ) };
 			if seen.insert( path.clone() ) { resolved.push( ( tier, label, path ) ); }
 		}
@@ -153,7 +167,15 @@ impl SkillLibrary {
 		let mut bytes = 0usize;
 		let mut count = 0usize;
 		for ( tier, label, root ) in roots {
-			let mut pending = vec![ ( PathBuf::new(), 0usize ) ];
+			let mut pending = Vec::new();
+			if label.starts_with( "plugin:" ) {
+				let directory = match std::fs::read_dir( &root ) { Ok( directory ) => directory, Err( error ) => return Err( AgentError::Io( error.to_string() ) ) };
+				for child in directory {
+					let child = match child { Ok( child ) => child, Err( error ) => return Err( AgentError::Io( error.to_string() ) ) };
+					let metadata = match std::fs::symlink_metadata( child.path() ) { Ok( metadata ) => metadata, Err( error ) => return Err( AgentError::Io( error.to_string() ) ) };
+					if metadata.is_dir() && !linked( &metadata ) { pending.push( ( PathBuf::from( child.file_name() ), 1usize ) ); }
+				}
+			} else { pending.push( ( PathBuf::new(), 0usize ) ); }
 			while let Some( ( relative, depth ) ) = pending.pop() {
 				if cancel.is_cancelled() { return Err( AgentError::Cancelled ); }
 				count += 1; if count > 8192 || catalog.entries.len() >= 1024 { return Err( AgentError::LimitExceeded( "技能扫描超过 8192 目录或 1024 技能".into() ) ); }
@@ -163,6 +185,7 @@ impl SkillLibrary {
 					bytes = bytes.saturating_add( content.len() ); if bytes > SCAN_BYTES { return Err( AgentError::LimitExceeded( "技能元数据扫描超过 16 MiB".into() ) ); }
 					match self.entry( &root, &relative, tier, &label, &content ) { Ok( entry ) => catalog.entries.push( entry ), Err( error ) => catalog.warnings.push( format!( "跳过技能 {}：{error}", relative.display() ) ) }
 				}
+				if label.starts_with( "plugin:" ) { continue; }
 				if depth >= 8 { continue; }
 				let directory = match std::fs::read_dir( root.join( &relative ) ) { Ok( directory ) => directory, Err( error ) => return Err( AgentError::Io( error.to_string() ) ) };
 				let mut children = Vec::new();
@@ -185,10 +208,23 @@ impl SkillLibrary {
 
 	fn entry( &self, root: &Path, directory: &Path, tier: u8, label: &str, content: &str ) -> Result< Entry, AgentError > {
 		let metadata = match frontmatter( content ) { Ok( metadata ) => metadata, Err( error ) => return Err( error ) };
-		let fallback = match directory.file_name().and_then( |name| name.to_str() ) { Some( name ) => name, None => "root" };
-		let name = match metadata[ "name" ].as_str() { Some( name ) if !name.trim().is_empty() => name.trim(), _ => fallback }.to_owned();
-		if name.len() > 256 { return Err( AgentError::InvalidInput( "技能名称超过 256 字节".into() ) ); }
-		let description = match metadata[ "description" ].as_str() { Some( description ) => description.chars().take( 1024 ).collect(), None => "未提供描述，请按需读取完整文件".into() };
+		let (name, description) = if label.starts_with( "plugin:" ) {
+			let fallback = match directory.file_name().and_then( |name| name.to_str() ).or_else( || root.file_name().and_then( |name| name.to_str() ) ) { Some( name ) => name, None => "root" };
+			let name = match metadata.get( "name" ).and_then( Value::as_str ) { Some( name ) if !name.trim().is_empty() => name.trim(), _ => return Err( AgentError::InvalidInput( "Agent Skill 缺少必需的 name".into() ) ) }.to_owned();
+			let description = match metadata.get( "description" ).and_then( Value::as_str ) { Some( description ) if !description.trim().is_empty() && description.chars().count() <= 1024 => description.to_owned(), _ => return Err( AgentError::InvalidInput( "Agent Skill 必须提供 1..1024 字符的 description".into() ) ) };
+			let valid_name = name.chars().count() <= 64 && !name.starts_with( '-' ) && !name.ends_with( '-' ) && !name.contains( "--" ) && name.chars().all( |character| character.is_alphanumeric() && ( character.is_lowercase() || character.is_numeric() ) || character == '-' );
+			if !valid_name || name != fallback { return Err( AgentError::InvalidInput( "Agent Skill name 必须为小写字母、数字和连字符，且匹配技能目录名".into() ) ); }
+			for field in [ "license", "compatibility", "allowed-tools" ] { if metadata.get( field ).is_some_and( |value| !value.is_string() ) { return Err( AgentError::InvalidInput( format!( "Agent Skill {field} 必须是字符串" ) ) ); } }
+			if metadata.get( "compatibility" ).and_then( Value::as_str ).is_some_and( |value| value.is_empty() || value.chars().count() > 500 ) { return Err( AgentError::InvalidInput( "Agent Skill compatibility 必须为 1..500 字符".into() ) ); }
+			if metadata.get( "metadata" ).is_some_and( |value| value.as_object().is_none_or( |object| object.values().any( |value| !value.is_string() ) ) ) { return Err( AgentError::InvalidInput( "Agent Skill metadata 必须是字符串键值映射".into() ) ); }
+			( name, description )
+		} else {
+			let fallback = match directory.file_name().and_then( |name| name.to_str() ) { Some( name ) => name, None => "root" };
+			let name = match metadata[ "name" ].as_str() { Some( name ) if !name.trim().is_empty() => name.trim(), _ => fallback }.to_owned();
+			if name.len() > 256 { return Err( AgentError::InvalidInput( "技能名称超过 256 字节".into() ) ); }
+			let description = match metadata[ "description" ].as_str() { Some( description ) => description.chars().take( 1024 ).collect(), None => "未提供描述，请按需读取完整文件".into() };
+			( name, description )
+		};
 		let relative_path = directory.to_string_lossy().replace( '\\', "/" );
 		let load_name = if relative_path.is_empty() { label.into() } else { format!( "{label}/{relative_path}" ) };
 		let mut reason = None;

@@ -1,0 +1,376 @@
+//! ND-Astralan · 桌面入口只负责窗口、启动和恢复。所有会话都由同目录的 AiWS 管理。
+#![windows_subsystem = "windows"]
+#[cfg(all(test, windows))]
+mod faults;
+mod limits;
+#[cfg(windows)]
+mod process;
+mod reading;
+use std::{
+    cell::Cell,
+    io::{BufRead, BufReader},
+    path::{Path, PathBuf},
+    process::{ChildStdin, Command, Stdio},
+    rc::Rc,
+};
+use tao::{
+    dpi::LogicalSize,
+    event::{Event, WindowEvent},
+    event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy},
+    window::WindowBuilder,
+};
+use wry::{NewWindowResponse, WebViewBuilder, http::Response};
+
+enum UiEvent {
+    Page(String),
+    Online(u16, ChildStdin),
+    Stopped,
+    RendererExited,
+    BrowserExited,
+    #[cfg(test)]
+    GpuExited,
+}
+
+// 只读同步管道返回的端口。启动失败时不尝试猜测端口，也不接管外部 Web 服务。
+fn serve(root: &Path, proxy: EventLoopProxy<UiEvent>) {
+    let mut cmd = Command::new(root.join("AiWS.exe"));
+    cmd.current_dir(root).arg("--portable");
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x08000000);
+    }
+    cmd.args(["web", "--port", "0", "--desktop-stdio"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    std::thread::spawn(move || {
+        if let Ok(mut service) = cmd.spawn() {
+            if let (Some(pipe), Some(output)) = (service.stdin.take(), service.stdout.take()) {
+                let mut line = String::new();
+                let mut reader = BufReader::new(output);
+                if reader.read_line(&mut line).is_ok() {
+                    if let Ok(port @ 1..=65535) = line.trim().parse::<u16>() {
+                        let _started = proxy.send_event(UiEvent::Online(port, pipe));
+                    }
+                }
+            }
+            let _closed = service.wait();
+        }
+        let _sent = proxy.send_event(UiEvent::Stopped);
+    });
+}
+
+fn permitted(url: &str, port: u16) -> bool {
+    if port == 0 {
+        return matches!(
+            url,
+            "http://start.localhost/" | "https://start.localhost/" | "start://localhost/"
+        );
+    }
+    let Some(path) = url.strip_prefix(&format!("http://127.0.0.1:{port}/")) else {
+        return false;
+    };
+    path.is_empty() || path.starts_with('#')
+}
+
+fn main() {
+    run(demo::folder());
+}
+
+fn run(root: PathBuf) {
+    let mut builder = EventLoopBuilder::<UiEvent>::with_user_event();
+    #[cfg(all(test, windows))]
+    {
+        use tao::platform::windows::EventLoopBuilderExtWindows;
+        builder.with_any_thread(true);
+    }
+    let mut events = builder.build();
+    let proxy = events.create_proxy();
+    let pages = proxy.clone();
+    let port = Rc::new(Cell::new(0u16));
+    let current = port.clone();
+    let Ok(window) = WindowBuilder::new()
+        .with_title("AiWS")
+        .with_visible(!cfg!(test))
+        .with_inner_size(LogicalSize::new(1200.0, 790.0))
+        .with_min_inner_size(LogicalSize::new(760.0, 560.0))
+        .build(&events)
+    else {
+        return;
+    };
+    let photo = root.join("config/N90-FHD.jpg");
+    let view = WebViewBuilder::new()
+        .with_background_color((31, 30, 51, 255))
+        .with_navigation_handler(move |url| permitted(&url, current.get()))
+        .with_new_window_req_handler(|_, _| NewWindowResponse::Deny)
+        .with_custom_protocol("start".into(), move |_, request| {
+            let (mime, data) = match request.uri().path() {
+                "/" => (
+                    "text/html; charset=utf-8",
+                    include_bytes!("setup.html").to_vec(),
+                ),
+                "/sky.jpg" => (
+                    "image/jpeg",
+                    match std::fs::read(&photo) {
+                        Ok(bytes) => bytes,
+                        Err(_) => Vec::new(),
+                    },
+                ),
+                _ => ("text/plain", Vec::new()),
+            };
+            match Response::builder()
+                .header("Content-Type", mime)
+                .body(std::borrow::Cow::Owned(data))
+            {
+                Ok(response) => response,
+                Err(_) => Response::new(std::borrow::Cow::Owned(Vec::new())),
+            }
+        })
+        .with_url("start://localhost/")
+        .with_ipc_handler(move |msg| {
+            let _sent = pages.send_event(UiEvent::Page(msg.body().to_owned()));
+        });
+    #[cfg(all(test, windows))]
+    let view = view.with_initialization_script(&format!(
+        "window.checkReopen={};\n{}",
+        root.join("config/personal.json").is_file(),
+        include_str!("desktop.live.js")
+    ));
+    let view = match view.build(&window) {
+        Ok(view) => view,
+        Err(_) => {
+            window.set_title("AiWS · 无法启动 WebView2，请打开同目录的 AiWS.exe");
+            use tao::platform::run_return::EventLoopExtRunReturn;
+            events.run_return(|event, _, flow| {
+                *flow = if matches!(
+                    event,
+                    Event::WindowEvent {
+                        event: WindowEvent::CloseRequested,
+                        ..
+                    }
+                ) {
+                    ControlFlow::Exit
+                } else {
+                    ControlFlow::Wait
+                };
+            });
+            return;
+        }
+    };
+    #[cfg(windows)]
+    if !process::watch(&view, proxy.clone()) {
+        window.set_title("AiWS · 无法监听页面故障");
+    }
+    let mut retries = limits::Reloads::default();
+    let mut pipe = None;
+    let mut starting = false;
+    let mut failed = false;
+    let mut draft = String::new();
+    let location = root.join("config/reading.json");
+    let mut reading = reading::Reading::load(&location);
+    #[cfg(all(test, windows))]
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(90);
+    #[cfg(all(test, windows))]
+    let mut passed = false;
+    use tao::platform::run_return::EventLoopExtRunReturn;
+    events.run_return(|event, _, flow| {
+        *flow = ControlFlow::Wait;
+        #[cfg(all(test, windows))]
+        {
+            *flow = ControlFlow::WaitUntil(deadline);
+            if std::time::Instant::now() >= deadline {
+                *flow = ControlFlow::Exit;
+                return;
+            }
+            if let Event::UserEvent(UiEvent::Page(msg)) = &event {
+                if matches!(
+                    msg.as_str(),
+                    "preview-models"
+                        | "preview-setup"
+                        | "preview-welcome"
+                        | "preview-settings"
+                        | "preview-chat"
+                ) {
+                    tests::preview(&view, root.join(format!("{msg}.b64")));
+                    return;
+                }
+                if msg == "check-render" {
+                    if let Some(pid) = faults::gpu_pid(&view) {
+                        println!("独立测试窗口 GPU 进程 {pid}");
+                    }
+                    faults::simulate(&view, false);
+                    return;
+                }
+                if let Some(result) = msg.strip_prefix("check:") {
+                    println!("{result}");
+                    passed = result == "ok";
+                    *flow = ControlFlow::Exit;
+                    return;
+                }
+                if matches!(msg.as_str(), "setup" | "ready") {
+                    println!("{msg}");
+                }
+            }
+        }
+        match event {
+            Event::WindowEvent {
+                event: WindowEvent::CloseRequested,
+                ..
+            } => *flow = ControlFlow::Exit,
+            Event::UserEvent(UiEvent::Page(msg)) if port.get() == 0 => {
+                // 首次启动也直接进入档案，模型连接交给桌面和浏览器共用的选择器。
+                if !starting && (msg == "open" || (msg == "setup" && !failed)) {
+                    starting = true;
+                    failed = false;
+                    serve(&root, proxy.clone());
+                }
+                let _shown = view.evaluate_script(&format!("showSetup({failed})"));
+            }
+            Event::UserEvent(UiEvent::Online(address, owner)) => {
+                starting = false;
+                pipe = Some(owner);
+                port.set(address);
+                if view
+                    .load_url(&format!("http://127.0.0.1:{address}/"))
+                    .is_err()
+                {
+                    window.set_title("AiWS · 无法打开本机页面，请重新打开窗口");
+                }
+            }
+            Event::UserEvent(UiEvent::Stopped) => {
+                starting = false;
+                failed = true;
+                if pipe.take().is_some() {
+                    window.set_title("AiWS · 服务已停止，请重新打开窗口");
+                } else {
+                    let _show = view.evaluate_script("window.ipc.postMessage('setup')");
+                }
+            }
+            Event::UserEvent(UiEvent::Page(msg)) => {
+                if let Some(text) = msg.strip_prefix("draft:") {
+                    draft = text.to_owned();
+                } else if let Some(text) = msg.strip_prefix("position:") {
+                    reading.update(text);
+                } else if msg == "ready" {
+                    let text = serde_json::json!(draft);
+                    let position = serde_json::json!(reading.position);
+                    let _restored =
+                        view.evaluate_script(&format!("window.restoreDraft({text},{position})"));
+                    window.set_title("AiWS");
+                }
+            }
+            Event::UserEvent(UiEvent::RendererExited) => {
+                if retries.allow(std::time::Instant::now()) && view.reload().is_ok() {
+                    window.set_title("AiWS · 恢复页面中…");
+                } else {
+                    window.set_title("AiWS · 页面恢复失败，请重新打开窗口");
+                }
+            }
+            Event::UserEvent(UiEvent::BrowserExited) => {
+                window.set_title("AiWS · WebView2 已退出，请重新打开窗口")
+            }
+            _ => {}
+        }
+    });
+    if pipe.is_some() {
+        reading.save(&location);
+    }
+    drop(pipe);
+    #[cfg(all(test, windows))]
+    assert!(passed, "桌面入口验收未完成");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    // 仅截取从空目录运行的测试页面，不截取桌面或其他应用。
+    #[cfg(windows)]
+    pub(super) fn preview(view: &wry::WebView, path: PathBuf) {
+        use webview2_com::{CallDevToolsProtocolMethodCompletedHandler, CoTaskMemPWSTR};
+        use wry::WebViewExtWindows;
+        let name = CoTaskMemPWSTR::from("Page.captureScreenshot");
+        let args = CoTaskMemPWSTR::from(r#"{"format":"png","captureBeyondViewport":false}"#);
+        let completed =
+            CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |_, raw| {
+                if let Ok(data) = serde_json::from_str::<serde_json::Value>(&raw) {
+                    if let Some(image) = data["data"].as_str() {
+                        let _saved = std::fs::write(path, image);
+                    }
+                }
+                Ok(())
+            }));
+        // SAFETY: 调用发生在控件所属线程，参数在调用期间保持有效。
+        let _capture = unsafe {
+            view.webview().CallDevToolsProtocolMethod(
+                *name.as_ref().as_pcwstr(),
+                *args.as_ref().as_pcwstr(),
+                &completed,
+            )
+        };
+    }
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "仅使用新建的隔离目录和本机测试模型"]
+    fn desktop_live() {
+        let Some(path) = std::env::var_os("AIWS_DESKTOP_CHECK_DIR") else {
+            panic!("缺少测试目录")
+        };
+        let root = PathBuf::from(path);
+        assert!(
+            root.is_absolute()
+                && root.join("AiWS.exe").is_file()
+                && !root.join("config/personal.json").exists()
+        );
+        assert!(!root.join("profiles").exists() && !root.join("webview").exists());
+        assert_eq!(
+            std::env::var_os("WEBVIEW2_USER_DATA_FOLDER"),
+            Some(root.join("webview").into_os_string())
+        );
+        run(root.clone());
+        let saved = reading::Reading::load(&root.join("config/reading.json"));
+        let position = serde_json::json!(saved.position);
+        assert_eq!(position["y"], 320);
+        let Ok(bytes) = std::fs::read(root.join("config/personal.json")) else {
+            panic!("未创建个人设置")
+        };
+        let Ok(config) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
+            panic!("设置格式错误")
+        };
+        assert!(config["session"].is_string() && config["preferences"]["ctrl_enter"] == true);
+        assert_eq!(config["session"], position["id"]);
+    }
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "仅在同一测试目录的 desktop_live 通过后启动"]
+    fn desktop_reopen() {
+        let Some(path) = std::env::var_os("AIWS_DESKTOP_CHECK_DIR") else {
+            panic!("缺少测试目录")
+        };
+        let root = PathBuf::from(path);
+        assert!(
+            root.is_absolute()
+                && root.join("config/personal.json").is_file()
+                && root.join("preview-setup.b64").is_file()
+        );
+        assert_eq!(
+            std::env::var_os("WEBVIEW2_USER_DATA_FOLDER"),
+            Some(root.join("webview").into_os_string())
+        );
+        run(root);
+    }
+    #[test]
+    fn navigation_stays_with_our_server() {
+        assert!(permitted("http://start.localhost/", 0));
+        assert!(permitted("http://127.0.0.1:42313/#id", 42313));
+        for invalid in [
+            "http://start.localhost/",
+            "http://127.0.0.1:423130/",
+            "http://127.0.0.1:42313@other/",
+            "https://example.com/",
+            "http://127.0.0.1:42313/api/status",
+        ] {
+            assert!(!permitted(invalid, 42313));
+        }
+    }
+}

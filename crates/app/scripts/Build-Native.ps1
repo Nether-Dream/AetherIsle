@@ -5,6 +5,7 @@
 param(
 	[ ValidateSet( "check", "build", "test", "clippy", "release" ) ][ string ] $Action = "check",
 	[ switch ] $PrepareToolchain,
+	[ switch ] $Light,
 	[ ValidateRange( 1, 64 ) ][ int ] $Jobs = 2,
 	[ string ] $TestFilter = ""
 )
@@ -16,7 +17,10 @@ $toolchainRoot = Join-Path $projectRoot "outputs/verification/native-toolchain"
 $clangRoot = Join-Path $toolchainRoot "libclang-22.1.8"
 $clangPath = Join-Path $clangRoot "runtimes/win-x64/native"
 
-if( $PrepareToolchain -and !( Test-Path -LiteralPath ( Join-Path $clangPath "libclang.dll" ) ) ) {
+# 精简版不编译本地语音推理库，也无需下载对应的 LLVM 工具。
+$featureArgs = @()
+if( $Light ) { $featureArgs = @( "--no-default-features" ) }
+if( !$Light -and $PrepareToolchain -and !( Test-Path -LiteralPath ( Join-Path $clangPath "libclang.dll" ) ) ) {
 	New-Item -ItemType Directory -Path $toolchainRoot -Force | Out-Null
 	$packagePath = Join-Path $toolchainRoot "libclang.runtime.win-x64.22.1.8.nupkg"
 	Invoke-WebRequest "https://api.nuget.org/v3-flatcontainer/libclang.runtime.win-x64/22.1.8/libclang.runtime.win-x64.22.1.8.nupkg" -OutFile $packagePath
@@ -28,9 +32,9 @@ $previousClang = $env:LIBCLANG_PATH
 $previousArguments = $env:BINDGEN_EXTRA_CLANG_ARGS
 $previousLocation = Get-Location
 try {
-	if( !$env:LIBCLANG_PATH -and ( Test-Path -LiteralPath ( Join-Path $clangPath "libclang.dll" ) ) ) { $env:LIBCLANG_PATH = $clangPath }
-	if( !$env:LIBCLANG_PATH ) { throw "Set LIBCLANG_PATH to your LLVM folder, or run this script with -PrepareToolchain. Files stay inside this project." }
-	if( !$env:BINDGEN_EXTRA_CLANG_ARGS ) {
+	if( !$Light -and !$env:LIBCLANG_PATH -and ( Test-Path -LiteralPath ( Join-Path $clangPath "libclang.dll" ) ) ) { $env:LIBCLANG_PATH = $clangPath }
+	if( !$Light -and !$env:LIBCLANG_PATH ) { throw "Set LIBCLANG_PATH to your LLVM folder, or run this script with -PrepareToolchain. Files stay inside this project." }
+	if( !$Light -and !$env:BINDGEN_EXTRA_CLANG_ARGS ) {
 		$vswhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio/Installer/vswhere.exe"
 		if( !( Test-Path -LiteralPath $vswhere ) ) { throw "Visual Studio C++ build tools are required." }
 		$visualStudio = & $vswhere -latest -products "*" -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
@@ -42,11 +46,11 @@ try {
 	}
 	Set-Location -LiteralPath $projectRoot
 	switch( $Action ) {
-		"check" { & cargo check --bin app --jobs $Jobs }
-		"build" { & cargo build --bin app --jobs $Jobs }
-		"test" { if( $TestFilter ) { & cargo test --workspace --jobs $Jobs -- $TestFilter } else { & cargo test --workspace --jobs $Jobs } }
-		"clippy" { & cargo clippy --workspace --all-targets --jobs $Jobs -- -D warnings }
-		"release" { & cargo build --release --bin app --jobs $Jobs }
+		"check" { & cargo check --bin app --jobs $Jobs @featureArgs }
+		"build" { & cargo build --bin app --jobs $Jobs @featureArgs }
+		"test" { if( $TestFilter ) { & cargo test --workspace --jobs $Jobs @featureArgs -- $TestFilter } else { & cargo test --workspace --jobs $Jobs @featureArgs } }
+		"clippy" { & cargo clippy --workspace --all-targets --jobs $Jobs @featureArgs -- -D warnings }
+		"release" { & cargo build --release --bin app --jobs $Jobs @featureArgs }
 	}
 	$buildExitCode = $LASTEXITCODE
 } finally {

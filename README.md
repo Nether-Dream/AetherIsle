@@ -1,12 +1,64 @@
 # HermesAgent
 
+**AiWS 个人版** · [项目进度与验收记录](docs/project-status.md) · [便携版使用说明](docs/portable.md) · [最小形态设计](docs/aiws-minimum.md)
+
 基于原 Hermes Agent / AiWS 源码行为契约进行的 Rust 重构。当前已建立独立的 Rust 运行链路：命令行或 WebUI 输入 → 模型流式响应 → 工具执行 → SQLite 持久化 → 会话续接与取消恢复。
 
 **独立 Rust 运行链路已可使用；整体迁移进行中。** 第五批新增 Modal 原生 gRPC、Google AWS/executable WIF、上下文超限恢复、脱敏导出、CLI 工具筛选/技能预加载/启动覆盖及独立工作树。代码缺项与真实环境验收分别列在 [迁移状态](docs/migration-status.md) 和 [第五批说明](docs/migration-round-5.md)，没有将六大类标为全量等价。第四批的 TUI/Web 工作台、五协议、本地语音、AiWS、备份等功能继续保留。
 
 运行主体不依赖 Python，不通过 Python 子进程承接未迁移功能。WebUI 使用编译期嵌入的 HTML、CSS、JavaScript；无需 Node.js 才能启动应用。Node.js 仅用于前端测试。
 
+想从空白档案开始培养一个 Agent，可以看 [创建独立 Agent](docs/agent-profiles.md)。后续开发顺序与验收标准见 [AiWS 核心建设计划](docs/core-roadmap.md)。
+
 ## 编译与启动
+
+希望把程序、配置、会话和插件一起带走时，使用 [AiWS 便携版](docs/portable.md)。桌面版和 WebUI 可直接打开档案，在发送前再选择模型。终端也可用 `AiWS.exe sessions` 离线查看会话列表。运行 `AiWS.exe` 时保留同目录的 `AiWS.portable`。从源码构建后也可显式传入 `--portable`。打包脚本只接收编译好的程序，创建新目录，不打包现有档案。
+
+```powershell
+cargo +stable-x86_64-pc-windows-msvc build --locked --target x86_64-pc-windows-msvc -p app --no-default-features
+.\crates\app\scripts\New-Portable.ps1 -Executable .\target\x86_64-pc-windows-msvc\debug\app.exe -Destination .\outputs\AiWS
+```
+
+桌面窗口可选，使用同一个便携版 WebUI 和模型服务。下面从仓库根目录构建桌面入口，再传入上一步实际生成的 CLI 路径。将目标目录改成尚未使用的路径，旧档案不会被打包。
+
+```powershell
+cargo +stable-x86_64-pc-windows-msvc build --manifest-path experiments/ui-compare/Cargo.toml --target-dir target/ui-compare --target x86_64-pc-windows-msvc --release --locked --bin aiws-desktop
+.\crates\app\scripts\New-Portable.ps1 -Executable .\target\x86_64-pc-windows-msvc\debug\app.exe -Desktop .\target\ui-compare\x86_64-pc-windows-msvc\release\aiws-desktop.exe -Destination .\outputs\AiWS-Desktop
+```
+
+### 只接一个模型，先跑通终端对话
+
+启动支持 OpenAI Chat Completions 流式输出的模型服务后，在项目根目录运行下面的命令。示例使用监听 8081 的 llama-server，程序本身不下载或加载权重。
+
+```powershell
+cargo run -p app --no-default-features -- --local --base-url http://127.0.0.1:8081/v1
+```
+
+- `--local` 默认访问 `http://127.0.0.1:8080/v1`，仅接受回环地址，不发送 API 密钥。服务的 `/models` 列表只有一个模型时自动选择。多个模型或没有列表接口时，加 `--model 模型名` 跳过查询。
+- `--minimal --base-url 服务地址 --model 模型名` 可连接局域网或云端的兼容接口。需要认证时从环境变量 `AIWS_API_KEY` 读取密钥。
+- 在命令末尾加 `-z "你好"` 可单次提问，加 `--continue latest` 可续聊。默认会话分别保存在用户目录的 `.aiws/local` 和 `.aiws/minimal`，忽略 `HERMES_HOME`。显式指定同一个 `--home` 会共享历史，续聊时历史会发给当前接口。
+
+两种模式都只启动文本对话和 SQLite 会话存储，跳过档案设置、插件、MCP、工具、长期记忆检索和自动压缩。长对话接近模型上下文上限时，可用 `/new` 新开会话。运行模式和下面的语音编译开关可独立选择。
+
+### 个人精简版
+
+只用文本、记忆、工具或独立 MCP 服务时，可以跳过内置语音模型。精简版不链接 ONNX Runtime、DirectML 或 llama.cpp。默认构建仍为完整版。两者共用会话格式，但首次试用建议显式指定新的 `--home`，避免沿用环境变量 `HERMES_HOME` 指向的其他智能体档案。
+
+以下示例使用 Windows x64 的 Rust MSVC 工具链和 Visual Studio C++ 构建工具。在项目根目录运行，首次构建需准备依赖。
+
+~~~powershell
+cargo +stable-x86_64-pc-windows-msvc build --locked --target x86_64-pc-windows-msvc -p app --no-default-features
+$app = ".\target\x86_64-pc-windows-msvc\debug\app.exe"
+& $app build-info
+& $app --home ".\.hermes-rust\personal" config setup
+& $app --home ".\.hermes-rust\personal" chat
+~~~
+
+`build-info` 只读取编译信息，`native_speech: false` 表示没有内置语音推理。已配置 MSVC 默认工具链时，下面的构建脚本也可加 `-Light`。同一构建目录切换版本会替换上一次的可执行文件。
+
+精简版不支持本地 Piper、KittenTTS、NeuTTS 和 NeuCodec 权重转换。配置了 `[tools.media.local_speech]` 时会明确报错，避免把原本只在本地处理的文本转发到线上。可单独配置在线服务，或使用完整版。第三方脚本、插件及 MCP 服务按各自要求安装依赖。
+
+### 完整版
 
 在项目根目录使用 Rust 1.95 或更高版本。Windows 源码构建需要 Visual Studio C++ 工具、Windows SDK、CMake 和 LLVM/libclang，供 SQLite/ONNX/llama.cpp 原生依赖使用。以下脚本仅为当前构建设置环境；首次可下载固定校验值的官方 libclang 包，详见第四批说明。
 
@@ -147,7 +199,7 @@ max_retries = 2
 
 程序读取 SOUL/USER/MEMORY 资料，以及工作区内适用的根级与嵌套 AGENTS/HERMES/CLAUDE/Cursor 规则，附带来源和作用范围。规则每份最多 64KiB、合计有界，UTF-8/BOM、重解析点和扫描限额检查生效；`context` 与工作台可查看读取状态。文件变化会在请求时重新读取。
 
-另按资料读取 `<数据目录>/memories/USER.md` 与 `MEMORY.md`，并建立 `<数据目录>/skills` 和显式配置目录的静态 Skills 索引。上下文只提供技能名称、描述和来源，正文及引用文件通过 skills_list / skill_view 按需读取。项目发现默认关闭；启用时只读取最近 Git 根目录下的 `.hermes/skills`、`.agents/skills`，且该根必须列入 trusted_project_dirs。技能文件最多 128 KiB，目录深度、条目和扫描字节数均有限制；不会执行嵌入命令、安装依赖或加载 Python 插件。来源资料与技能正文均不增加操作授权；动态上下文不会重复保存进聊天记录。
+另按资料读取 `<数据目录>/memories/USER.md` 与 `MEMORY.md`，并建立 `<数据目录>/skills` 和显式配置目录的静态 Skills 索引。上下文只提供技能名称、描述和来源，正文及引用文件通过 skills_list / skill_view 按需读取。项目发现默认关闭；启用时只读取最近 Git 根目录下的 `.hermes/skills`、`.agents/skills`，且该根必须列入 trusted_project_dirs。技能文件最多 128 KiB，目录深度、条目和扫描字节数均有限制。插件包遵循 Agent Plugins 目录布局，插件 Skills 仍以只读方式加载；MCP server 通过标准 MCP 协议发现和调用工具。用户必须显式安装并启用插件/server；安装来源代码和 MCP server 进程具有其自身执行权限，技能说明不增加授权。动态上下文不会重复保存进聊天记录。
 
 ~~~toml
 [ skills ]
@@ -156,6 +208,25 @@ trusted_project_dirs = []
 external_dirs = []
 disabled = []
 ~~~
+
+### 插件与 MCP
+
+插件目录与 MCP server 配置彼此独立。插件安装后默认禁用；启用插件会启用它在 `mcp.json` 声明的 server，并由 `source_plugin` 关联。插件来源的 server 需先启用所属插件才能单独启用；卸载插件会保留关联配置并停用它们，供查看或重新安装插件时恢复。MCP server 的独立配置位于 `<数据目录>/mcp-servers/<名称>/server.json`，插件包位于 `<数据目录>/plugins/<名称>/`。
+
+~~~powershell
+.\target\debug\app.exe plugins install "https://github.com/owner/plugin-repo.git"
+.\target\debug\app.exe plugins list
+.\target\debug\app.exe plugins enable <插件名>
+.\target\debug\app.exe plugins disable <插件名>
+.\target\debug\app.exe plugins remove <插件名>
+.\target\debug\app.exe mcp add "D:\Configs\mcp.json"
+.\target\debug\app.exe mcp list
+.\target\debug\app.exe mcp enable <server名>
+.\target\debug\app.exe mcp disable <server名>
+~~~
+
+`plugins install` 接受本地已解压插件目录或 Git URL；插件包根目录需含 [Agent Plugins 1.0.0](https://agent-plugins.org/specification) 的 `plugin.json`，可含 `skills/` 与同规范的 `mcp.json`。也可直接安装根目录含 `SKILL.md` 的 [Agent Skill](https://agentskills.io/specification) 目录；安装器会把它包装为独立插件。插件内 Skills 遵循 Agent Skills 的目录和 frontmatter 规则。DSH bundle 的 `package.json` 若声明 `dsh.bundle.patch`，安装器会提取 patch 内静态 `@deepseek-ai/dsh-mcp-client` 配置并转换成标准 MCP server；Cordis/JavaScript 扩展不会执行。Hermes `plugin.yaml` 插件会被包装为独立插件；启用后，`__init__.py` 中 `register(ctx)` 注册的 Python tools 可运行，`pre_tool_call` 支持 block/modify，`post_tool_call` 支持观察调用结果；需安装 Python 并预先具备插件依赖（可用 `AIWS_PYTHON` 指定解释器）。动态 skills 和其他未实现的宿主 API 会报告为不支持；随包的标准 `skills/<name>/SKILL.md` 与 `mcp.json` 仍可导入。原生插件默认禁用，启用即允许运行其代码。`mcp add` 可导入 MCP `mcpServers` JSON，或 Hermes `config.yaml` 中的 `mcp_servers` YAML；也兼容省略 `$schema`/`type` 的独立配置和单 server `command`/`url` 文件。传输类型根据 `command`/`url` 推断，支持 `tools.include`/`tools.exclude` glob 筛选与运行时 `${VAR}`（从当前进程环境读取，缺少变量时 server 不会启动）。每个 server 单独落盘并默认禁用。Agent Plugin 包内仍严格要求规范声明的 `$schema` 和 transport。MCP 客户端支持 [2026-07-28 现代协议](https://modelcontextprotocol.io/specification/2026-07-28) 并向后兼容 2025-11-25 的 stdio 与 Streamable HTTP，可发现及调用 tools/list、tools/call 工具并读取分页；HTTP 工具支持 `x-mcp-header` 参数映射，stdio server 进程在运行期保持连接。工具名称为 `mcp__<server>__<tool>`。旧式 HTTP+SSE、远程插件版本固定、Marketplace 搜索、OAuth/mTLS、花费审批及 MCP resources/prompts 尚未提供。修改插件或 server 配置后，重启运行中的 Hermes 以刷新工具目录。
+插件来源也可使用 GitHub `owner/repo` 简写或 `https://github.com/owner/repo/tree/<branch>/<plugin-path>` 目录链接，便于直接安装 monorepo 内的便携 Agent Plugin；tree 链接会按指定分支检出仓库，再从子目录导入。
 
 WebUI 的助手消息支持标题、列表、粗体、引用、表格、链接与带复制按钮的代码块，流式显示与历史恢复使用同一渲染器。用户输入及工具结果仍保留原始文本；原始 HTML 作为文字显示，图片不自动加载。
 
@@ -182,6 +253,7 @@ WebUI 的助手消息支持标题、列表、粗体、引用、表格、链接�
 | web_fetch | 公开 HTTP(S) 静态文字与来源链接；不执行脚本、登录或访问任意私网目标 |
 | web_search | 显式配置 SearXNG 或 Brave 后注册，返回标题、链接和摘要 |
 | skills_list / skill_view | 静态技能索引、条件检查、正文及目录内 UTF-8 引用读取 |
+| mcp__server__tool | 调用已启用 MCP server 通过 tools/list 暴露的工具 |
 | memory_aiws_facts | FTS/中文词项检索，支持分类、信任阈值、词法或 HRR 混合排序与时间衰减；HRR 不是语义模型 |
 | memory_aiws_store | 显式保存事实，同 ID 更新，可附分类、标签、信任分数和实体名称 |
 | memory_aiws_search / read | 检索并按行读取数据目录 memories 下的 Markdown 资料，支持中文与原有分类 |
@@ -260,6 +332,8 @@ max_estimated_tokens = 32000
 keep_recent_turns = 2
 max_summary_chars = 8000
 ~~~
+
+首次配置会提示选择压缩方式。之后运行 `config compression` 或在终端输入 `/config compression`，可选择单模型直压（默认）、单模型自审、双模型审核或关闭。启用审核后，主模型逐段核对原文与候选摘要，可通过、修订或拒绝。所有分段通过后才写入检查点。详见[外置上下文与主模型审核](docs/context-review.md)。
 
 摘要生成失败或被取消不会替换旧检查点；已经开始的合法数据库提交可能与取消同时完成，不删除原文。支持手动压缩/预览和能力目录查询；明确的服务端上下文超限在可缩小历史时压缩并重试一次，不重放工具或已开始的回答流。特殊微压缩、超载退避等原策略仍待迁移。已读原源码没有额外的 AiWS 预压缩钩子，不将不存在的钩子当作遗留缺项。
 

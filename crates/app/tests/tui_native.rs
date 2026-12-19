@@ -23,7 +23,13 @@ impl Terminal {
 		let editor = root.join( "editor.ps1" ); if let Err( error ) = std::fs::write( &editor, "param([string]$draft)\n[IO.File]::WriteAllText($draft, ([char]0x7f16).ToString() + [char]0x8f91 + ' fixture', [Text.UTF8Encoding]::new($false))\n" ) { panic!( "{error}" ); }
 		let pair = match portable_pty::native_pty_system().openpty( PtySize { rows: 32, cols: 110, pixel_width: 0, pixel_height: 0 } ) { Ok( value ) => value, Err( error ) => panic!( "{error}" ) };
 		let executable = match std::env::var_os( "HERMES_VERIFY_EXECUTABLE" ) { Some( value ) => PathBuf::from( value ), None => PathBuf::from( env!( "CARGO_BIN_EXE_app" ) ) };
-		let mut command = CommandBuilder::new( executable ); command.arg( "--home" ); command.arg( root.join( "home" ) ); command.arg( "--workspace" ); command.arg( &root ); command.arg( "--model" ); command.arg( "tui-initial" ); command.arg( "--base-url" ); command.arg( if missing_auth { "https://api.deepseek.com/v1" } else { "http://127.0.0.1:9/v1" } ); command.arg( mode ); if mode == "config" { command.arg( "setup" ); } command.cwd( &root ); command.env( "TERM", "xterm-256color" );
+		let mut command = CommandBuilder::new( executable ); command.arg( "--home" ); command.arg( root.join( "home" ) ); command.arg( "--workspace" ); command.arg( &root ); command.arg( "--model" ); command.arg( "tui-initial" ); command.arg( "--base-url" ); command.arg( if missing_auth { "https://api.deepseek.com/v1" } else { "http://127.0.0.1:9/v1" } ); match mode {
+			"config" => { command.arg( "config" ); command.arg( "setup" ); },
+			"compression" => { command.arg( "config" ); command.arg( "compression" ); },
+			_ => { command.arg( mode ); },
+		} command.cwd( &root ); command.env( "TERM", "xterm-256color" );
+		// 让 ConPTY 子进程继承测试进程的本地依赖搜索路径，包括 DirectML。
+		if let Some( path ) = std::env::var_os( "PATH" ) { command.env( "PATH", path ); }
 		let windows = match std::env::var_os( "SystemRoot" ) { Some( value ) => PathBuf::from( value ), None => panic!( "SystemRoot" ) }; command.env( "HERMES_EDITOR", format!( "\"{}\" -NoProfile -File \"{}\"", windows.join( "System32/WindowsPowerShell/v1.0/powershell.exe" ).display(), editor.display() ) );
 		let child = match pair.slave.spawn_command( command ) { Ok( value ) => value, Err( error ) => panic!( "{error}" ) }; drop( pair.slave );
 		let input = match pair.master.take_writer() { Ok( value ) => value, Err( error ) => panic!( "{error}" ) }; let mut reader = match pair.master.try_clone_reader() { Ok( value ) => value, Err( error ) => panic!( "{error}" ) };
@@ -45,10 +51,11 @@ fn native_conpty_standalone_config_setup_saves_and_exits_without_model_request()
 	let mut terminal = Terminal::start_mode( "config", false ); terminal.until( |text| text.contains( "模型服务（" ) );
 	terminal.send( "\r" ); terminal.until( |text| text.contains( "接口基地址" ) );
 	terminal.send( "\r" ); terminal.until( |text| text.contains( "模型名称" ) );
-	terminal.send( "standalone-configured\r" ); terminal.until( |text| text.contains( "输入内容不会回显" ) );
+	terminal.send( "standalone-configured\r" ); terminal.until( |text| text.contains( "上下文压缩" ) );
+	terminal.send( "2\r" ); terminal.until( |text| text.contains( "输入内容不会回显" ) );
 	terminal.send( "-\r" ); terminal.until( |text| text.contains( "reloaded" ) );
 	let start = Instant::now(); loop { match terminal.child.try_wait() { Ok( Some( status ) ) => { assert!( status.success() ); break; }, Ok( None ) => {}, Err( error ) => panic!( "{error}" ) } if start.elapsed() > Duration::from_secs( 10 ) { panic!( "configuration did not exit" ); } std::thread::sleep( Duration::from_millis( 20 ) ); }
-	assert!( matches!( std::fs::read_to_string( terminal.root.join( "home/rust-config.toml" ) ), Ok( value ) if value.contains( "standalone-configured" ) && value.contains( "none" ) ) );
+	assert!( matches!( std::fs::read_to_string( terminal.root.join( "home/rust-config.toml" ) ), Ok( value ) if value.contains( "standalone-configured" ) && value.contains( "self_review = true" ) && value.contains( "none" ) ) );
 }
 
 #[ test ]
@@ -59,7 +66,8 @@ fn native_conpty_cli_configures_hidden_key_reloads_and_cancels_without_history_l
 	terminal.send( "/config setup\r" ); terminal.until( |text| text.contains( "模型服务（" ) );
 	terminal.send( "custom\r" ); terminal.until( |text| text.contains( "接口基地址" ) );
 	terminal.send( "http://127.0.0.1:9/v1\r" ); terminal.until( |text| text.contains( "模型名称" ) );
-	terminal.send( "cli-configured\r" ); terminal.until( |text| text.contains( "输入内容不会回显" ) );
+	terminal.send( "cli-configured\r" ); terminal.until( |text| text.contains( "上下文压缩" ) );
+	terminal.send( "\r" ); terminal.until( |text| text.contains( "输入内容不会回显" ) );
 	terminal.send( "fixture-cli-secret\r" ); terminal.until( |text| text.contains( "reloaded" ) && text.contains( "你 >" ) );
 	assert!( !String::from_utf8_lossy( &terminal.bytes ).contains( "fixture-cli-secret" ) );
 	let path = terminal.root.join( "home/rust-config.toml" );
@@ -94,4 +102,22 @@ fn native_conpty_tui_handles_unicode_dialogs_model_switch_resize_and_clean_exit(
 	let start = Instant::now(); loop { match terminal.child.try_wait() { Ok( Some( status ) ) => { assert!( status.success() ); break; }, Ok( None ) => {}, Err( error ) => panic!( "{error}" ) } if start.elapsed() > Duration::from_secs( 10 ) { panic!( "TUI did not exit" ); } std::thread::sleep( Duration::from_millis( 20 ) ); }
 	let database = match rusqlite::Connection::open( terminal.root.join( "home/rust-state-v1.db" ) ) { Ok( value ) => value, Err( error ) => panic!( "{error}" ) };
 	let count: i64 = match database.query_row( "SELECT COUNT(*) FROM sessions WHERE title = '中文终端验收'", [], |row| row.get( 0 ) ) { Ok( value ) => value, Err( error ) => panic!( "{error}" ) }; assert_eq!( count, 1 );
+}
+
+#[ test ]
+fn native_conpty_standalone_compression_keeps_main_model_and_sets_auxiliary() {
+	let mut terminal = Terminal::start_mode( "compression", false );
+	terminal.until( |text| text.contains( "上下文压缩" ) );
+	terminal.send( "3\r" );
+	terminal.until( |text| text.contains( "独立摘要模型名称" ) );
+	terminal.send( "auxiliary-fixture\r" );
+	terminal.until( |text| text.contains( "摘要服务基地址" ) );
+	terminal.send( "http://127.0.0.1:8/v1\r" );
+	terminal.until( |text| text.contains( "环境变量名" ) );
+	terminal.send( "\r" );
+	terminal.until( |text| text.contains( "reloaded" ) );
+	let path = terminal.root.join( "home/rust-config.toml" );
+	let source = match std::fs::read_to_string( path ) { Ok( text ) => text, Err( error ) => panic!( "{error}" ) };
+	assert!( source.contains( "tui-initial" ) && source.contains( "127.0.0.1:9" ) );
+	assert!( source.contains( "auxiliary-fixture" ) && source.contains( "127.0.0.1:8" ) );
 }

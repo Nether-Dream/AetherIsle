@@ -1,0 +1,13 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "star-note",
+  "version": "1.0.0-dev.1",
+  "description": "星空便签 · 仅向当前请求提供一条参考信息",
+  "author": { "name": "ND-Astralan" },
+  "extensions": {
+    "aiws.context": {
+      "api": 1,
+      "hint": "本次观星计划的代号是星海472。"
+    }
+  }
+}

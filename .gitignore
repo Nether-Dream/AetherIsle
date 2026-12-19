@@ -1,6 +1,9 @@
 /target/
+/.cargo/config.toml
+/测试成品/
 /.vs/
 /.hermes-rust/
+/.codex-attachments/
 /outputs/
 /hermes_agent.zip
 /HermesAgent-cli-config.zip

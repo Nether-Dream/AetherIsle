@@ -1,0 +1,213 @@
+// ND-Astralan · 原生软件渲染对照组，窗口按钮由系统接管。
+import { ListView, ScrollView, CheckBox, SpinBox, Button } from "std-widgets.slint";
+
+component Star inherits Image { source:@image-url("star.svg"); }
+
+component Label inherits Text {
+    color: #bfc8df;
+    font-size: 14px;
+    vertical-alignment: center;
+}
+
+component Nav inherits Rectangle {
+    in property <string> label;
+    in property <image> icon;
+    in property <bool> selected;
+    callback activate();
+    height: 43px;
+    border-radius: 9px;
+    background: selected ? #2b3860 : area.has-hover ? #202839 : transparent;
+    Image { width:18px; height:18px; x:13px; y:12px; source:root.icon; }
+    Label { x: 43px; text: root.label; color: root.selected ? #dce5ff : #bfc8df; }
+    area := TouchArea { mouse-cursor: pointer; clicked => {root.activate();} }
+}
+
+export component Prototype inherits Window {
+    title: "AiWS    ·    B   /   Slint   +   Software";
+    preferred-width: 1160px; preferred-height: 730px;
+    min-width: 760px; min-height: 560px;
+    default-font-family: "Microsoft YaHei UI";
+    // 跨屏移动结束后令整块背景失效，避免只重绘上次变化的控件。
+    in property <bool> repaint;
+    background: repaint ? #121622 : #121623;
+    in property <image> photo;
+    in property <[string]> history;
+    in property <bool> bench;
+    in property <int> mode;
+    in property <bool> running;
+    in property <string> status: "本机模型　/　新会话";
+    in property <string> question;
+    in property <string> answer;
+    in-out property <length> scroll-y;
+    in-out property <bool> use-photo:true;
+    in-out property <bool> remember:true;
+    in-out property <int> port:8080;
+    in-out property <string> input;
+    in property <bool> busy;
+    in property <bool> save-error;
+    in property <string> transcript;
+    in-out property <bool> options;
+    callback save();
+    callback record(float);
+    callback ask(int,string);
+    in property <string> check-result:"尚未检测";
+    public function position-at(f:float) {
+        root.scroll-y = -max(0px,root.history.length * 62px - stage.height) * f;
+    }
+    callback select-mode(int, string);
+    private property <length> space: clamp(self.height * 0.10 - 44px,12px,24px);
+    private property <string> heading: ["新对话","长会话","流式回放","星云观测笔记","本机对话"][mode];
+
+    function send() {
+        if (!bench && !busy) {
+            if (running) { root.select-mode(-1, ""); }
+            else { root.ask(0,draft.text); }
+        }
+    }
+
+    rail := Rectangle {
+        x:0; y:0;
+        width: clamp(root.width * 0.21,196px,222px); height: 100%;
+        background: #161a27;
+        Rectangle { width:1px; x: parent.width - 1px; background:#2b3247; }
+        Star { x:16px; y:21px; width:32px; height:32px; }
+        Label { x:59px; height:74px; font-size:25px; font-weight:600; font-family:"Segoe UI"; color:#eff2ff; text:"AiWS"; }
+        Rectangle {
+            x:16px; y:74px; height:63px; width:parent.width - 32px;
+            border-radius:13px; background:#1f2536; border-width:1px; border-color:#323c54;
+            Rectangle {
+                x:13px; y:12px; height:38px; width:38px; border-radius:19px; background:#35426c;
+                Star { x:6px; y:6px; width:25px; height:25px; }
+                Rectangle { x:28px; y:27px; width:10px; height:10px; background:#6edac4; border-radius:5px; }
+            }
+            Label { x:62px; y:10px; height:21px; text:"星澜"; color:#eff2ff; }
+            Label { x:62px; y:31px; height:20px; text:"Astralan"; color:#a5afca; font-size:12px; }
+        }
+        Label { x:27px; y:161px; height:17px; text:"工作空间"; color:#939fb9; font-size:12px; }
+        Nav { x:16px; y:187px; width:parent.width - 32px; label:"新对话"; icon:@image-url("nav-0.svg"); selected:root.mode == 0;
+            activate => {root.select-mode(0,"");} }
+        Nav { x:16px; y:230px; width:parent.width - 32px; label:"长会话"; icon:@image-url("nav-1.svg"); selected:root.mode == 1;
+            activate => {root.select-mode(1,"");} }
+        Nav { x:16px; y:273px; width:parent.width - 32px; label:"流式回放"; icon:@image-url("nav-2.svg"); selected:root.mode == 2;
+            activate => {root.select-mode(2,"");} }
+        Nav { x:16px; y:316px; width:parent.width - 32px; label:"最近会话"; icon:@image-url("nav-3.svg"); selected:root.mode == 4;
+            activate => {root.ask(1,"");} }
+        Label { x:27px; y:376px; height:17px; text:"测试样本"; color:#939fb9; font-size:12px; }
+        Nav { x:16px; y:402px; width:parent.width - 32px; label:"星云观测笔记"; icon:@image-url("nav-3.svg"); selected:root.mode == 3;
+            activate => {root.select-mode(3,"");} }
+        Rectangle { x:16px; width:parent.width - 32px; y:parent.height - 96px; height:1px; background:#2b3247; }
+        Rectangle { x:24px; y:parent.height - 67px; width:8px; height:8px; background:#6edac4; border-radius:4px; }
+        Label { x:39px; y:parent.height - 75px; height:24px; font-size:13px; text:"本机对话测试"; }
+        Label { x:24px; y:parent.height - 49px; height:25px; font-size:12px; text:"B　/　Slint · 软件渲染"; color:#a5afca; }
+    }
+
+    Rectangle {
+        x:rail.width; width:root.width - rail.width; height:64px; y:0;
+        Label { x:30px; text:"星澜　›"; color:#aab5ce; }
+        Label { x:89px; text:root.heading; color:#f3f6ff; }
+        Label { x:parent.width - 269px; font-size:13px; text:"本机 127.0.0.1:" + root.port; color:#aab5ce; }
+        Rectangle {
+            x:parent.width - 110px; width:82px; height:36px;
+            border-radius:9px; border-width:1px; border-color:#3b4661;
+            background: gear.has-hover || root.options ? #2b3860 : transparent;
+            Image { source:@image-url("settings.svg"); width:17px; height:17px; x:12px; }
+            Label { x:38px; text:"设置"; color:#d3ddff; }
+            gear := TouchArea { mouse-cursor:pointer; clicked => {if (!root.bench) { root.options = !root.options; }} }
+        }
+    }
+
+    content := Rectangle {
+        x:rail.width; y:64px; width:root.width - rail.width; height:root.height - 64px;
+        Rectangle { background:root.repaint ? #1f1e33 : #1f1e34; }
+        if root.use-photo : Image { source:root.photo; image-fit:cover; width:100%; height:100%; }
+        if root.use-photo : Rectangle { background:@linear-gradient(180deg, #0a102331 0%, #0b1026bd 100%); }
+        stage := Rectangle {
+            width:composer.width; x:composer.x;
+            y: root.space;
+            height:composer.y - self.y * 2;
+            if root.mode == 0 : Rectangle {
+                width:100%; height:clamp(root.height * 0.28,164px,199px);
+                Star { width:46px; height:46px; y:0; colorize:#e4eeff; }
+                Label { width:100%; height:100px; y:(parent.height - 100px) / 2 + 8px; color:#eff2ff;
+                    font-family:"Georgia"; text:"Astralan"; horizontal-alignment:center;
+                    font-size:clamp(root.height * 0.10,56px,72px); letter-spacing:2px; }
+                Label { width:100%; height:24px; y:parent.height - 24px; color:#eff2ff;
+                    text:"星澜　·　今天想从哪里开始？"; font-size:16px; horizontal-alignment:center; letter-spacing:1px; }
+            }
+            if root.mode > 0 : Rectangle {
+                border-radius:18px; background:#111829f2; border-color:#46526e; border-width:1px; clip:true;
+                if root.mode == 1 : ListView {
+                    width:100%; height:100%;
+                    viewport-y <=> root.scroll-y;
+                    scrolled => {root.record(-self.viewport-y / 1px);}
+                    for line in root.history : Rectangle {
+                        height:62px;
+                        Label { x:22px; width:parent.width - 44px; text:line; overflow:elide; color:#dbe2f3; }
+                        Rectangle { height:1px; y:61px; background:#293147; }
+                    }
+                }
+                if root.mode == 4 : ScrollView {
+                    width:100%; height:100%;
+                    VerticalLayout {
+                        padding:26px;
+                        Label {text:root.transcript; wrap:word-wrap; font-size:16px; color:#eff2ff; vertical-alignment:top;}
+                    }
+                }
+                if root.mode == 2 || root.mode == 3 : ScrollView {
+                    width:100%; height:100%;
+                    VerticalLayout {
+                        padding:26px; spacing:9px;
+                        Label { text:"你"; color:#adbeff; font-size:13px; height:20px; }
+                        Label { text:root.question; overflow:elide; height:33px; font-size:16px; color:#eff2ff; }
+                        Label { text:"星澜　·　示例回复"; color:#adbeff; font-size:13px; height:22px; }
+                        Label { text:root.answer; wrap:word-wrap; font-size:16px; color:#eff2ff; vertical-alignment:top; }
+                    }
+                }
+            }
+        }
+        composer := Rectangle {
+            width:min(820px,parent.width - (clamp(root.width * 0.06,40px,84px)));
+            height:120px; y:parent.height - (clamp(root.height * 0.13 + 117px,190px,210px));
+            border-radius:18px; border-color:#46526e; border-width:1px; background:#181f31;
+            Label { x:20px; y:16px; height:33px; font-size:16px; color:#aab5cd;
+                visible:draft.text == ""; text:"写下你的想法，或接着上次的话题…"; }
+            draft := TextInput {
+                x:20px; y:16px; width:parent.width - 40px; height:33px;
+                text <=> root.input; read-only:root.busy; vertical-alignment:center; single-line:true; font-size:16px; color:#eff2ff;
+                accepted => {root.send();}
+            }
+            Label { x:20px; y:68px; height:38px; width:parent.width - 90px; overflow:elide; font-size:13px; text:root.status; color:#bbc6ee; }
+            Rectangle {
+                x:parent.width - 58px; y:68px; width:38px; height:38px; border-radius:19px;
+                background:button.has-hover ? #cedaff : #afc3ff;
+                Label { width:100%; height:100%; text:root.busy ? "…" : root.running ? "■" : "↑"; font-size:23px; horizontal-alignment:center; color:#18213c; }
+                button := TouchArea { mouse-cursor:pointer; clicked => {root.send();} }
+            }
+        }
+        Label { x:composer.x; y:composer.y + 133px; height:17px; font-size:12px; text:root.save-error ? "偏好保存失败，请检查文件或目录权限" : "发送至本机 · 会话保存在 chats 目录"; }
+        Label { x:composer.x; width:composer.width; horizontal-alignment:right; y:composer.y + 133px; height:17px; font-size:12px; text:"Enter 发送"; }
+        Label { width:100%; y:parent.height - 32px; height:17px; font-size:11px; color:#a1afcb;
+            text:"N90　 /　 NASA, ESA and the Hubble Heritage Team (STScI/AURA)-ESA/Hubble Collaboration";
+            font-family:"Segoe UI"; horizontal-alignment:center; overflow:elide; }
+    }
+
+    if root.options : Rectangle {
+        x:parent.width - 380px; y:56px; width:355px; height:293px;
+        border-radius:14px; background:#1c2235; border-width:1px; border-color:#47536e;
+        TouchArea {}
+        Label {x:22px; y:15px; height:28px; text:"偏好设置"; color:#eff2ff;}
+        Label {x:289px; y:15px; height:28px; text:"完成"; color:#b6c5ff;
+            TouchArea {mouse-cursor:pointer; clicked => {root.options=false;} }
+        }
+        Label {x:22px; y:56px; height:32px; text:"星空背景";}
+        CheckBox { x:308px; y:60px; checked <=> root.use-photo; toggled => {root.save();} }
+        Label {x:22px; y:100px; height:32px; text:"记住长会话阅读位置";}
+        CheckBox { x:308px; y:104px; checked <=> root.remember; toggled => {root.save();} }
+        Label {x:22px; y:144px; height:32px; text:"本机模型端口";}
+        SpinBox {x:204px; y:144px; width:130px; minimum:1; maximum:65535; value <=> root.port; enabled: !root.busy; edited(v) => {root.port = v;root.save();}}
+        Label {x:22px; y:180px; width:210px; height:58px; wrap:word-wrap; font-size:12px; text:root.check-result;}
+        Button {x:234px; y:192px; width:100px; text:"检测连接"; enabled:!root.busy; clicked => {root.ask(2,"");}}
+        Label {x:22px; y:236px; height:46px; width:312px; font-size:12px; wrap:word-wrap;
+            text:"连接 127.0.0.1 的单模型 /v1 服务。切换端口后开启新会话。";}
+    }
+}
