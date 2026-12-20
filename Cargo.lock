@@ -141,6 +141,7 @@ dependencies = [
  "tokio",
  "tokio-stream",
  "tokio-util",
+ "tower",
  "unicode-width",
  "uuid",
 ]

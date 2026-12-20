@@ -73,6 +73,10 @@ pub struct PluginManifest {
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub context_hint: Option<String>,
 	#[serde(default)]
+	pub scope: crate::extensions::Scope,
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub page: Option<String>,
+	#[serde(default)]
 	pub mcp_servers: Vec<String>,
 }
 
@@ -121,7 +125,15 @@ struct HttpSession {
 }
 
 impl McpTools {
-	pub async fn load(home: &Path) -> Result<Self, AgentError> {
+	pub async fn load(home: &Path) -> Result<Self, AgentError> { Self::discover(home, None).await }
+
+	// 只启动用户为本次会话选中的服务，其他服务连握手也不发。
+	pub async fn load_named(home: &Path, name: &str) -> Result<Self, AgentError> {
+		Self::discover(home, Some(name)).await
+	}
+
+	async fn discover(home: &Path, selected: Option<&str>) -> Result<Self, AgentError> {
+		if let Err(error) = check_mcp_root(home) { return Err(error); }
 		let root = home.join("mcp-servers");
 		let entries = match std::fs::read_dir(root) { Ok(entries) => entries, Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Self { servers: Vec::new(), tools: Vec::new(), routes: std::collections::HashMap::new(), http_annotations: std::collections::HashMap::new(), sessions: std::collections::HashMap::new() }), Err(error) => return Err(AgentError::Io(error.to_string())) };
 		let mut servers = Vec::new();
@@ -139,7 +151,7 @@ impl McpTools {
 			let mut server: McpServerConfig = match serde_json::from_slice(&bytes) { Ok(server) => server, Err(_) => { eprintln!("MCP server configuration ignored: {}", entry.file_name().to_string_lossy()); continue; } };
 		let expected_directory = match server_directory(home, &server.name) { Ok(path) => path, Err(_) => { eprintln!("MCP server configuration has an invalid name: {}", entry.file_name().to_string_lossy()); continue; } };
 		if directory != expected_directory { eprintln!("MCP server directory does not match its configured name: {}", entry.file_name().to_string_lossy()); continue; }
-			if !server.enabled { continue; }
+			if !server.enabled || selected.is_some_and(|name| name != server.name) { continue; }
 			if let Some(plugin) = server.source_plugin.as_deref() {
 				let plugin_path = match plugin_directory(home, plugin) { Ok(path) => path, Err(_) => { eprintln!("MCP server has an invalid plugin association: {}", server.name); continue; } };
 				if !plugin_enabled(&plugin_path) || !declared_server(home, plugin, &server.name) { eprintln!("MCP server disabled or no longer declared: {}", server.name); continue; }
@@ -659,7 +671,8 @@ pub(crate) fn parse_manifest(raw: &[u8]) -> Result<PluginManifest, AgentError> {
 	let version = match value.get("version").and_then(serde_json::Value::as_str) { Some(version) => version, None => "0.0.0" };
 	let description = match value.get("description").and_then(serde_json::Value::as_str) { Some(description) => description, None => "" };
 	let context_hint = match crate::extensions::parse_hint(&value) { Ok(hint) => hint, Err(error) => return Err(error) };
-	Ok(PluginManifest { name: name.into(), version: version.into(), description: description.into(), context_hint, skills: Vec::new(), mcp_servers: Vec::new() })
+	let (scope, page) = match crate::extensions::metadata(&value) { Ok(fields) => fields, Err(error) => return Err(error) };
+	Ok(PluginManifest { name: name.into(), version: version.into(), description: description.into(), context_hint, scope, page, skills: Vec::new(), mcp_servers: Vec::new() })
 }
 
 pub fn set_plugin_enabled(home: &Path, name: &str, enabled: bool) -> Result<(), AgentError> {
@@ -732,11 +745,22 @@ pub fn list_plugins(home: &Path) -> Result<Vec<InstalledPlugin>, AgentError> {
 		}
 		skills.sort();
 		let mcp_servers = servers.iter().filter(|server| server.source_plugin.as_deref() == Some(name) && declared_server(home, name, &server.name)).map(|server| server.name.clone()).collect();
-		let (context_hint, warnings) = match installed_manifest(&entry.path()) { Ok(manifest) => (manifest.context_hint, Vec::new()), Err(error) => (None, vec![error.to_string()]) };
-		plugins.push(InstalledPlugin { manifest: PluginManifest { name: name.into(), version: version.into(), description: description.into(), context_hint, skills, mcp_servers }, release_channel: crate::extensions::release_channel(version), enabled: plugin_enabled(&entry.path()), directory: entry.path(), warnings });
+		let (context_hint, scope, page, warnings) = match installed_manifest(&entry.path()) {
+			Ok(manifest) => (manifest.context_hint, manifest.scope, manifest.page, Vec::new()),
+			Err(error) => (None, crate::extensions::Scope::Global, None, vec![error.to_string()]),
+		};
+		plugins.push(InstalledPlugin { manifest: PluginManifest { name: name.into(), version: version.into(), description: description.into(), context_hint, scope, page, skills, mcp_servers }, release_channel: crate::extensions::release_channel(version), enabled: plugin_enabled(&entry.path()), directory: entry.path(), warnings });
 	}
 	plugins.sort_by(|left, right| left.manifest.name.cmp(&right.manifest.name));
 	Ok(plugins)
+}
+
+pub fn check_mcp_root(home: &Path) -> Result<(), AgentError> {
+	match std::fs::symlink_metadata(home.join("mcp-servers")) {
+		Ok(meta) if meta.is_dir() && !is_link_or_reparse(&meta) => Ok(()),
+		Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+		_ => Err(AgentError::InvalidInput("MCP 根目录无效或为链接".into())),
+	}
 }
 
 pub fn list_mcp_servers(home: &Path) -> Result<Vec<McpServerConfig>, AgentError> {
@@ -776,7 +800,7 @@ pub fn set_mcp_server_enabled(home: &Path, name: &str, enabled: bool) -> Result<
 	atomic_write(&path, &output)
 }
 
-fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), AgentError> {
+pub(crate) fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), AgentError> {
 	let temp = path.with_extension(format!("{}.tmp", uuid::Uuid::new_v4()));
 	if let Err(error) = std::fs::write(&temp, bytes) { return Err(AgentError::Io(error.to_string())); }
 	if let Err(error) = std::fs::rename(&temp, path) { let _ = std::fs::remove_file(&temp); return Err(AgentError::Io(error.to_string())); }
@@ -828,7 +852,7 @@ pub fn install_plugin(home: &Path, source: &Path) -> Result<InstalledPlugin, Age
 		Err(error) => warnings.push(format!("技能目录读取失败：{error}")),
 	}
 	skills.sort();
-	let manifest = PluginManifest { name: name.into(), version: version.into(), description: description.into(), context_hint: parsed.context_hint, skills, mcp_servers: imported_servers.iter().map(|server| server.name.clone()).collect() };
+	let manifest = PluginManifest { name: name.into(), version: version.into(), description: description.into(), context_hint: parsed.context_hint, scope: parsed.scope, page: parsed.page, skills, mcp_servers: imported_servers.iter().map(|server| server.name.clone()).collect() };
 	Ok(InstalledPlugin { manifest, release_channel: crate::extensions::release_channel(version), enabled: false, directory: destination, warnings })
 }
 
@@ -1067,11 +1091,16 @@ pub fn import_plugin_servers(home: &Path, plugin: &str, directory: &Path) -> Res
 
 pub fn import_mcp_config(home: &Path, source: &Path) -> Result<Vec<McpServerConfig>, AgentError> {
 	let raw = match std::fs::read(source) { Ok(raw) => raw, Err(error) => return Err(AgentError::Io(error.to_string())) };
+	import_mcp_document(home, source, &raw)
+}
+
+pub fn import_mcp_document(home: &Path, source: &Path, raw: &[u8]) -> Result<Vec<McpServerConfig>, AgentError> {
+	if let Err(error) = check_mcp_root(home) { return Err(error); }
 	if raw.len() > 256 * 1024 { return Err(AgentError::LimitExceeded("MCP 配置超过256KiB".into())); }
-	let value: serde_json::Value = match serde_json::from_slice(&raw) {
+	let value: serde_json::Value = match serde_json::from_slice(raw) {
 		Ok(value) => value,
 		Err(_) => {
-			let text = match std::str::from_utf8(&raw) { Ok(text) => text, Err(_) => return Err(AgentError::InvalidInput("MCP 配置须为 UTF-8 JSON 或 YAML".into())) };
+			let text = match std::str::from_utf8(raw) { Ok(text) => text, Err(_) => return Err(AgentError::InvalidInput("MCP 配置须为 UTF-8 JSON 或 YAML".into())) };
 			let yaml: serde_yaml_ng::Value = match serde_yaml_ng::from_str(text) { Ok(value) => value, Err(_) => return Err(AgentError::InvalidInput("MCP 配置不是有效 JSON/YAML".into())) };
 			match serde_json::to_value(yaml) { Ok(value) => value, Err(error) => return Err(AgentError::InvalidInput(format!("MCP YAML 无法转换为 JSON：{error}"))) }
 		}

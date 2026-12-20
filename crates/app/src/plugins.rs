@@ -19,22 +19,31 @@ pub enum PluginAction {
 pub enum McpAction { List, Add { source: std::path::PathBuf }, Enable { name: String }, Disable { name: String } }
 
 // ND-Astralan：个人模式复用安装与启停流程，入口限定为本地静态提示包。
-pub fn run_personal( home: &std::path::Path, action: &PluginAction ) -> Result< serde_json::Value, AgentError > {
+pub fn run_personal( home: &std::path::Path, profile: &std::path::Path, action: &PluginAction ) -> Result< serde_json::Value, AgentError > {
 	use hermes_runtime::extensions::{ check_installed, check_package, check_root };
 	if let Err( error ) = check_root( home ) { return Err( error ); }
 	match action {
 		PluginAction::Install { source } => {
 			let path = std::path::Path::new( source );
 			if let Err( error ) = check_package( path, false ) { return Err( error ); }
-			return match hermes_runtime::install_plugin( home, path ) {
+			let raw = match std::fs::read( path.join( "plugin.json" ) ) { Ok( raw ) => raw, Err( error ) => return Err( AgentError::Io( error.to_string() ) ) };
+			return match hermes_runtime::extensions::install_document( home, &raw ) {
 				Ok( plugin ) => Ok( json!( { "installed": plugin, "enabled": false } ) ),
 				Err( error ) => Err( error ),
 			};
 		},
-		PluginAction::Enable { name } | PluginAction::Remove { name } => {
+		PluginAction::List => return match hermes_runtime::extensions::list_for( home, profile ) {
+			Ok( items ) => Ok( json!( { "plugins": items } ) ), Err( error ) => Err( error ),
+		},
+		PluginAction::Enable { name } | PluginAction::Disable { name } => {
+			let enabled = matches!( action, PluginAction::Enable { .. } );
+			return match hermes_runtime::extensions::set_enabled_for( home, profile, name, enabled ) {
+				Ok( () ) => Ok( json!( { "name": name, "enabled": enabled } ) ), Err( error ) => Err( error ),
+			};
+		},
+		PluginAction::Remove { name } => {
 			if let Err( error ) = check_installed( home, name ) { return Err( error ); }
 		},
-		_ => {},
 	}
 	run( home, action )
 }
@@ -62,6 +71,7 @@ fn server_summary(server: &hermes_runtime::McpServerConfig) -> serde_json::Value
 }
 
 pub fn run_mcp(home: &std::path::Path, action: &McpAction) -> Result<serde_json::Value, AgentError> {
+	if let Err( error ) = hermes_runtime::check_mcp_root( home ) { return Err( error ); }
 	match action {
 		McpAction::List => match hermes_runtime::list_mcp_servers(home) {
 			Ok(servers) => {

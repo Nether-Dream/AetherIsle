@@ -132,19 +132,19 @@ const personalUI = ( () => {
 		} catch( error ) { if( version === generation ) { libraryNotice( error.message ); } }
 	}
 	function library() {
-		const dialog = el( "library" );
+		if( !management.show( "library" ) ) { return; }
 		libraryNotice( "" );
-		if( !dialog.open ) { dialog.showModal(); }
 		libraryList();
 		el( "library-query" ).focus();
 	}
 	async function refresh() {
 		await refreshSessions();
-		if( el( "library" ).open ) { await libraryList(); }
+		if( !el( "library" ).hidden ) { await libraryList(); }
 	}
 	function closeLists() {
 		hideMenu();
-		for( const dialog of [ el( "session-action" ), el( "library" ), elements.sessionsDialog ] ) { if( dialog.open ) { dialog.close(); } }
+		management.leave();
+		for( const dialog of [ el( "session-action" ), elements.sessionsDialog ] ) { if( dialog.open ) { dialog.close(); } }
 	}
 	async function go( id ) {
 		closeLists();
@@ -233,7 +233,7 @@ const personalUI = ( () => {
 				await post( url( "archive" ), { archived: op === "归档" } );
 				await refresh();
 			} catch( error ) {
-				if( el( "library" ).open ) { libraryNotice( error.message ); } else { showError( error ); }
+				if( !el( "library" ).hidden ) { libraryNotice( error.message ); } else { showError( error ); }
 			} finally { working = false; counts(); }
 			return;
 		}
@@ -405,8 +405,9 @@ const personalUI = ( () => {
 		const dialog = el( "session-action" );
 		dialog.querySelector( ".close-dialog" ).onclick = () => { if( !working || controller ) { controller?.abort(); dialog.close(); } };
 		dialog.oncancel = e => { if( working && !controller ) { e.preventDefault(); } else { controller?.abort(); } };
-		el( "library-close" ).onclick = () => el( "library" ).close();
-		el( "library" ).onclose = hideMenu;
+		el( "library-refresh" ).onclick = async () => {
+			try { await refresh(); } catch( error ) { libraryNotice( error.message ); }
+		};
 		el( "library-scope" ).onchange = libraryList;
 		let timer;
 		el( "library-query" ).oninput = () => {
@@ -422,5 +423,5 @@ const personalUI = ( () => {
 			event.target.value = "";
 		};
 	}
-	return { init, heading, identity, editIdentity, readIdentity, row, library, hideUsage, branch };
+	return { init, heading, identity, editIdentity, readIdentity, row, library, hideMenu, hideUsage, branch };
 } )();

@@ -67,9 +67,13 @@ impl Engine {
 	pub async fn notifications( &self, session: SessionId ) -> Result< Vec< serde_json::Value >, AgentError > { match &self.tools { Some( tools ) => tools.notifications( session ).await, None => Ok( Vec::new() ) } }
 	pub fn tool_specifications( &self ) -> Vec< crate::ToolSpec > { match &self.tools { Some( tools ) => tools.specifications(), None => Vec::new() } }
 
+	pub fn session_tools( &self, session: SessionId ) -> Vec< crate::ToolSpec > { match &self.tools { Some( tools ) => tools.specifications_for( session ), None => Vec::new() } }
+
+	pub fn with_tools( mut self, tools: Arc< dyn ToolExecutor > ) -> Self { self.tools = Some( tools ); self }
+
 	pub async fn execute_tool( &self, session: SessionId, call: &ToolCall, cancel: &CancellationToken ) -> Result< ToolOutput, AgentError > {
 		let _guard = match self.sessions.enter( session, false ) { Ok( guard ) => guard, Err( error ) => return Err( error ) };
-		if !self.tool_specifications().iter().any( |specification| specification.name == call.name ) { return Err( AgentError::NotFound( "工具未启用".into() ) ); }
+		if !self.session_tools( session ).iter().any( |specification| specification.name == call.name ) { return Err( AgentError::NotFound( "工具未启用".into() ) ); }
 		if let Err( error ) = self.store.load_messages( session ).await { return Err( error ); }
 		if let Err( error ) = self.sessions.touch( session ) { return Err( error ); }
 		match &self.tools { Some( tools ) => tools.execute( session, call, cancel ).await, None => Err( AgentError::NotFound( "工具未启用".into() ) ) }
@@ -80,7 +84,7 @@ impl Engine {
 		let messages = match self.store.load_messages( session ).await { Ok( messages ) => messages, Err( error ) => return Err( error ) };
 		let ( prefix, _ ) = match model.context_prefix( session, &messages, &CancellationToken::new() ).await { Ok( prefix ) => prefix, Err( error ) => return Err( error ) };
 		let mut request = prefix.clone(); request.extend_from_slice( &messages );
-		let tools = self.tool_specifications();
+		let tools = self.session_tools( session );
 		let raw_estimate = match crate::compression::estimate_request( &request, &tools ) { Ok( count ) => count, Err( error ) => return Err( error ) };
 		let ( checkpoint, budget, threshold ) = match &model.compression {
 			Some( compression ) => {
@@ -98,7 +102,7 @@ impl Engine {
 		let Some( compression ) = &model.compression else { return Err( AgentError::InvalidInput( "当前配置未启用上下文压缩".into() ) ); };
 		let messages = match self.store.load_messages( session ).await { Ok( messages ) => messages, Err( error ) => return Err( error ) };
 		let ( prefix, _ ) = match model.context_prefix( session, &messages, cancel ).await { Ok( prefix ) => prefix, Err( error ) => return Err( error ) };
-		let view = match compression.compact( session, &messages, &prefix, &self.tool_specifications(), cancel ).await { Ok( view ) => view, Err( error ) => return Err( error ) };
+		let view = match compression.compact( session, &messages, &prefix, &self.session_tools( session ), cancel ).await { Ok( view ) => view, Err( error ) => return Err( error ) };
 		let checkpoint = match compression.store.load_checkpoint( session ).await { Ok( checkpoint ) => checkpoint, Err( error ) => return Err( error ) };
 		Ok( serde_json::json!( { "checkpoint": checkpoint, "retained_messages": messages.len(), "request_messages": view.len() } ) )
 	}
@@ -208,7 +212,7 @@ impl Engine {
 
 	#[ allow( clippy::too_many_arguments ) ]
 	async fn run_active( &self, model: &EngineModel, session: SessionId, turn: TurnId, messages: &mut Vec< Message >, events: &mpsc::Sender< AgentEvent >, cancel: &CancellationToken ) -> Result< TurnOutcome, AgentError > {
-		let specs = self.tool_specifications();
+		let specs = self.session_tools( session );
 		let mut calls_seen: HashSet< String > = messages.iter().flat_map( |message| {
 			match message {
 				Message::Assistant { tool_calls, .. } | Message::AssistantRich { tool_calls, .. } => tool_calls.iter().map( |call| call.id.clone() ).collect::< Vec< _ > >(),

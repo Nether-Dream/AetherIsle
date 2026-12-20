@@ -32,9 +32,10 @@ async function startPage( override = {}, handler = () => {} ) {
 	const calls = [];
 	const fetch = async ( url, opts ) => {
 		calls.push( url );
-		const result = handler( url, opts.body && JSON.parse( opts.body ) );
+		const result = handler( url, opts.body && JSON.parse( opts.body ), opts.headers );
 		if( result ) { return result; }
 		if( url === "/api/status" ) { return json( { profile: "星澜", workspace: "D:/AiWS", personal: { ...info, ...override } } ); }
+		if( url.startsWith( "/api/personal/integrations" ) ) { return json( { plugins: [], servers: [] } ); }
 		if( url === "/api/sessions" ) { return json( { sessions: [ { id: "test", title: "留在本机", updated_at: 12 } ] } ); }
 		if( url.endsWith( "/select" ) ) { return json( { messages: [ { role: "user", content: "内容" } ] } ); }
 		if( url.endsWith( "/usage" ) ) { return json( { requests_with_usage: 1, usage: { input_tokens: 30, output_tokens: 4 } } ); }
@@ -45,6 +46,7 @@ async function startPage( override = {}, handler = () => {} ) {
 		JSON, Intl, Date, URL, setTimeout, clearTimeout, history: { replaceState() {} }, location: { hash: "", pathname: "/", search: "" } } );
 	vm.runInContext( load( "model-picker.js" ), ctx );
 	vm.runInContext( load( "personal-ui.js" ), ctx );
+	vm.runInContext( load( "management.js" ), ctx );
 	const result = vm.runInContext( load( "app.js" ).split( "\nstart();" )[0] + "\n({ start, selectSession, state, elements });", ctx );
 	await result.start();
 	assert.equal( result.state.ready, true, result.elements.notice.textContent );
@@ -151,9 +153,9 @@ test( "离线管理可从空白页进入，操作另一行不会切换会话或�
 		if( url === "/api/sessions/b/archive" ) { archived = body.archived ? [ "b" ] : []; return json( {} ); }
 	} );
 	elements.manage.click();
-	assert.equal( id( "library" ).open, true );
+	assert.equal( id( "library" ).hidden, false );
 	assert.equal( id( "library-list" ).childElementCount, 2 );
-	id( "library-close" ).click();
+	id( "return-chat" ).click();
 	await selectSession( "test" );
 	await tick();
 	id( "session-usage" ).click();
@@ -185,4 +187,91 @@ test( "默认档案没有预设名字，保存本地称呼不会自动开启共�
 	assert.equal( preferences.identity.share_names, false );
 	assert.equal( document.querySelector( ".welcome h1" ).textContent, "星澜" );
 	assert.match( document.querySelector( ".user .message-heading" ).textContent, /梦/ );
+} );
+
+test( "设置是独立页面，模型只有一份表单，切换页面清空密钥并保留聊天位置和草稿", async () => {
+	const { id, document, elements } = await startPage();
+	elements.scroll.scrollTop = 417;
+	elements.prompt.value = "仍未发出的内容";
+	id( "personal-settings" ).click();
+	assert.equal( document.querySelector( ".shell" ).hidden, true );
+	assert.equal( id( "preferences" ).hidden, false );
+	assert.equal( id( "preferences" ).closest( "dialog" ), null );
+	assert.ok( !id( "personal-nav" ).contains( id( "model-library" ) ) );
+	assert.ok( id( "model-picker" ).contains( id( "probe-model" ) ) );
+	await id( "model-library" ).onclick();
+	assert.equal( id( "model-picker" ).hidden, false );
+	assert.equal( id( "preferences" ).hidden, true );
+	id( "service-key" ).value = "sample";
+	id( "nav-plugins" ).click();
+	assert.equal( id( "service-key" ).value, "" );
+	elements.scroll.scrollTop = 0;
+	id( "return-chat" ).click();
+	assert.equal( elements.scroll.scrollTop, 417 );
+	assert.equal( elements.prompt.value, "仍未发出的内容" );
+	assert.equal( document.querySelector( ".shell" ).hidden, false );
+} );
+
+test( "便携请求绑定档案，未发送附件阻止直接切换", async () => {
+	const posts = [];
+	const { id, state, elements } = await startPage( { agent_id: "first" }, ( url, body, headers ) => {
+		if( url !== "/api/status" ) { assert.equal( headers["x-aiws-profile"], "first" ); }
+		if( url === "/api/personal/profiles" ) {
+			if( body ) { posts.push( body ); }
+			return json( { current: "first", profiles: [ { name: "甲", id: "first" }, { name: "乙", id: "second" } ] } );
+		}
+	} );
+	state.attachments = [ { name: "笔记" } ];
+	id( "personal-settings" ).click();
+	id( "manage-profiles" ).click();
+	await tick();
+	id( "profile-list" ).querySelector( "button" ).click();
+	assert.ok( id( "profile-list" ).querySelector( ".discard-drafts" ) );
+	assert.deepEqual( posts, [] );
+	id( "return-chat" ).click();
+	assert.equal( state.attachments[0].name, "笔记" );
+	assert.equal( elements.prompt.value, "" );
+} );
+
+test( "插件只在启用后注册独立页面，插件文字不会作为 HTML 渲染", async () => {
+	let enabled = false;
+	const { id } = await startPage( {}, ( url, body ) => {
+		if( url !== "/api/personal/integrations" ) { return; }
+		if( body ) { enabled = body.enabled; return json( { revision: "updated" } ); }
+		return json( { servers: [], plugins: [ { enabled, channel: "development",
+			manifest: { name: "star", scope: "profile", page: "便签", context_hint: "<b>星空</b>" } } ] } );
+	} );
+	id( "personal-settings" ).click();
+	id( "nav-plugins" ).click();
+	await tick();
+	assert.equal( id( "extension-pages" ).childElementCount, 0 );
+	await id( "plugin-list" ).querySelector( "button" ).onclick();
+	assert.ok( enabled );
+	id( "extension-pages" ).querySelector( "button" ).click();
+	assert.equal( id( "extension" ).hidden, false );
+	assert.match( id( "extension" ).textContent, /<b>星空<\/b>/ );
+	assert.equal( id( "extension" ).querySelector( "b" ), null );
+} );
+
+test( "接入新会话需明确选择，创建会话不会发送草稿", async () => {
+	const mutations = [];
+	const { id, elements, state } = await startPage( {}, ( url, body ) => {
+		if( body ) { mutations.push( [ url, body ] ); }
+		if( url === "/api/sessions" && body ) { return json( { id: "test", title: "工具测试" } ); }
+		if( url.startsWith( "/api/personal/integrations" ) ) {
+			if( body ) { return json( { revision: "new" } ); }
+			return json( { plugins: [], servers: [ { name: "demo", enabled: true, transport: "stdio", tools: url.includes( "session=" ) ? [ "echo" ] : null } ] } );
+		}
+	} );
+	elements.prompt.value = "只是草稿";
+	id( "session-tools" ).click();
+	await tick();
+	id( "server-list" ).querySelector( "button" ).click();
+	assert.equal( mutations.length, 0 );
+	await id( "server-list" ).querySelector( ".trust button" ).onclick();
+	assert.equal( state.selected, "test" );
+	assert.equal( mutations.length, 2 );
+	assert.deepEqual( mutations[1][1], { action: "connect", name: "demo", session: "test" } );
+	assert.equal( id( "session-tools" ).textContent, "工具 · 1" );
+	assert.equal( elements.prompt.value, "只是草稿" );
 } );

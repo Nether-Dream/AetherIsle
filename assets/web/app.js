@@ -9,6 +9,7 @@ const personal = document.documentElement.dataset.mode === "personal";
 let ctrlEnter = false;
 let modelSelected = !personal;
 let modelRevision = null;
+let currentProfileId = null;
 let desktop = false;
 let assistantName = personal ? "" : "Hermes";
 const byId = ( id ) => document.getElementById( id );
@@ -54,7 +55,7 @@ function controls() {
 }
 
 async function api( path, options = {} ) {
-	const response = await fetch( path, { ...options, headers: { "Content-Type": "application/json", ...options.headers }, credentials: "same-origin" } );
+	const response = await fetch( path, { ...options, headers: { "Content-Type": "application/json", ...( currentProfileId ? { "x-aiws-profile": currentProfileId } : {} ), ...options.headers }, credentials: "same-origin" } );
 	if( !response.ok ) {
 		let message = "请求失败（" + response.status + "）";
 		const contentType = response.headers.get( "content-type" ) || "";
@@ -231,6 +232,7 @@ async function selectSession( id, fromManagement = false ) {
 		const body = await response.json();
 		if( personal ) { switchDraft( id ); }
 		state.selected = id;
+		if( personal ) { management.toolsLabel( body.tool_count ); }
 		state.remoteRunning = body.running;
 		const session = state.sessions.find( ( item ) => item.id === id );
 		elements.title.textContent = session ? session.title : "会话";
@@ -253,6 +255,7 @@ async function createSession( title ) {
 	await refreshSessions();
 	if( personal && !state.selected ) { draftBySession.delete( null ); draftAttachments.delete( null ); }
 	state.selected = session.id;
+	if( personal ) { management.toolsLabel(); }
 	state.remoteRunning = false;
 	elements.title.textContent = session.title;
 	history.replaceState( null, "", "#" + session.id );
@@ -637,6 +640,7 @@ elements.newButton.addEventListener( "click", () => {
 		// 用户可以先写草稿或试选模型，首次真正发送再建立会话。
 		switchDraft( null );
 		state.selected = null;
+		management.toolsLabel();
 		elements.title.textContent = "新会话";
 		history.replaceState( null, "", location.pathname + location.search );
 		renderMessages( [] );
@@ -678,6 +682,7 @@ for( const button of document.querySelectorAll( "[data-prompt]" ) ) {
 	} );
 }
 document.addEventListener( "keydown", ( event ) => {
+	if( personal && !byId( "management" ).hidden ) { return; }
 	const target = event.target;
 	if( event.key.toLowerCase() === "n" && !event.ctrlKey && !event.metaKey && !event.altKey && target instanceof HTMLElement && ![ "INPUT", "TEXTAREA", "SELECT" ].includes( target.tagName ) && !document.querySelector( "dialog[open]" ) && !elements.newButton.disabled ) {
 		event.preventDefault();
@@ -776,7 +781,7 @@ function personalPage() {
 	// 搜索只过滤导航列表，不会离开正在阅读的消息。Esc 清除过滤并回到草稿。
 	elements.search.placeholder = "搜索会话    Ctrl + K";
 	document.addEventListener( "keydown", event => {
-		if( event.isComposing ) { return; }
+		if( event.isComposing || !byId( "management" ).hidden ) { return; }
 		if( event.key === "Escape" && ( event.target === elements.search || event.target === elements.mobileSearch ) ) {
 			event.preventDefault();
 			elements.search.value = elements.mobileSearch.value = "";
@@ -796,6 +801,8 @@ function personalPage() {
 	const nav = byId( "personal-nav" );
 	nav.hidden = false;
 	nav.prepend( elements.manage );
+	elements.manage.removeAttribute( "aria-haspopup" );
+	byId( "personal-settings" ).removeAttribute( "aria-haspopup" );
 	nav.append( byId( "personal-settings" ) );
 	for( const icon of nav.querySelectorAll( "svg" ) ) { icon.removeAttribute( "hidden" ); }
 	find( ".topbar-actions" ).hidden = true;
@@ -826,7 +833,7 @@ function connectionSettings( status ) {
 	const info = status.personal;
 	const pill = document.querySelector( ".model-pill" );
 	const dot = document.querySelector( ".model-dot" );
-	const configure = byId( "choose-model" );
+	management.init( status );
 	pill.setAttribute( "role", "button" );
 	pill.setAttribute( "aria-haspopup", "dialog" );
 	pill.tabIndex = 0;
@@ -834,7 +841,6 @@ function connectionSettings( status ) {
 	pill.onkeydown = ( event ) => {
 		if( event.key === "Enter" || event.key === " " ) { event.preventDefault(); pill.click(); }
 	};
-	const dialog = byId( "preferences" );
 	const probe = byId( "probe-model" );
 	const result = byId( "probe-result" );
 	const apply = ( next ) => {
@@ -858,7 +864,6 @@ function connectionSettings( status ) {
 		byId( "saved-model" ).textContent = label || "尚未配置模型";
 		byId( "saved-model" ).title = id;
 		byId( "saved-url" ).textContent = info.problem || info.endpoint || "可以先浏览会话，发送前再选择模型。";
-		configure.textContent = "管理模型与服务商";
 		probe.hidden = !info.local_url || Boolean( info.services?.[0]?.needs_key );
 		result.textContent = "";
 		dot.dataset.probe = info.problem ? "warning" : "";
@@ -873,7 +878,7 @@ function connectionSettings( status ) {
 		Object.assign( info, next );
 		displayModel();
 	}
-	configure.onclick = byId( "model-library" ).onclick = () => openModelPicker( info, changed );
+	byId( "model-library" ).onclick = () => openModelPicker( info, changed );
 	probe.onclick = async () => {
 		probe.disabled = true;
 		const revision = modelRevision;
@@ -889,15 +894,15 @@ function connectionSettings( status ) {
 	};
 	const settings = byId( "personal-settings" );
 	settings.hidden = false;
-	settings.onclick = () => {
+	settings.onclick = byId( "nav-preferences" ).onclick = () => {
+		if( !management.show( "preferences" ) ) { return; }
 		personalUI.editIdentity();
 		byId( "sky" ).checked = !info.preferences.plain;
 		byId( "ctrl-enter" ).checked = ctrlEnter;
 		if( !probe.disabled ) { result.textContent = ""; }
 		byId( "preferences-result" ).textContent = "";
-		dialog.showModal();
+		byId( "identity-settings" ).open = true;
 	};
-	byId( "dismiss-preferences" ).onclick = () => dialog.close();
 	byId( "preferences-form" ).onsubmit = async ( event ) => {
 		event.preventDefault();
 		const next = { plain: !byId( "sky" ).checked, ctrl_enter: byId( "ctrl-enter" ).checked, identity: personalUI.readIdentity() };
@@ -906,7 +911,7 @@ function connectionSettings( status ) {
 			const response = await api( "/api/personal/preferences", { method: "POST", headers: modelRevision ? { "x-aiws-revision": modelRevision } : {}, body: JSON.stringify( next ) } );
 			info.revision = modelRevision = response.headers.get( "x-aiws-revision" ) || null;
 			apply( next );
-			dialog.close();
+			byId( "preferences-result" ).textContent = "已保存到当前档案";
 		} catch( error ) { byId( "preferences-result" ).textContent = error.message; }
 		finally { byId( "save-preferences" ).disabled = false; }
 	};
@@ -961,6 +966,7 @@ async function start() {
 		byId( "workspace-path" ).title = status.workspace;
 		if( personal ) {
 			if( status.personal ) {
+				currentProfileId = status.personal.agent_id || null;
 				connectionSettings( status );
 				desktop = Boolean( status.personal.desktop && window.ipc );
 			}

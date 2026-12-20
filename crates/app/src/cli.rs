@@ -153,6 +153,8 @@ struct ImportConfigArgs {
 
 #[ derive( Args, Default ) ]
 struct ChatArgs {
+	#[ arg( long, help = "个人模式，接入已启用的 MCP 服务器，仅本次会话有效。可重复指定" ) ]
+	mcp_server: Vec< String >,
 	#[ arg( long, alias = "image", value_name = "PATH", help = "附加图片、音频或 PDF，可多次指定；模型须支持对应格式" ) ]
 	attach: Vec< PathBuf >,
 	#[ arg( short = 'q', long, conflicts_with = "query_file" ) ]
@@ -191,7 +193,7 @@ impl Cli {
 		if query {
 			let oneshot = self.oneshot.is_some(); let mut text = self.root_query.take();
 			if let Some( value ) = self.oneshot.take() && !value.is_empty() { if text.is_some() || self.root_query_file.is_some() { return Err( AgentError::InvalidInput( "-z 的正文不能与 --query/--query-file 同时使用".into() ) ); } text = Some( value ); }
-			self.command = Some( Command::Chat( ChatArgs { query: text, query_file: self.root_query_file.take(), attach: std::mem::take( &mut self.root_attach ), oneshot, quiet: self.root_quiet, format: match self.root_format { Some( value ) => value, None => OutputFormat::Text } } ) );
+			self.command = Some( Command::Chat( ChatArgs { mcp_server: Vec::new(), query: text, query_file: self.root_query_file.take(), attach: std::mem::take( &mut self.root_attach ), oneshot, quiet: self.root_quiet, format: match self.root_format { Some( value ) => value, None => OutputFormat::Text } } ) );
 		} else if self.list_tools { self.command = Some( Command::Tools ); } else if self.list_toolsets { self.command = Some( Command::Toolsets ); } else if self.tui { self.command = Some( Command::Tui ); }
 		if self.isolated_worktree && !matches!( self.command, None | Some( Command::Chat( _ ) | Command::Tui ) ) { return Err( AgentError::InvalidInput( "--worktree 仅用于启动 CLI/TUI；管理工作树使用 worktree 子命令".into() ) ); }
 		if self.skills.len() > 32 || self.skills.iter().any( |name| name.is_empty() || name.len() > 512 ) { return Err( AgentError::InvalidInput( "skills 最多32项，名称须为1..512字节".into() ) ); } Ok( self )
@@ -458,13 +460,19 @@ async fn minimal_chat( cli: Cli ) -> Result< u8, AgentError > {
 	if cli.portable && let Some( Command::Profile { action } ) = &cli.command {
 		let result = match action {
 			crate::profiles::ProfileAction::List => hermes_runtime::PortableProfile::open( &home ),
+			crate::profiles::ProfileAction::Create { name, clone: None, directory: None } => hermes_runtime::PortableProfile::create( &home, name ),
+			crate::profiles::ProfileAction::Use { name } => hermes_runtime::PortableProfile::named( &home, name ),
 			crate::profiles::ProfileAction::Rename { name, new_name } => hermes_runtime::PortableProfile::rename( &home, name, new_name ),
-			_ => return Err( AgentError::InvalidInput( "便携版支持 profile list 和 profile rename 原名 新名".into() ) ),
+			_ => return Err( AgentError::InvalidInput( "便携版支持 profile list、create 名称、use 名称、rename 原名 新名".into() ) ),
 		};
 		let profile = match result { Ok( value ) => value, Err( error ) => return Err( error ) };
 		let info = json!( { "name": profile.name, "agent_id": profile.agent_id, "directory": profile.home } );
 		return match action {
-			crate::profiles::ProfileAction::List => print_report( &json!( { "profiles": [ info ] } ) ),
+			crate::profiles::ProfileAction::List => match hermes_runtime::PortableProfile::list( &home ) {
+				Ok( entries ) => print_report( &json!( { "current": profile.name, "profiles": entries.into_iter().map( |( name, id )| json!( { "name": name, "agent_id": id, "directory": home.join( "profiles" ).join( &name ) } ) ).collect::< Vec< _ > >() } ) ),
+				Err( error ) => Err( error ),
+			},
+			crate::profiles::ProfileAction::Use { .. } => match profile.activate() { Ok( () ) => print_report( &info ), Err( error ) => Err( error ) },
 			_ => print_report( &info ),
 		};
 	}
@@ -485,8 +493,19 @@ async fn minimal_chat( cli: Cli ) -> Result< u8, AgentError > {
 	} else { cli.command };
 	let ( arguments, web ) = match command {
 		Some( Command::Plugins { action } ) if cli.personal => {
-			let result = match crate::plugins::run_personal( &home, &action ) { Ok( value ) => value, Err( error ) => return Err( error ) };
+			let profile = if cli.portable && !matches!( action, crate::plugins::PluginAction::Install { .. } ) {
+				match hermes_runtime::PortableProfile::open( &home ) { Ok( profile ) => Some( profile ), Err( error ) => return Err( error ) }
+			} else { None };
+			let directory = match &profile { Some( profile ) => &profile.home, None => &home };
+			let result = match crate::plugins::run_personal( &home, directory, &action ) { Ok( value ) => value, Err( error ) => return Err( error ) };
 			return print_report( &result );
+		},
+		Some( Command::Mcp { action } ) if cli.personal => {
+			let profile = if cli.portable {
+				match hermes_runtime::PortableProfile::open( &home ) { Ok( profile ) => Some( profile ), Err( error ) => return Err( error ) }
+			} else { None };
+			let directory = match &profile { Some( profile ) => &profile.home, None => &home };
+			return match crate::plugins::run_mcp( directory, &action ) { Ok( result ) => print_report( &result ), Err( error ) => Err( error ) };
 		},
 		None => ( ChatArgs::default(), None ),
 		Some( Command::Chat( args ) ) if cli.personal || args.attach.is_empty() => ( args, None ),
@@ -494,7 +513,7 @@ async fn minimal_chat( cli: Cli ) -> Result< u8, AgentError > {
 			if cli.resume.is_some() || cli.continue_session.is_some() { return Err( AgentError::InvalidInput( "请在 WebUI 内选择会话".into() ) ); }
 			( ChatArgs::default(), Some( args ) )
 		},
-		_ => return Err( AgentError::InvalidInput( "文本模式支持 chat，个人模式还可使用 web、sessions 和 plugins".into() ) ),
+		_ => return Err( AgentError::InvalidInput( "文本模式支持 chat，个人模式还可使用 web、sessions、plugins 和 mcp".into() ) ),
 	};
 	// 便携档案锁覆盖整个会话，插件管理不要求预先创建任何档案。
 	let portable = if cli.portable {
@@ -510,10 +529,10 @@ async fn minimal_chat( cli: Cli ) -> Result< u8, AgentError > {
 			Ok( config ) => ( config, None ), Err( error ) => return Err( error ),
 		}
 	};
-	let built = if cli.personal { hermes_runtime::build_personal_engine( &config, &layout.root ).await } else { hermes_runtime::build_minimal_engine( &config ).await };
+	let built = if let Some( saved ) = &personal { hermes_runtime::build_with_session_tools( &config, &layout.root, saved.tools.clone() ).await } else { hermes_runtime::build_minimal_engine( &config ).await };
 	let ( engine, store ) = match built { Ok( value ) => value, Err( error ) => return Err( error ) };
 	let result = match ( web, personal ) {
-		( Some( args ), Some( settings ) ) => crate::web::serve( engine.clone(), store, crate::web::Mode::Personal( settings ), &config, &args ).await.map( |()| 0 ),
+		( Some( args ), Some( settings ) ) => return crate::web::serve( engine, store, crate::web::Mode::Personal( settings ), &config, &args ).await.map( |()| 0 ),
 		( _, settings ) => chat( engine.clone(), store, None, &config, match cli.resume { Some( id ) => Some( id ), None => cli.continue_session }, arguments, settings ).await,
 	};
 	if let Err( error ) = engine.shutdown().await { return Err( error ); }
@@ -542,6 +561,10 @@ async fn chat( engine: Arc< Engine >, store: Arc< SqliteStore >, services: Optio
 		resume = Some( id.to_string() );
 	}
 	let mut session = match select_session( &store, &workspace, resume, query.as_deref() ).await { Ok( session ) => session, Err( error ) => return Err( error ) };
+	for name in &arguments.mcp_server {
+		let Some( settings ) = &personal else { return Err( AgentError::InvalidInput( "--mcp-server 仅供个人模式使用".into() ) ); };
+		if let Err( error ) = settings.tools.connect( session.id, &settings.profile, name ).await { return Err( error ); }
+	}
 	if interactive {
 		if let Some( settings ) = &mut personal {
 			if let Err( error ) = settings.remember( session.id ) { return Err( error ); }

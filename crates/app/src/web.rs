@@ -24,11 +24,14 @@ use tokio_util::{ sync::CancellationToken, task::TaskTracker };
 use uuid::Uuid;
 
 mod personal_models;
+mod portable;
+mod integrations;
 
 const INDEX: &str = include_str!( concat!( env!( "OUT_DIR" ), "/index.html" ) );
 const CSS: &str = include_str!( concat!( env!( "OUT_DIR" ), "/app.css" ) );
 const JAVASCRIPT: &str = include_str!( concat!( env!( "OUT_DIR" ), "/app.js" ) );
 const MODEL_PICKER: &str = include_str!( concat!( env!( "OUT_DIR" ), "/model-picker.js" ) );
+const MANAGEMENT_JS: &str = include_str!( concat!( env!( "OUT_DIR" ), "/management.js" ) );
 const PERSONAL_UI: &str = include_str!( concat!( env!( "OUT_DIR" ), "/personal-ui.js" ) );
 const WORKBENCH_JS: &str = include_str!( concat!( env!( "OUT_DIR" ), "/workbench.js" ) );
 const WORKBENCH_CSS: &str = include_str!( concat!( env!( "OUT_DIR" ), "/workbench.css" ) );
@@ -155,6 +158,8 @@ pub async fn serve( engine: Arc< Engine >, store: Arc< SqliteStore >, mode: Mode
 	} );
 	let policy = RequestPolicy { authorities: vec![ address.to_string().to_lowercase(), format!( "localhost:{}", address.port() ) ] };
 	let _attached = services.as_ref().map( |value| value.interactions.attach() );
+	let tasks = state.tasks.clone();
+	let mut portal = None;
 	let ( application, name ) = match services {
 		Some( services ) => {
 			let accounts = match hermes_runtime::AccountService::new( config.home.clone() ) { Ok( accounts ) => accounts, Err( error ) => return Err( error ) };
@@ -164,8 +169,14 @@ pub async fn serve( engine: Arc< Engine >, store: Arc< SqliteStore >, mode: Mode
 			} );
 			( routes( full, policy ), "HermesAgent" )
 		},
-		None => ( protect( chat_routes( state.clone() ), policy ), "AiWS" ),
+		None => {
+			let host = portable::Portal::new( state.clone() ).await;
+			let router = host.routes();
+			portal = Some( host );
+			( protect( router, policy ), "AiWS" )
+		},
 	};
+	drop( state );
 	if args.desktop_stdio {
 		// ND-Astralan · 窗口在正常关闭和意外退出时都会释放管道。服务器仍走原来的取消、保存和解锁流程。
 		use std::io::{ Read, Write };
@@ -190,13 +201,15 @@ pub async fn serve( engine: Arc< Engine >, store: Arc< SqliteStore >, mode: Mode
 		signal.cancel();
 	} ).await;
 	shutdown.cancel();
-	state.tasks.close();
-	state.tasks.wait().await;
+	tasks.close();
+	tasks.wait().await;
+	if let Some( host ) = portal && let Err( error ) = host.shutdown().await { return Err( error ); }
 	match result { Ok( () ) => Ok( () ), Err( error ) => Err( AgentError::Io( error.to_string() ) ) }
 }
 
 fn chat_routes( state: Arc< ChatState > ) -> Router {
 	let mut app = Router::new()
+		.route( "/management.js", get( || async { ( [ ( header::CONTENT_TYPE, "text/javascript; charset=utf-8" ) ], MANAGEMENT_JS ) } ) )
 		.route( "/personal-ui.js", get( || async { ( [ ( header::CONTENT_TYPE, "text/javascript; charset=utf-8" ) ], PERSONAL_UI ) } ) )
 		.route( "/app.css", get( || async { ( [ ( header::CONTENT_TYPE, "text/css; charset=utf-8" ) ], CSS ) } ) )
 		.route( "/model-picker.js", get( || async { ( [ ( header::CONTENT_TYPE, "text/javascript; charset=utf-8" ) ], MODEL_PICKER ) } ) )
@@ -234,6 +247,7 @@ fn chat_routes( state: Arc< ChatState > ) -> Router {
 	if state.personal.is_some() {
 		app = app.route( "/api/sessions/{id}/select", post( select_session ) )
 			.route( "/api/sessions/{id}/revisions/{revision}/restore", post( restore_revision ) )
+			.route( "/api/personal/integrations", get( integrations::list ).post( integrations::change ) )
 			.route( "/api/personal/preferences", post( save_preferences ) )
 			.route( "/api/personal/probe", post( probe_model ) )
 			.route( "/api/personal/providers", get( personal_models::providers ) )
@@ -331,7 +345,7 @@ async fn save_preferences( State( state ): State< Arc< ChatState > >, headers: H
 	let prompt = next.identity.prompt();
 	if prompt != saved.preferences.identity.prompt() {
 		if !active.is_empty() { return Err( ApiError( AgentError::Busy( "请等当前回复完成后再修改发送给模型的称呼".into() ) ) ); }
-		let context = hermes_runtime::extensions::Hints::load( &saved.root, &prompt );
+		let context = hermes_runtime::extensions::Hints::load_for( &saved.root, &saved.profile, &prompt );
 		if let Err( error ) = state.engine.replace_context( Arc::new( context ), || saved.update_preferences( next ) ) { return Err( ApiError( error ) ); }
 		saved.revision = Some( Uuid::new_v4() );
 	} else if let Err( error ) = saved.update_preferences( next ) { return Err( ApiError( error ) ); }
@@ -660,7 +674,7 @@ async fn select_session( State( state ): State< Arc< ChatState > >, Path( id ): 
 
 async fn messages( State( state ): State< Arc< ChatState > >, Path( id ): Path< SessionId > ) -> Result< Json< serde_json::Value >, ApiError > {
 	match state.store.load_messages( id ).await {
-		Ok( messages ) => Ok( Json( json!( { "messages": display_messages( messages ), "running": state.active.lock().await.contains_key( &id ) } ) ) ),
+		Ok( messages ) => Ok( Json( json!( { "messages": display_messages( messages ), "running": state.active.lock().await.contains_key( &id ), "tool_count": state.engine.session_tools( id ).len() } ) ) ),
 		Err( error ) => Err( ApiError( error ) ),
 	}
 }

@@ -43,6 +43,26 @@ pub(crate) fn parse_hint( manifest: &Value ) -> Result< Option< String >, AgentE
 	Ok( Some( hint.trim().into() ) )
 }
 
+// 范围由包声明。兼容旧包，未声明时沿用插件目录的开关。
+#[ derive( Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, serde::Serialize ) ]
+#[ serde( rename_all = "lowercase" ) ]
+pub enum Scope { #[ default ] Global, Profile }
+
+pub(crate) fn metadata( value: &Value ) -> Result< ( Scope, Option< String > ), AgentError > {
+	let scope = match value.pointer( "/extensions/aiws.scope" ) {
+		None => Scope::Global,
+		Some( value ) => match serde_json::from_value( value.clone() ) {
+			Ok( scope ) => scope, Err( _ ) => return Err( AgentError::InvalidInput( "aiws.scope 只接受 global 或 profile".into() ) ),
+		},
+	};
+	let page = match value.pointer( "/extensions/aiws.page" ) {
+		None => None,
+		Some( Value::String( label ) ) if !label.trim().is_empty() && label.chars().count() <= 32 && !label.chars().any( char::is_control ) => Some( label.trim().to_owned() ),
+		Some( _ ) => return Err( AgentError::InvalidInput( "aiws.page 需要 1 至 32 字的页面标题".into() ) ),
+	};
+	Ok( ( scope, page ) )
+}
+
 pub struct Hints( Vec< ContextBlock > );
 
 // 个人版的静态包只有清单和安装后生成的开关。拒绝顺带导入脚本、MCP 配置或个人文件。
@@ -52,6 +72,24 @@ pub fn check_root( home: &Path ) -> Result< (), AgentError > {
 		Err( error ) if error.kind() == std::io::ErrorKind::NotFound => Ok( () ),
 		_ => Err( AgentError::InvalidInput( "插件根目录无效或为链接".into() ) ),
 	}
+}
+
+// WebUI 仅交出用户选择的清单内容，服务端无需根据网页传来的路径读取本机文件。
+pub fn install_document( home: &Path, raw: &[ u8 ] ) -> Result< mcp::InstalledPlugin, AgentError > {
+	if let Err( error ) = check_root( home ) { return Err( error ); }
+	let manifest = match mcp::parse_manifest( raw ) { Ok( value ) => value, Err( error ) => return Err( error ) };
+	if manifest.context_hint.is_none() { return Err( AgentError::InvalidInput( "此入口只接受 aiws.context 提示插件".into() ) ); }
+	let directory = match mcp::plugin_directory( home, &manifest.name ) { Ok( path ) => path, Err( error ) => return Err( error ) };
+	if let Err( error ) = std::fs::create_dir_all( home.join( "plugins" ) ) { return Err( AgentError::Io( error.to_string() ) ); }
+	if let Err( error ) = std::fs::create_dir( &directory ) {
+		if error.kind() == std::io::ErrorKind::AlreadyExists { return Err( AgentError::InvalidInput( "已存在同名插件，不会覆盖".into() ) ); }
+		return Err( AgentError::Io( error.to_string() ) );
+	}
+	// 先写停用标记，最后发布清单。为每次安装分配新 ID，重装同名插件不能继承旧档案的授权。
+	let state = serde_json::json!( { "enabled": false, "install_id": uuid::Uuid::new_v4() } );
+	if let Err( error ) = mcp::atomic_write( &directory.join( "plugin-state.json" ), state.to_string().as_bytes() ) { return Err( error ); }
+	if let Err( error ) = mcp::atomic_write( &directory.join( "plugin.json" ), raw ) { return Err( error ); }
+	Ok( mcp::InstalledPlugin { release_channel: release_channel( &manifest.version ), manifest, enabled: false, directory, warnings: Vec::new() } )
 }
 
 pub fn check_installed( home: &Path, name: &str ) -> Result< (), AgentError > {
@@ -78,9 +116,71 @@ pub fn check_package( dir: &Path, installed: bool ) -> Result< (), AgentError > 
 	}
 }
 
+fn state_path( profile: &Path, name: &str ) -> Result< std::path::PathBuf, AgentError > {
+	if let Err( error ) = check_root( profile ) { return Err( error ); }
+	let path = match mcp::plugin_directory( profile, name ) { Ok( path ) => path, Err( error ) => return Err( error ) };
+	let file = path.join( "plugin-state.json" );
+	for ( item, directory ) in [ ( &path, true ), ( &file, false ) ] {
+		match std::fs::symlink_metadata( item ) {
+			Ok( meta ) if !mcp::is_link_or_reparse( &meta ) && ( if directory { meta.is_dir() } else { meta.is_file() && meta.len() <= 1024 } ) => {},
+			Err( error ) if error.kind() == std::io::ErrorKind::NotFound => {},
+			_ => return Err( AgentError::InvalidInput( "档案插件配置位置异常".into() ) ),
+		}
+	}
+	Ok( file )
+}
+
+fn install_id( path: &Path ) -> Option< uuid::Uuid > {
+	let file = path.join( "plugin-state.json" );
+	if !matches!( std::fs::symlink_metadata( &file ), Ok( meta ) if meta.is_file() && !mcp::is_link_or_reparse( &meta ) && meta.len() <= 1024 ) { return None; }
+	let Ok( raw ) = std::fs::read( file ) else { return None; };
+	let Ok( value ) = serde_json::from_slice::< Value >( &raw ) else { return None; };
+	value[ "install_id" ].as_str().and_then( |text| uuid::Uuid::parse_str( text ).ok() )
+}
+
+fn enabled( profile: &Path, path: &Path, manifest: &mcp::PluginManifest ) -> bool {
+	if manifest.scope == Scope::Global { return mcp::plugin_enabled( path ); }
+	let Ok( file ) = state_path( profile, &manifest.name ) else { return false; };
+	let Ok( raw ) = std::fs::read( file ) else { return false; };
+	matches!( serde_json::from_slice::< Value >( &raw ), Ok( value ) if value[ "enabled" ] == true && value[ "install_id" ] == serde_json::json!( install_id( path ) ) )
+}
+
+pub fn list_for( home: &Path, profile: &Path ) -> Result< Vec< mcp::InstalledPlugin >, AgentError > {
+	if let Err( error ) = check_root( home ) { return Err( error ); }
+	let mut items = match mcp::list_plugins( home ) { Ok( items ) => items, Err( error ) => return Err( error ) };
+	for item in &mut items {
+		item.enabled = item.manifest.context_hint.is_some() && enabled( profile, &item.directory, &item.manifest );
+	}
+	Ok( items )
+}
+
+pub fn set_enabled_for( home: &Path, profile: &Path, name: &str, value: bool ) -> Result< (), AgentError > {
+	if let Err( error ) = check_root( home ) { return Err( error ); }
+	let path = match mcp::plugin_directory( home, name ) { Ok( path ) => path, Err( error ) => return Err( error ) };
+	// 即使提示接口损坏也允许关闭。此时只读范围，绝不加载或执行内容。
+	let scope = match check_installed( home, name ).and_then( |()| mcp::installed_manifest( &path ) ) {
+		Ok( manifest ) => manifest.scope,
+		Err( error ) if value => return Err( error ),
+		Err( _ ) => {
+			let file = path.join( "plugin.json" );
+			let scoped = matches!( std::fs::symlink_metadata( &path ), Ok( meta ) if meta.is_dir() && !mcp::is_link_or_reparse( &meta ) )
+				&& matches!( std::fs::symlink_metadata( &file ), Ok( meta ) if meta.is_file() && !mcp::is_link_or_reparse( &meta ) && meta.len() <= 65536 )
+				&& matches!( std::fs::read( file ), Ok( raw ) if matches!( serde_json::from_slice::< Value >( &raw ), Ok( data ) if data[ "extensions" ][ "aiws.scope" ] == "profile" ) );
+			if scoped { Scope::Profile } else { Scope::Global }
+		},
+	};
+	if scope == Scope::Global { return mcp::set_plugin_enabled( home, name, value ); }
+	let file = match state_path( profile, name ) { Ok( file ) => file, Err( error ) => return Err( error ) };
+	if let Some( parent ) = file.parent() && let Err( error ) = std::fs::create_dir_all( parent ) { return Err( AgentError::Io( error.to_string() ) ); }
+	let state = serde_json::json!( { "enabled": value, "install_id": install_id( &path ) } );
+	mcp::atomic_write( &file, state.to_string().as_bytes() )
+}
+
 impl Hints {
 	// 独立枚举已安装的提示，不初始化 MCP、模型管理器或其他工具。
-	pub fn load( home: &Path, system_prompt: &str ) -> Self {
+	pub fn load( home: &Path, system_prompt: &str ) -> Self { Self::load_for( home, home, system_prompt ) }
+
+	pub fn load_for( home: &Path, profile: &Path, system_prompt: &str ) -> Self {
 		let root = home.join( "plugins" );
 		let mut hints = std::collections::BTreeMap::new();
 		if matches!( std::fs::symlink_metadata( &root ), Ok( meta ) if meta.is_dir() && !mcp::is_link_or_reparse( &meta ) )
@@ -89,7 +189,7 @@ impl Hints {
 				let Ok( entry ) = entry else { continue; };
 				let path = entry.path();
 				let Ok( manifest ) = mcp::installed_manifest( &path ) else { continue; };
-				if let Some( text ) = manifest.context_hint && mcp::plugin_enabled( &path ) {
+				if enabled( profile, &path, &manifest ) && let Some( text ) = manifest.context_hint {
 					hints.insert( manifest.name, text );
 				}
 			}

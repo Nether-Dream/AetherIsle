@@ -1,0 +1,261 @@
+/*
+Project Path  ->  AiWS :: assets/web/management.js
+Created User  ->  ND-Astralan
+Created Time  ->  2026-12-20
+*/
+"use strict";
+
+// 管理页只切换可见区域。只有更换档案才重新加载整个应用，避免复用另一份档案的内存状态。
+const management = ( () => {
+	const el = id => document.getElementById( id );
+	let info, page = "", pending = false, generation = 0, scroll = 0;
+	const labels = new Map();
+	const text = ( tag, value ) => {
+		const node = document.createElement( tag );
+		node.textContent = value;
+		return node;
+	};
+	function button( label, action ) {
+		const node = text( "button", label );
+		node.className = "secondary-button";
+		node.type = "button";
+		node.onclick = action;
+		return node;
+	}
+	function message( value = "" ) {
+		el( "management-note" ).textContent = value;
+		el( "management-note" ).hidden = !value;
+	}
+	function locked() {
+		return pending || el( "picker-close" ).disabled || el( "library" ).inert ||
+			( page === "preferences" && el( "save-preferences" ).disabled );
+	}
+	function exitPage() {
+		if( page === "model-picker" ) {
+			el( page ).cancelPending?.();
+			el( "service-key" ).value = "";
+		}
+		if( page ) { el( page ).hidden = true; }
+		personalUI.hideMenu();
+		personalUI.hideUsage();
+		message();
+		generation++;
+	}
+	function leave() {
+		if( !page || locked() ) { return; }
+		exitPage();
+		page = "";
+		el( "management" ).hidden = true;
+		document.querySelector( ".shell" ).hidden = false;
+		elements.scroll.scrollTop = scroll;
+		resizePrompt();
+		elements.prompt.focus( { preventScroll: true } );
+	}
+	function show( next, plugin = "" ) {
+		if( locked() || ( next === page && !plugin ) ) { return false; }
+		const first = !page;
+		if( first ) { scroll = elements.scroll.scrollTop; }
+		exitPage();
+		page = next;
+		document.querySelector( ".shell" ).hidden = true;
+		el( "management" ).hidden = false;
+		el( next ).hidden = false;
+		el( next ).scrollTop = 0;
+		for( const item of el( "management" ).querySelectorAll( "[data-page]" ) ) {
+			if( item.dataset.page === next && ( item.dataset.plugin || "" ) === plugin ) { item.setAttribute( "aria-current", "page" ); }
+			else { item.removeAttribute( "aria-current" ); }
+		}
+		if( next === "profiles" ) { loadProfiles(); }
+		if( first || next === "plugins" || next === "mcp" ) { loadExtensions(); }
+		return true;
+	}
+	function row( target, title, detail ) {
+		const line = document.createElement( "div" );
+		line.className = "settings-row";
+		const copy = document.createElement( "div" );
+		copy.append( text( "strong", title ), text( "small", detail ) );
+		line.append( copy );
+		target.append( line );
+		return line;
+	}
+	async function change( path, body ) {
+		if( locked() ) { return; }
+		pending = true;
+		message( body.action === "connect" ? "正在连接并读取工具列表…" : "正在保存…" );
+		try {
+			const result = await ( await api( "/api/personal/" + path, { method: "POST",
+				headers: modelRevision ? { "x-aiws-revision": modelRevision } : {}, body: JSON.stringify( body ) } ) ).json();
+			if( body.action === "use" ) {
+				if( desktop ) { window.ipc.postMessage( "draft:" ); }
+				history.replaceState( null, "", "/" );
+				location.reload();
+				return;
+			}
+			if( body.action === "server" && !body.enabled ) { labels.clear(); }
+			if( path === "profiles" ) {
+				el( "profile-name" ).value = "";
+				message( "已创建，可在列表中切换。" );
+				await loadProfiles();
+			} else {
+				info.revision = modelRevision = result.revision;
+				message();
+				await loadExtensions();
+			}
+		} catch( error ) { message( error.message ); }
+		finally { pending = false; }
+	}
+	function useProfile( item, line ) {
+		if( busy() || state.loading || state.attachmentLoading ) { message( "任务结束后可切换档案。" ); return; }
+		const drafts = [ ...draftBySession ].some( ( [ id, value ] ) => id !== state.selected && value );
+		if( drafts || elements.prompt.value || state.attachments.length || draftAttachments.size ) {
+			if( !line.querySelector( ".discard-drafts" ) ) {
+				const confirm = button( "放弃本窗口所有未发草稿与附件并切换", () => change( "profiles", { action: "use", ...item } ) );
+				confirm.classList.add( "discard-drafts" );
+				line.append( confirm );
+			}
+			message( "还有未发出的内容，可以先返回聊天处理。" );
+			return;
+		}
+		return change( "profiles", { action: "use", ...item } );
+	}
+	async function loadProfiles() {
+		const version = generation, list = el( "profile-list" );
+		list.replaceChildren();
+		if( !currentProfileId ) { list.textContent = "此入口使用独立目录。多档案管理请从便携版打开。"; return; }
+		try {
+			const data = await ( await api( "/api/personal/profiles" ) ).json();
+			if( version !== generation ) { return; }
+			for( const item of data.profiles ) {
+				const line = row( list, item.name === "default" ? "默认档案" : item.name, item.name + "  ·  " + item.id );
+				line.append( item.id === data.current ? text( "span", "正在使用" ) : button( "切换", () => useProfile( item, line ) ) );
+			}
+		} catch( error ) { if( version === generation ) { message( error.message ); } }
+	}
+	const update = body => change( "integrations", body );
+	function renderPlugins( plugins ) {
+		const list = el( "plugin-list" ), links = el( "extension-pages" );
+		list.replaceChildren();
+		links.replaceChildren();
+		if( !plugins.length ) { list.append( text( "p", "尚未安装提示插件" ) ); }
+		const channels = { stable: "稳定版", development: "开发版", prerelease: "预发布", unknown: "通道未知" };
+		for( const { manifest, enabled, channel, warnings } of plugins ) {
+			const { name, description, context_hint: hint, scope, page: title } = manifest;
+			const detail = [ scope === "profile" ? "当前档案" : "全局", manifest.version, channels[channel], description ].filter( Boolean ).join( " · " );
+			const line = row( list, name, detail );
+			if( !hint || warnings?.length ) {
+				line.append( text( "small", warnings?.join( " " ) || "此包需要完整运行环境" ) );
+				continue;
+			}
+			const preview = document.createElement( "details" );
+			preview.append( text( "summary", "查看发送给模型的提示" ), text( "p", hint ) );
+			line.firstElementChild.append( preview );
+			const toggle = () => update( { action: "plugin", name, enabled: !enabled } );
+			line.append( button( enabled ? "停用" : "启用", toggle ) );
+			// 页面仅展示声明过的文本，插件不能提供脚本或 HTML。
+			if( enabled && title ) {
+				const link = button( title, () => {
+					if( !show( "extension", name ) ) { return; }
+					el( "extension" ).replaceChildren( text( "h2", title ), text( "small", name + " · " + detail ),
+						text( "h3", "发送给模型的提示" ), text( "p", hint ), button( "管理插件", () => show( "plugins" ) ) );
+				} );
+				link.dataset.page = "extension";
+				link.dataset.plugin = name;
+				links.append( link );
+			}
+		}
+	}
+	function renderServers( servers ) {
+		const list = el( "server-list" ), session = state.selected;
+		list.replaceChildren();
+		const target = state.sessions.find( item => item.id === session );
+		const archived = state.archived.has( session );
+		el( "mcp-target" ).textContent = archived ? "已归档的会话需要先恢复。" : target ? "当前会话 · " + target.title : "新会话 · 接入时会建立会话，草稿仍由你决定何时发送。";
+		if( !servers.length ) { list.append( text( "p", "本档案尚未添加服务" ) ); }
+		let count = 0;
+		for( const { name, enabled, transport, command, tools } of servers ) {
+			const line = row( list, name, [ transport, command, enabled ? "已启用" : "已停用" ].filter( Boolean ).join( " · " ) );
+			if( tools?.length ) {
+				count += tools.length;
+				line.firstElementChild.append( text( "small", tools.join( " · " ) ) );
+				line.append( button( "断开本会话", () => update( { action: "disconnect", name, session } ) ) );
+			} else if( enabled && !archived ) {
+				line.append( button( target ? "接入本会话" : "接入新会话", () => {
+					if( line.querySelector( ".trust" ) ) { return; }
+					const confirm = button( "信任此服务并接入", async () => {
+						if( locked() || busy() || state.loading ) { message( "请等当前操作结束后再接入。" ); return; }
+						if( !state.selected ) {
+							pending = true;
+							try { await createSession( null ); }
+							catch( error ) { message( error.message ); return; }
+							finally { pending = false; }
+						}
+						await update( { action: "connect", name, session: state.selected } );
+					} );
+					const note = text( "div", "本地程序可使用当前系统账户权限。接入后，本会话的模型可自动调用服务并发送参数。" );
+					note.className = "trust";
+					note.append( confirm );
+					line.append( note );
+				} ) );
+			}
+			line.append( button( enabled ? "停用" : "启用", () => update( { action: "server", name, enabled: !enabled } ) ) );
+		}
+		if( session ) { labels.set( session, count ); }
+		toolsLabel();
+	}
+	let request = 0;
+	async function loadExtensions() {
+		const token = ++request;
+		try {
+			const query = state.selected ? "?session=" + encodeURIComponent( state.selected ) : "";
+			const data = await ( await api( "/api/personal/integrations" + query ) ).json();
+			if( token !== request || !page ) { return; }
+			renderPlugins( data.plugins );
+			renderServers( data.servers );
+			if( data.warnings?.length && [ "plugins", "mcp" ].includes( page ) ) { message( data.warnings.join( "　" ) ); }
+		} catch( error ) {
+			if( token === request && [ "plugins", "mcp" ].includes( page ) ) { message( error.message ); }
+		}
+	}
+	function toolsLabel( total ) {
+		if( Number.isInteger( total ) ) { labels.set( state.selected, total ); }
+		const count = labels.get( state.selected );
+		el( "session-tools" ).textContent = count ? "工具 · " + count : "工具";
+	}
+	function init( status ) {
+		info = status.personal;
+		el( "active-profile" ).textContent = status.profile === "default" ? "默认档案" : status.profile;
+		el( "settings-mode" ).textContent = currentProfileId ? "便携模式" : "个人模式";
+		el( "return-chat" ).onclick = leave;
+		el( "nav-library" ).onclick = personalUI.library;
+		el( "manage-profiles" ).onclick = () => show( "profiles" );
+		el( "profile-create" ).hidden = !currentProfileId;
+		el( "profile-create" ).onsubmit = event => {
+			event.preventDefault();
+			return change( "profiles", { action: "create", name: el( "profile-name" ).value.trim() } );
+		};
+		el( "nav-plugins" ).onclick = () => show( "plugins" );
+		el( "nav-mcp" ).onclick = () => show( "mcp" );
+		const tools = button( "工具", () => show( "mcp" ) );
+		tools.id = "session-tools";
+		document.querySelector( ".model-pill" ).after( tools );
+		for( const [ trigger, id, action, size ] of [ [ "install-plugin", "plugin-file", "install", 64 ], [ "import-server", "server-file", "import", 256 ] ] ) {
+			const input = el( id );
+			el( trigger ).onclick = () => input.click();
+			input.onchange = async () => {
+				const file = input.files[0];
+				if( !file ) { return; }
+				input.value = "";
+				const version = generation;
+				if( file.size > size * 1024 ) { message( "文件超过 " + size + " KiB" ); return; }
+				try {
+					const document = await file.text();
+					if( version === generation ) { await update( action === "import" ? { action, filename: file.name, document } : { action, document } ); }
+				} catch( error ) { if( version === generation ) { message( error.message ); } }
+			};
+		}
+		document.addEventListener( "keydown", event => {
+			if( page && !event.isComposing && !event.defaultPrevented && event.key === "Escape" && !document.querySelector( "dialog[open]" ) ) { leave(); }
+		} );
+	}
+	return { init, show, leave, toolsLabel };
+} )();

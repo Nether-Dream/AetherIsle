@@ -63,6 +63,8 @@ impl Identity {
 #[ derive( Clone, Serialize, Deserialize ) ]
 #[ serde( deny_unknown_fields ) ]
 pub struct Personal {
+	#[ serde( skip ) ]
+	pub tools: std::sync::Arc< hermes_runtime::SessionTools >,
 	// 目录按最近选用排序，旧版没有此字段的档案继续沿用原连接逻辑。
 	#[ serde( default, skip_serializing_if = "Vec::is_empty" ) ]
 	pub services: Vec< services::Service >,
@@ -84,7 +86,7 @@ pub struct Personal {
 	#[ serde( default ) ]
 	pub preferences: Preferences,
 	#[ serde( default, skip_serializing_if = "Option::is_none" ) ]
-	agent_id: Option< uuid::Uuid >,
+	pub(crate) agent_id: Option< uuid::Uuid >,
 	// 每次从启动位置重新计算，移动整个目录时不保留旧盘符。
 	#[ serde( skip ) ]
 	settings_dir: PathBuf,
@@ -104,7 +106,9 @@ pub struct Layout {
 impl Layout {
 	pub fn new( root: PathBuf, portable: Option< &hermes_runtime::PortableProfile > ) -> Self {
 		if let Some( profile ) = portable {
-			Self { profile: profile.home.clone(), settings: root.join( "config" ), identity: Some( ( profile.agent_id, profile.name.clone() ) ), root }
+			// 旧配置继续归首份档案所有。新建档案的模型、身份和会话位置跟随档案目录。
+			let settings = if profile.primary { root.join( "config" ) } else { profile.home.join( "config" ) };
+			Self { profile: profile.home.clone(), settings, identity: Some( ( profile.agent_id, profile.name.clone() ) ), root }
 		} else {
 			Self { profile: root.clone(), settings: root.clone(), identity: None, root }
 		}
@@ -211,7 +215,7 @@ impl Personal {
 		if let Some( ( _, name ) ) = &layout.identity { config.profile_name = name.clone(); }
 		if let Err( error ) = preferences.identity.validate() { return Err( error ); }
 		config.system_prompt = preferences.identity.prompt();
-		let settings = Self { agent_id, local, base_url, model, provider, services, problem, revision: None, session, preferences,
+		let settings = Self { tools: Default::default(), agent_id, local, base_url, model, provider, services, problem, revision: None, session, preferences,
 			settings_dir: layout.settings.clone(), root: layout.root.clone(), profile: layout.profile.clone() };
 		Ok( ( config, settings ) )
 	}
@@ -225,7 +229,9 @@ impl Personal {
 			problem: None, revision: Some( uuid::Uuid::new_v4() ), ..self.clone() }
 	}
 
-	pub fn background( &self ) -> PathBuf { self.settings_dir.join( "N90-FHD.jpg" ) }
+	pub fn background( &self ) -> PathBuf {
+		if self.agent_id.is_some() { self.root.join( "config/N90-FHD.jpg" ) } else { self.settings_dir.join( "N90-FHD.jpg" ) }
+	}
 
 	pub fn update_preferences( &mut self, next: Preferences ) -> Result< (), AgentError > {
 		let previous = std::mem::replace( &mut self.preferences, next );

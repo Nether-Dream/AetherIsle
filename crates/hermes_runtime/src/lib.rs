@@ -6,6 +6,8 @@
 
 mod config;
 mod mcp;
+mod session_tools;
+pub use session_tools::SessionTools;
 mod hermes_native_plugins;
 mod config_import;
 mod context;
@@ -26,7 +28,7 @@ mod vault_external;
 mod model_runtime;
 pub mod extensions;
 mod minimal;
-pub use minimal::{ TEXT_PROMPT, personal_model };
+pub use minimal::{ build_with_session_tools, TEXT_PROMPT, personal_model };
 pub use minimal::{ offline_config, personal_providers, personal_connection, preset_config, text_model, list_local_models, minimal_config, discover_local_model, build_minimal_engine, build_personal_engine };
 mod model_settings;
 mod provider_bridge;
@@ -42,7 +44,7 @@ use hermes_core::{ AgentError, Engine, EngineOptions, SessionStore, ToolExecutor
 use hermes_store::SqliteStore;
 
 pub use config::{ RuntimeConfig, LaunchOptions, CompressionReview };
-pub use mcp::{ McpServerConfig, McpTransport, PluginManifest, InstalledPlugin, McpTools, install_plugin, install_plugin_source, import_mcp_config, list_plugins, list_mcp_servers, remove_plugin, set_mcp_server_enabled, set_plugin_enabled };
+pub use mcp::{ check_mcp_root, import_mcp_document, McpServerConfig, McpTransport, PluginManifest, InstalledPlugin, McpTools, install_plugin, install_plugin_source, import_mcp_config, list_plugins, list_mcp_servers, remove_plugin, set_mcp_server_enabled, set_plugin_enabled };
 pub use tool_selection::toolsets;
 pub use config_import::{ ConfigImportReport, import_legacy_config };
 pub use memory::AiwsMemory;

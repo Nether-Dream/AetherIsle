@@ -16,7 +16,7 @@ pub(super) fn info( saved: &Personal, desktop: bool ) -> Value {
 		item[ "key_ready" ] = json!( service.key.is_some() );
 		item
 	} ).collect();
-	json!( { "services": services, "desktop": desktop, "local_url": saved.local_url(), "preferences": saved.preferences,
+	json!( { "agent_id": saved.agent_id, "services": services, "desktop": desktop, "local_url": saved.local_url(), "preferences": saved.preferences,
 		"photo": saved.background().is_file(), "provider": saved.provider, "endpoint": saved.endpoint(),
 		"saved_model": saved.model, "problem": saved.problem, "revision": saved.revision } )
 }

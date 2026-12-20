@@ -129,7 +129,7 @@ function quickModels( info, onChange ) {
 
 async function openModelPicker( info, onChange, initial = info.services?.[0] ) {
 	const dialog = byId( "model-picker" );
-	if( dialog.open ) { return; }
+	if( !management.show( "model-picker" ) ) { return; }
 	const status = byId( "picker-status" ), port = byId( "local-port" ), sources = byId( "provider-list" );
 	const filter = byId( "provider-filter" ), models = byId( "model-list" ), search = byId( "model-filter" );
 	const input = byId( "model-id" ), read = byId( "fetch-models" ), save = byId( "use-model" ), close = byId( "picker-close" );
@@ -330,15 +330,13 @@ async function openModelPicker( info, onChange, initial = info.services?.[0] ) {
 					} : null },
 			}, onChange );
 			key.value = "";
-			dialog.close();
+			close.disabled = false;
+			management.leave();
 		} catch( error ) { status.textContent = error.message; }
 		finally { saving = close.disabled = dialog.querySelector( ".picker-columns" ).inert = false; update(); }
 	};
-	close.onclick = () => dialog.close();
-	dialog.oncancel = event => { if( saving ) { event.preventDefault(); } };
-	dialog.onclose = () => { if( !dialog.open ) { dialog.cancelPending(); key.value = ""; } };
+	close.onclick = management.leave;
 	select( initial || local );
-	dialog.showModal();
 	try {
 		const list = await ( await api( "/api/personal/providers", { signal: lifetime.signal } ) ).json();
 		if( lifetime.signal.aborted ) { return; }

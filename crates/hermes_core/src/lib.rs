@@ -245,6 +245,8 @@ pub trait ModelProvider: Send + Sync {
 #[ async_trait ]
 pub trait ToolExecutor: Send + Sync {
 	fn specifications( &self ) -> Vec< ToolSpec >;
+	// 可选的会话过滤。已有执行器继续使用原工具清单。
+	fn specifications_for( &self, _session: SessionId ) -> Vec< ToolSpec > { self.specifications() }
 	async fn execute( &self, session: SessionId, call: &ToolCall, cancel: &CancellationToken ) -> Result< ToolOutput, AgentError >;
 	async fn shutdown( &self ) -> Result< (), AgentError > { Ok( () ) }
 	async fn release_session( &self, _session: SessionId ) -> Result< (), AgentError > { Ok( () ) }
