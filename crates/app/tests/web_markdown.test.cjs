@@ -38,6 +38,17 @@ test( "assistant Markdown becomes semantic DOM for paragraphs, lists, tables, qu
 	assert.equal( link.getAttribute( "title" ), "阅读文档" );
 } );
 
+test( "中文紧邻带引号的粗体时不露星号，代码、转义和普通乘方不受影响", () => {
+	const { body, markdown } = fixture();
+	const source = '这是**“中文”**，还有**「引号」**和**普通**。';
+	markdown.render( body, source );
+	assert.deepEqual( Array.from( body.querySelectorAll( "strong" ), e => e.textContent ), [ "“中文”", "「引号」", "普通" ] );
+	assert.equal( body.textContent.trim(), "这是“中文”，还有「引号」和普通。" );
+	markdown.render( body, '代码 `是**“中文”**`，转义 \\*\\*“字”\\*\\*，2 ** 3' );
+	assert.equal( body.querySelectorAll( "strong" ).length, 0 );
+	assert.equal( body.querySelector( "code" ).textContent, '是**“中文”**' );
+} );
+
 test( "HTML, executable links, raw attributes and remote images never become active DOM", () => {
 	const { body, markdown } = fixture();
 	const hostile = "<script>alert(1)</script>\n\n<img src='https://evil.test/pixel' onerror='alert(1)'>\n\n<svg onload=alert(1)></svg>\n\n[x](javascript:alert(1)) [x](JaVaScRiPt:alert(1)) [x](jav&#x61;script:alert(1)) [x](data:text/html,evil) [x](vbscript:evil) [x](file:///C:/private) [x](//evil.test) [x](/api/sessions)\n\n![远程图片](https://evil.test/pixel)\n\n```html\n<img src=x onerror=alert(1)>\n```\n\n[安全](https://example.org \"\\\" onmouseover=\\\"alert(1)\")";

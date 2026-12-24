@@ -82,8 +82,69 @@ test( "attachment selection rejects overlapping submits and keeps composer locke
 	assert.equal( app.state.attachments.length, 1 );
 	assert.equal( app.state.attachments[ 0 ].data, "cGl4ZWw=" );
 	assert.equal( app.elements.send.disabled, false );
-	assert.match( app.elements.attachmentSummary.textContent, /图片/ );
+	const strip = app.elements.attachmentSummary;
+	assert.equal( strip.querySelector( "img" ).getAttribute( "src" ), "data:image/png;base64,cGl4ZWw=" );
+	strip.querySelector( ".image-preview" ).click();
+	assert.ok( app.byId( "image-dialog" ).open );
+	assert.equal( app.byId( "full-image" ).src, strip.querySelector( "img" ).src );
+	app.byId( "image-dialog" ).close();
 	assert.doesNotMatch( app.elements.attachmentSummary.textContent, /cGl4ZWw/ );
+	strip.querySelector( ".remove-attachment" ).click();
+	assert.equal( app.state.attachments.length, 0 );
+	assert.equal( strip.hidden, true );
+} );
+
+test( "粘贴图片追加到原草稿，超过数量限制不改动已选附件，普通粘贴不拦截", async () => {
+	class Reader { readAsDataURL() { this.result = "data:image/png;base64,YQ=="; this.onload(); } }
+	const app = application( () => assert.fail( "不得发送草稿" ), Reader );
+	const paste = n => {
+		const event = new app.window.Event( "paste", { cancelable: true } );
+		event.clipboardData = { files: Array.from( { length: n }, () => ( { name: "image.png", type: "image/png", size: 1 } ) ) };
+		app.elements.prompt.dispatchEvent( event );
+		return event.defaultPrevented;
+	};
+	assert.equal( paste( 0 ), false );
+	assert.equal( paste( 2 ), true );
+	await until( () => !app.state.attachmentLoading, "第一次粘贴" );
+	paste( 1 );
+	await until( () => !app.state.attachmentLoading, "第二次粘贴" );
+	assert.equal( app.elements.attachmentSummary.querySelectorAll( "img" ).length, 3 );
+	paste( 6 );
+	assert.equal( app.state.attachments.length, 3 );
+	assert.match( app.elements.notice.textContent, /8 个文件/ );
+} );
+
+test( "等待首段回复时显示缩略图和加载提示，出字后提示消失，重开按需取图", async () => {
+	let stream;
+	const file = { type: "image", mime_type: "image/png", data: "cGl4ZWw=" };
+	const history = [ { role: "user_rich", content: "看图", attachments: [ { type: "image", mime_type: "image/png", tag: "v1" } ] } ];
+	const requests = [];
+	const app = application( async url => {
+		requests.push( url );
+		if( url.endsWith( "/turns" ) ) { return new Response( new ReadableStream( { start( ctrl ) { stream = ctrl; } } ) ); }
+		if( url.endsWith( "/messages" ) ) { return json( { running: false, messages: history } ); }
+		if( url.endsWith( "/images/0/0/v1" ) ) { return json( file ); }
+		if( url === "/api/sessions" ) { return json( { sessions: app.state.sessions } ); }
+		throw Error( url );
+	} );
+	app.elements.prompt.value = "看图";
+	app.state.attachments = [ file ];
+	const pending = app.sendMessage( { preventDefault() {} } );
+	const emit = item => stream.enqueue( new TextEncoder().encode( "data: " + JSON.stringify( item ) + "\n\n" ) );
+	const messages = app.elements.messages;
+	emit( { type: "started" } );
+	await until( () => messages.querySelector( ".model-wait" )?.textContent.includes( "首次加载" ), "等待首段回复" );
+	assert.equal( messages.querySelector( ".user img" ).src, "data:image/png;base64,cGl4ZWw=" );
+	assert.equal( messages.querySelector( ".user .message-body" ).firstElementChild.className, "attachment-strip" );
+	emit( { type: "text_delta", text: "看到了" } );
+	await until( () => !messages.querySelector( ".model-wait" ), "收到首段" );
+	emit( { type: "completed", text: "看到了" } );
+	stream.close();
+	await pending;
+	await until( () => messages.querySelector( ".user img" ), "恢复图片" );
+	assert.ok( requests.includes( "/api/sessions/original/images/0/0/v1" ) );
+	assert.equal( messages.querySelector( ".user img" ).src, "data:image/png;base64,cGl4ZWw=" );
+	assert.doesNotMatch( messages.textContent, /附件：|cGl4ZWw/ );
 } );
 
 test( "attachments are posted once and are not resent with the next message", async () => {
@@ -139,9 +200,11 @@ test( "HTTP rejection keeps the draft for retry without phantom history or overw
 		app.state.attachments = [ attachment ];
 		const pending = app.sendMessage( { preventDefault() {} } );
 		await until( () => posts.length === 1, "等待首次提交响应" );
+		assert.ok( app.document.querySelector( ".model-wait" ) );
 		if( newer !== null ) { app.elements.prompt.value = newer; app.elements.prompt.dispatchEvent( new app.window.Event( "input" ) ); }
 		rejected.resolve( new Response( JSON.stringify( { error: "当前协议不支持 PDF" } ), { status: 400, headers: { "Content-Type": "application/json" } } ) );
 		await pending;
+		assert.equal( app.document.querySelector( ".model-wait" ), null );
 		const draft = newer === null ? "请读取这份 PDF" : newer;
 		assert.equal( app.elements.prompt.value, draft );
 		assert.deepEqual( JSON.parse( JSON.stringify( app.state.attachments ) ), [ attachment ] );

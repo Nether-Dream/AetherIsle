@@ -25,6 +25,26 @@ pub(crate) fn require_turn( connection: &Connection, session: SessionId, turn: T
 	if( running ) { Ok( () ) } else { Err( AgentError::Storage( format!( "回合 {turn} 不属于该会话的活动回合" ) ) ) }
 }
 
+impl SqliteStore {
+	// 预览按历史列表中的位置取单条消息，避免每张图片都反序列化整段历史。
+	pub async fn message_at( &self, session: SessionId, index: u32 ) -> Result< Message, AgentError > {
+		self.run( move |connection| {
+			let body: String = match connection.query_row(
+				"SELECT body FROM messages WHERE session_id = ?1 ORDER BY sequence LIMIT 1 OFFSET ?2",
+				params![ session.to_string(), index ], |row| row.get( 0 ),
+			) {
+				Ok( body ) => body,
+				Err( rusqlite::Error::QueryReturnedNoRows ) => return Err( AgentError::NotFound( "消息不存在".into() ) ),
+				Err( error ) => return Err( db::failure( error ) ),
+			};
+			match serde_json::from_str( &body ) {
+				Ok( message ) => Ok( message ),
+				Err( error ) => Err( AgentError::Storage( format!( "消息格式无效：{error}" ) ) ),
+			}
+		} ).await
+	}
+}
+
 pub(crate) fn read_messages( connection: &Connection, session: SessionId, turn: Option< TurnId > ) -> Result< Vec< Message >, AgentError > {
 	let turn = match turn {
 		Some( turn ) => Some( turn.to_string() ),

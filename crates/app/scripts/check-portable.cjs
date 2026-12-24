@@ -66,13 +66,13 @@ async function check() {
 	try {
 		const [ output ] = await Promise.race( [ once( child.stdout, "data" ), exited.then( () => { throw Error( "启动失败" ); } ) ] );
 		base = "http://127.0.0.1:" + Number( output.toString().trim() );
-		for( const file of [ "index.html", "app.js", "app.css", "model-picker.js", "personal-ui.js", "management.js" ] ) {
+		for( const file of [ "index.html", "app.js", "app.css", "model-picker.js", "personal-ui.js", "management.js", "markdown.js" ] ) {
 			const embedded = await api( file === "index.html" ? "/" : "/" + file );
 			const source = fs.readFileSync( path.join( __dirname, "../../../assets/web", file ), "utf8" );
 			const expected = file === "index.html" ? source.replace( 'data-mode="full"', 'data-mode="personal"' ) : source;
 			assert.ok( embedded === expected, "程序内的界面与源码不符 " + file );
 		}
-		console.log( "通过：程序内六份界面资源与源码一致" );
+		console.log( "通过：程序内七份界面资源与源码一致" );
 		await api( "/api/status" );
 		const first = profile;
 		assert.ok( first );
@@ -107,6 +107,19 @@ async function check() {
 		assert.match( requests[0].messages[0].content, /note-global/ );
 		await turn( b.id );
 		assert.ok( !requests.at( -1 ).tools?.length );
+		// 用一像素 PNG 核对从发送到恢复的完整链路，不读取用户档案或照片。
+		const pixel = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+		const image = { type: "image", mime_type: "image/png", data: pixel };
+		const chat = "/api/sessions/" + b.id;
+		const reply = await api( chat + "/turns", { text: "看图", attachments: [ image ], revision } );
+		assert.match( reply, /完成/ );
+		const sent = requests.at( -1 ).messages.at( -1 ).content;
+		assert.equal( sent.find( part => part.type === "image_url" )?.image_url?.url, "data:image/png;base64," + pixel );
+		const history = await api( chat + "/messages" );
+		assert.ok( !JSON.stringify( history ).includes( pixel ) );
+		const index = history.messages.findIndex( row => row.role === "user_rich" );
+		const preview = chat + "/images/" + index + "/0/" + history.messages[index].attachments[0].tag;
+		assert.equal( ( await api( preview ) ).data, pixel );
 		assert.equal( methods.length, 3 );
 		await api( "/api/sessions/" + a.id + "/archive", { archived: true } );
 		await api( "/api/personal/integrations", { action: "connect", name: "demo", session: a.id }, 400 );
@@ -126,6 +139,7 @@ async function check() {
 		assert.equal( ( await profiles() ).current, first );
 		assert.equal( fs.readFileSync( path.join( config, "personal.json" ), "utf8" ), "invalid" );
 		await profiles( { action: "use", ...target } );
+		await api( preview, undefined, 409 );
 		await api( "/api/sessions", { title: "过期写入" }, 409 );
 		const status = await api( "/api/status" );
 		assert.equal( profile, target.id );
@@ -141,6 +155,8 @@ async function check() {
 		await profiles( { action: "use", id: first, name: "default" } );
 		const restored = await api( "/api/status" );
 		assert.equal( profile, first );
+		assert.equal( ( await api( preview ) ).data, pixel );
+		console.log( "通过：模型收到 PNG 原图，历史按需预览，档案切换未串图" );
 		assert.equal( restored.personal.preferences.identity.agent, "甲" );
 		assert.equal( restored.personal.saved_model, "fixture" );
 		assert.equal( ( await api( "/api/sessions" ) ).sessions.length, 2 );

@@ -236,6 +236,7 @@ fn chat_routes( state: Arc< ChatState > ) -> Router {
 		.route( "/api/sessions/{id}/queue/{entry}/run", post( run_queued ) )
 		.route( "/api/sessions", get( list_sessions ).post( create_session ) )
 		.route( "/api/sessions/{id}/messages", get( messages ) )
+		.route( "/api/sessions/{id}/images/{message}/{attachment}/{tag}", get( session_image ) )
 		.route( "/api/sessions/{id}/turns", post( run_turn ) )
 		.route( "/api/sessions/{id}/cancel", post( cancel_turn ) )
 		.route( "/api/sessions/{id}/rename", post( rename_session ) )
@@ -679,12 +680,37 @@ async fn messages( State( state ): State< Arc< ChatState > >, Path( id ): Path< 
 	}
 }
 
+// 撤销或恢复后，同一位置可能已换图。标记只用于发现过期预览，档案检查仍由路由负责。
+fn image_tag( data: &str ) -> String {
+	use std::hash::{ DefaultHasher, Hash, Hasher };
+	let mut hasher = DefaultHasher::new();
+	data.hash( &mut hasher );
+	format!( "{:016x}", hasher.finish() )
+}
+
+async fn session_image(
+	State( state ): State< Arc< ChatState > >,
+	Path( ( id, index, slot, tag ) ): Path< ( SessionId, u32, usize, String ) >,
+) -> Result< Json< serde_json::Value >, ApiError > {
+	let message = match state.store.message_at( id, index ).await {
+		Ok( message ) => message,
+		Err( error ) => return Err( ApiError( error ) ),
+	};
+	if let hermes_core::Message::UserRich { attachments, .. } = message
+		&& let Some( InputAttachment::Image { mime_type, data } ) = attachments.get( slot )
+		&& matches!( mime_type.as_str(), "image/png" | "image/jpeg" | "image/webp" | "image/gif" )
+		&& !data.is_empty() && data.len() <= 3 * 1024 * 1024 && image_tag( data ) == tag {
+		return Ok( Json( json!( { "mime_type": mime_type, "data": data } ) ) );
+	}
+	Err( ApiError( AgentError::NotFound( "图片不可用或会话内容已变化".into() ) ) )
+}
+
 fn display_messages( messages: Vec< hermes_core::Message > ) -> Vec< serde_json::Value > {
 	messages.into_iter().map( |message| match message {
 		hermes_core::Message::AssistantRich { content, tool_calls, .. } => json!( { "role": "assistant", "content": content, "tool_calls": tool_calls } ),
 		hermes_core::Message::UserRich { content, attachments } => {
 			let attachments: Vec< _ > = attachments.into_iter().map( |attachment| match attachment {
-				InputAttachment::Image { mime_type, .. } => json!( { "type": "image", "mime_type": mime_type } ),
+				InputAttachment::Image { mime_type, data } => json!( { "type": "image", "mime_type": mime_type, "tag": image_tag( &data ) } ),
 				InputAttachment::Audio { format, .. } => json!( { "type": "audio", "format": format } ),
 				InputAttachment::Document { mime_type, name, .. } => json!( { "type": "document", "mime_type": mime_type, "name": name } ),
 			} ).collect();
@@ -885,6 +911,18 @@ mod tests {
 		let response = match client.get( format!( "{base}/api/sessions/{}/messages", child.id ) ).send().await { Ok( response ) => response, Err( error ) => return Err( error.to_string() ) };
 		let view = match response.text().await { Ok( view ) => view, Err( error ) => return Err( error.to_string() ) };
 		assert!( view.contains( "user_rich" ) && view.contains( "image/png" ) && !view.contains( "c2VudGluZWw=" ) );
+		let history: serde_json::Value = match serde_json::from_str( &view ) { Ok( value ) => value, Err( error ) => return Err( error.to_string() ) };
+		let Some( rows ) = history["messages"].as_array() else { return Err( "未返回消息".into() ); };
+		let Some( index ) = rows.iter().position( |row| row["role"] == "user_rich" ) else { return Err( "未返回图片".into() ); };
+		let Some( tag ) = rows[index]["attachments"][0]["tag"].as_str() else { return Err( "缺少预览标记".into() ); };
+		let images = format!( "{base}/api/sessions/{}/images/{index}", child.id );
+		for suffix in [ "0/expired".to_owned(), format!( "1/{tag}" ) ] {
+			let response = match client.get( format!( "{images}/{suffix}" ) ).send().await { Ok( value ) => value, Err( error ) => return Err( error.to_string() ) };
+			assert_eq!( response.status(), StatusCode::NOT_FOUND );
+		}
+		let response = match client.get( format!( "{images}/0/{tag}" ) ).send().await { Ok( value ) => value, Err( error ) => return Err( error.to_string() ) };
+		let image: serde_json::Value = match response.json().await { Ok( value ) => value, Err( error ) => return Err( error.to_string() ) };
+		assert_eq!( image, json!( { "mime_type": "image/png", "data": "c2VudGluZWw=" } ) );
 		let response = match client.get( format!( "{base}/api/sessions/{}/export", child.id ) ).send().await { Ok( response ) => response, Err( error ) => return Err( error.to_string() ) };
 		assert!( response.headers().contains_key( header::CONTENT_DISPOSITION ) );
 		let backup = match response.text().await { Ok( backup ) => backup, Err( error ) => return Err( error.to_string() ) };

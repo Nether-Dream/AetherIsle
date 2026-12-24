@@ -124,7 +124,7 @@ const personalUI = ( () => {
 				const meta = [ archived ? "已归档" : "", children.has( session.id ) ? "分支" : "", session.message_count != null ? session.message_count + " 条消息" : "", displayDate( session.updated_at ) ];
 				item.append( node( "strong", session.title ), node( "small", meta.filter( Boolean ).join( " · " ) ) );
 				line.append( check, item, more( session ) );
-				line.oncontextmenu = event => { event.preventDefault(); actions( session, line.lastElementChild ); };
+				line.oncontextmenu = event => { event.preventDefault(); actions( session, line.lastElementChild, event ); };
 				list.append( line );
 			}
 			if( !list.childElementCount ) { list.append( node( "p", query || state.sessions.length ? "没有匹配的会话" : "暂无会话，可导入已有记录。" ) ); }
@@ -188,7 +188,7 @@ const personalUI = ( () => {
 	function row( session, item ) {
 		const line = node( "div", null, "session-line" );
 		line.append( item, more( session ) );
-		line.oncontextmenu = event => { event.preventDefault(); actions( session, line.lastElementChild ); };
+		line.oncontextmenu = event => { event.preventDefault(); actions( session, line.lastElementChild, event ); };
 		return line;
 	}
 	function more( session ) {
@@ -204,19 +204,24 @@ const personalUI = ( () => {
 		item.title = "复制此条之前的记录，原会话保持不变";
 		article.querySelector( ".message-heading" ).append( item );
 	}
-	function actions( session, anchor ) {
+	function actions( session, anchor, event ) {
 		if( busy() || state.loading || working || !session ) { return; }
+		const archived = state.archived.has( session.id );
+		const ops = [ "重命名", "分支", "导出", "上下文", "待发队列", "历史版本", archived ? "恢复" : "归档" ];
+		openMenu( anchor, ops.map( op => [ op, () => action( session, op ) ] ), event );
+	}
+	function openMenu( anchor, entries, event ) {
 		hideMenu();
 		const popup = node( "div", null, "session-popup" );
 		menu = popup;
-		const archived = state.archived.has( session.id );
-		for( const op of [ "重命名", "分支", "导出", "上下文", "待发队列", "历史版本", archived ? "恢复" : "归档" ] ) {
-			popup.append( button( op, () => { hideMenu(); action( session, op ); } ) );
+		for( const [ label, run ] of entries ) {
+			popup.append( button( label, () => { hideMenu(); run(); } ) );
 		}
 		( anchor.closest( "dialog" ) || document.body ).append( popup );
 		const bounds = anchor.getBoundingClientRect();
-		popup.style.left = Math.max( 8, Math.min( window.innerWidth - popup.offsetWidth - 8, bounds.right - popup.offsetWidth ) ) + "px";
-		popup.style.top = Math.max( 8, Math.min( window.innerHeight - popup.offsetHeight - 8, bounds.bottom + 4 ) ) + "px";
+		const pointer = event?.clientX || event?.clientY;
+		popup.style.left = Math.max( 8, Math.min( window.innerWidth - popup.offsetWidth - 8, pointer ? event.clientX : bounds.right - popup.offsetWidth ) ) + "px";
+		popup.style.top = Math.max( 8, Math.min( window.innerHeight - popup.offsetHeight - 8, pointer ? event.clientY : bounds.bottom + 4 ) ) + "px";
 		popup.firstElementChild.focus();
 	}
 
@@ -384,6 +389,12 @@ const personalUI = ( () => {
 		}
 	}
 	function init() {
+		// 桌面外壳没有浏览器导航，文本选择和输入框仍保留系统编辑菜单。
+		document.addEventListener( "contextmenu", event => {
+			if( desktop && !event.target.closest( "input, textarea, [contenteditable], a" ) && !window.getSelection?.()?.toString() ) {
+				event.preventDefault();
+			}
+		} );
 		const current = button( "⋯", () => actions( state.sessions.find( s => s.id === state.selected ), current ), "session-more" );
 		current.id = "current-actions";
 		current.setAttribute( "aria-label", "当前会话操作" );
@@ -423,5 +434,5 @@ const personalUI = ( () => {
 			event.target.value = "";
 		};
 	}
-	return { init, heading, identity, editIdentity, readIdentity, row, library, hideMenu, hideUsage, branch };
+	return { init, heading, identity, editIdentity, readIdentity, row, library, openMenu, hideMenu, hideUsage, branch };
 } )();

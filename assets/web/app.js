@@ -73,7 +73,7 @@ async function api( path, options = {} ) {
 
 function scrollToEnd() { elements.scroll.scrollTop = elements.scroll.scrollHeight; }
 
-function message( role, text ) {
+function message( role, text, attachments = [], index = null ) {
 	elements.welcome.hidden = true;
 	const article = document.createElement( "article" );
 	article.className = "message " + role;
@@ -88,7 +88,8 @@ function message( role, text ) {
 	if( personal ) { personalUI.heading( heading, role ); }
 	const body = document.createElement( "div" );
 	body.className = "message-body";
-	if( role !== "assistant" ) { body.textContent = text; }
+	if( role === "user" && attachments.length ) { renderAttachments( body, attachments, index ); }
+	if( role !== "assistant" && text ) { body.append( document.createTextNode( text ) ); }
 	article.append( heading, body );
 	elements.messages.append( article );
 	if( role === "assistant" ) {
@@ -99,9 +100,82 @@ function message( role, text ) {
 	return body;
 }
 
-function attachmentLabels( attachments ) {
-	if( !attachments.length ) { return ""; }
-	return "\n附件：" + attachments.map( ( attachment ) => attachment.type === "image" ? "图片（" + attachment.mime_type + "）" : attachment.type === "audio" ? "音频（" + attachment.format + "）" : attachment.name ).join( "、" );
+// ND-Astralan · 只预览用户主动添加的本地位图。历史列表保留描述，接近可视区再取原图。
+let imageObserver;
+function renderAttachments( parent, attachments, index = null ) {
+	const draft = parent === elements.attachmentSummary;
+	const strip = document.createElement( "div" );
+	strip.className = "attachment-strip";
+	parent.append( strip );
+	attachments.forEach( ( file, slot ) => {
+		const tile = document.createElement( "div" );
+		tile.className = "attachment-tile";
+		strip.append( tile );
+		const label = file.type === "image" ? "图片 " + ( slot + 1 ) : file.type === "audio" ? "音频（" + file.format + "）" : file.name || "附件";
+		if( file.type === "image" && /^image\/(png|jpeg|gif|webp)$/.test( file.mime_type ) ) {
+			const button = document.createElement( "button" );
+			button.type = "button";
+			button.className = "image-preview";
+			button.textContent = label;
+			button.setAttribute( "aria-label", "放大查看" + label );
+			button.disabled = true;
+			tile.append( button );
+			const unavailable = () => {
+				button.disabled = true;
+				button.textContent = "图片不可用";
+			};
+			const load = async () => {
+				try {
+					let source = file;
+					if( index !== null ) {
+						if( !file.tag || !state.selected ) { unavailable(); return; }
+						const path = "/api/sessions/" + encodeURIComponent( state.selected ) + "/images/" + index + "/" + slot + "/" + encodeURIComponent( file.tag );
+						source = await ( await api( path ) ).json();
+						if( !button.isConnected ) { return; }
+					}
+					if( !source.data || source.mime_type !== file.mime_type ) { unavailable(); return; }
+					const image = document.createElement( "img" );
+					image.alt = label;
+					image.decoding = "async";
+					image.onerror = unavailable;
+					image.src = "data:" + file.mime_type + ";base64," + source.data;
+					button.replaceChildren( image );
+					button.disabled = false;
+					button.onclick = () => {
+						const dialog = byId( "image-dialog" ), full = byId( "full-image" );
+						full.src = image.src;
+						full.alt = label;
+						dialog.onclose = () => full.removeAttribute( "src" );
+						dialog.showModal();
+					};
+				} catch { unavailable(); }
+			};
+			if( index !== null && typeof IntersectionObserver === "function" ) {
+				imageObserver ??= new IntersectionObserver( ( entries, observer ) => {
+					for( const entry of entries ) {
+						if( !entry.isIntersecting || !entry.target.isConnected ) { continue; }
+						observer.unobserve( entry.target );
+						entry.target.dispatchEvent( new Event( "load-preview" ) );
+					}
+				}, { root: elements.scroll, rootMargin: "320px" } );
+				button.addEventListener( "load-preview", load, { once: true } );
+				imageObserver.observe( button );
+			} else { load(); }
+		} else { tile.textContent = label; }
+		if( draft ) {
+			const remove = document.createElement( "button" );
+			remove.type = "button";
+			remove.className = "remove-attachment";
+			remove.setAttribute( "aria-label", "移除" + label );
+			remove.textContent = "×";
+			remove.onclick = () => {
+				if( state.loading || state.attachmentLoading || busy() || state.attachments !== attachments ) { return; }
+				state.attachments = attachments.filter( ( _, i ) => i !== slot );
+				updateAttachmentSummary();
+			};
+			tile.append( remove );
+		}
+	} );
 }
 
 function toolStarted( call ) {
@@ -138,6 +212,7 @@ function toolFinished( id, name, output, isError ) {
 }
 
 function renderMessages( messages ) {
+	imageObserver?.disconnect();
 	state.messages = messages;
 	for( const view of assistantViews ) { view.dispose(); }
 	assistantViews.clear();
@@ -147,7 +222,7 @@ function renderMessages( messages ) {
 	elements.welcome.hidden = messages.length > 0;
 	for( const [index,item] of messages.entries() ) {
 		if( item.role === "user" || item.role === "user_rich" || item.role === "system" ) {
-			message( item.role === "user_rich" ? "user" : item.role, item.content + attachmentLabels( item.attachments || [] ) );
+			message( item.role === "user_rich" ? "user" : item.role, item.content, item.attachments || [], index );
 			if( personal && item.role !== "system" && index > 0 ) { personalUI.branch( elements.messages.lastElementChild, index ); }
 		} else if( item.role === "assistant" || item.role === "assistant_rich" ) {
 			if( item.content ) { message( "assistant", item.content ); }
@@ -319,6 +394,12 @@ async function sendMessage( event, queued = null ) {
 	let completed = false;
 	let selected = state.selected;
 	const revision = modelRevision;
+	// 服务端的 started 表示回合已开始，不能据此断言模型已经加载完毕。
+	const waiting = document.createElement( "div" );
+	waiting.className = "model-wait";
+	waiting.setAttribute( "role", "status" );
+	waiting.textContent = "正在提交请求…";
+	elements.form.prepend( waiting );
 	try {
 		if( !selected ) { selected = ( await createSession( text.trim().slice( 0, 40 ) || "附件会话" ) ).id; }
 		const controller = new AbortController();
@@ -328,7 +409,7 @@ async function sendMessage( event, queued = null ) {
 		state.tools.clear();
 		notice( "" );
 		updateAttachmentSummary();
-		elements.status.textContent = assistantName ? assistantName + " 正在思考…" : "正在思考…";
+		elements.status.textContent = "正在请求模型…";
 		controls();
 		scrollToEnd();
 		const endpoint = queued ? "/queue/" + encodeURIComponent( queued.id ) + "/run" : "/turns";
@@ -340,28 +421,39 @@ async function sendMessage( event, queued = null ) {
 		}
 		if( !queued && state.attachments === attachments ) { state.attachments = []; }
 		updateAttachmentSummary();
-		message( "user", text + attachmentLabels( attachments ) );
+		message( "user", text, attachments );
+		waiting.textContent = "等待模型回复…";
+		elements.messages.append( waiting );
 		scrollToEnd();
 		await consumeEvents( response, ( item ) => {
 			switch( item.type ) {
 				case "started":
-					elements.status.textContent = "正在生成回答…";
+					waiting.textContent = "正在等待模型响应，首次加载可能需要一些时间…";
+					elements.status.textContent = "等待模型响应…";
 					break;
 				case "text_delta":
+					if( !item.text ) { break; }
+					waiting.remove();
+					elements.status.textContent = "正在生成回答…";
 					if( !state.assistant ) { state.assistant = message( "assistant", "" ); }
 					state.assistant.append( item.text );
 					break;
 				case "tool_started":
+					waiting.remove();
 					toolStarted( item.call );
 					elements.status.textContent = "正在使用 " + item.call.name;
 					break;
 				case "input_applied":
 					if( state.assistant ) { state.assistant.flush(); } state.assistant = null;
-					message( "user", item.message.content + ( item.message.attachments ? "\n（含已排队附件）" : "" ) );
+					message( "user", item.message.content, item.message.attachments || [] );
+					waiting.textContent = "等待模型继续回复…";
+					elements.messages.append( waiting );
 					break;
 				case "tool_finished":
 					toolFinished( item.call_id, item.name, item.output.content, item.output.is_error );
 					elements.status.textContent = "继续处理…";
+					waiting.textContent = "等待模型继续回复…";
+					elements.messages.append( waiting );
 					break;
 				case "completed":
 					terminal = true;
@@ -384,6 +476,7 @@ async function sendMessage( event, queued = null ) {
 					notice( item.message );
 					break;
 			}
+			if( terminal ) { waiting.remove(); }
 			scrollToEnd();
 		} );
 		if( !terminal ) { throw new Error( "连接在本轮结束前断开，已请求停止。请检查已保存的记录后再继续。" ); }
@@ -396,6 +489,7 @@ async function sendMessage( event, queued = null ) {
 			showError( error );
 		}
 	} finally {
+		waiting.remove();
 		if( state.assistant ) { state.assistant.flush(); }
 		state.controller = null;
 		state.loading = true;
@@ -466,6 +560,8 @@ async function stopTurn() {
 		const response = await api( "/api/sessions/" + encodeURIComponent( state.selected ) + "/cancel", { method: "POST", body: "{}" } );
 		const result = await response.json();
 		elements.status.textContent = result.cancel_requested ? "正在停止…" : "当前没有运行中的回合";
+		const waiting = document.querySelector( ".model-wait" );
+		if( waiting && result.cancel_requested ) { waiting.textContent = "正在停止…"; }
 		if( !state.controller ) {
 			state.remoteRunning = false;
 			await selectSession( state.selected );
@@ -480,7 +576,8 @@ async function stopTurn() {
 
 function updateAttachmentSummary() {
 	elements.attachmentSummary.hidden = !state.attachments.length;
-	elements.attachmentSummary.textContent = attachmentLabels( state.attachments );
+	elements.attachmentSummary.replaceChildren();
+	if( state.attachments.length ) { renderAttachments( elements.attachmentSummary, state.attachments ); }
 	controls();
 }
 
@@ -493,12 +590,26 @@ function encodedFile( file ) {
 	} );
 }
 
-elements.attach.addEventListener( "click", () => { byId( "attachment-notice" ).textContent = ""; elements.attachments.showModal(); } );
+elements.prompt.before( elements.attachmentSummary );
+elements.attach.addEventListener( "click", () => {
+	byId( "attachment-files" ).value = "";
+	byId( "attachment-notice" ).textContent = "";
+	elements.attachments.showModal();
+} );
 byId( "close-attachments" ).addEventListener( "click", () => { if( !state.attachmentLoading ) { elements.attachments.close(); } } );
 elements.attachments.addEventListener( "cancel", ( event ) => { if( state.attachmentLoading ) { event.preventDefault(); } } );
 byId( "clear-attachments" ).addEventListener( "click", () => { if( state.attachmentLoading ) { return; } state.attachments = []; byId( "attachment-files" ).value = ""; updateAttachmentSummary(); elements.attachments.close(); } );
 byId( "attachment-form" ).addEventListener( "submit", async ( event ) => {
 	event.preventDefault();
+	await addAttachments( Array.from( byId( "attachment-files" ).files || [] ) );
+} );
+elements.prompt.addEventListener( "paste", event => {
+	const files = Array.from( event.clipboardData?.files || [] ).filter( file => file.type.startsWith( "image/" ) );
+	if( !files.length || elements.attach.disabled ) { return; }
+	event.preventDefault();
+	addAttachments( files );
+} );
+async function addAttachments( files ) {
 	if( state.attachmentLoading || busy() || state.loading || state.managing ) { return; }
 	state.attachmentLoading = true;
 	controls();
@@ -506,9 +617,9 @@ byId( "attachment-form" ).addEventListener( "submit", async ( event ) => {
 	button.disabled = true;
 	for( const id of [ "close-attachments", "clear-attachments", "attachment-files" ] ) { byId( id ).disabled = true; }
 	try {
-		const files = Array.from( byId( "attachment-files" ).files || [] );
-		if( !files.length || files.length > 8 || files.reduce( ( total, file ) => total + file.size, 0 ) > 2304 * 1024 ) { throw new Error( "请选择 1～8 个文件，合计不超过 2.25 MiB。" ); }
-		const attachments = [];
+		if( !files.length || state.attachments.length + files.length > 8 || files.reduce( ( total, file ) => total + file.size, 0 ) > 2304 * 1024 ) { throw new Error( "请选择 1～8 个文件，合计不超过 2.25 MiB。" ); }
+		// 全部文件成功读取后再更新草稿，保留之前已经选好的附件。
+		const attachments = [ ...state.attachments ];
 		for( const file of files ) {
 			if( !file.size ) { throw new Error( "附件不能为空：" + file.name ); }
 			const extension = file.name.split( "." ).pop().toLowerCase();
@@ -520,11 +631,20 @@ byId( "attachment-form" ).addEventListener( "submit", async ( event ) => {
 		}
 		if( attachments.reduce( ( total, attachment ) => total + attachment.data.length, 0 ) > 3 * 1024 * 1024 ) { throw new Error( "编码后的附件超过 3 MiB，请减少文件。" ); }
 		state.attachments = attachments;
+		byId( "attachment-files" ).value = "";
 		updateAttachmentSummary();
-		elements.attachments.close();
-	} catch( error ) { byId( "attachment-notice" ).textContent = error.message; }
-	finally { button.disabled = false; for( const id of [ "close-attachments", "clear-attachments", "attachment-files" ] ) { byId( id ).disabled = false; } state.attachmentLoading = false; controls(); }
-} );
+		if( elements.attachments.open ) { elements.attachments.close(); }
+	} catch( error ) {
+		if( elements.attachments.open ) { byId( "attachment-notice" ).textContent = error.message; }
+		else { notice( error.message ); }
+	} finally {
+		button.disabled = false;
+		for( const id of [ "close-attachments", "clear-attachments", "attachment-files" ] ) { byId( id ).disabled = false; }
+		state.attachmentLoading = false;
+		controls();
+		if( !elements.attachments.open ) { elements.prompt.focus(); }
+	}
+}
 
 async function manageAction( operation ) {
 	if( state.managing || state.loading || busy() || !state.selected ) { return; }
@@ -729,7 +849,7 @@ async function refreshUsage() {
 	const button = byId( "session-usage" );
 	personalUI.hideUsage();
 	button.hidden = true;
-	byId( "save-state" ).textContent = state.selected ? "本机会话" : "草稿仅在本窗口保留";
+	byId( "save-state" ).textContent = state.selected ? "本机会话" : "";
 	if( !state.selected || !state.messages.length ) { return; }
 	const rounds = state.messages.filter( item => item.role === "user" || item.role === "user_rich" ).length;
 	const value = number => Number.isSafeInteger( number ) ? number.toLocaleString( "zh-CN" ) : "未报告";

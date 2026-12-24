@@ -212,6 +212,32 @@ test( "设置是独立页面，模型只有一份表单，切换页面清空密�
 	assert.equal( document.querySelector( ".shell" ).hidden, false );
 } );
 
+test( "左键切换档案，右键打开档案菜单，当前档案不会重复切换", async () => {
+	const posts = [];
+	const { id, document, window } = await startPage( { agent_id: "first" }, ( url, body ) => {
+		if( url === "/api/personal/profiles" ) {
+			if( body ) { posts.push( body ); }
+			return json( { current: "first", profiles: [ { name: "甲", id: "first" }, { name: "乙", id: "second" } ] } );
+		}
+	} );
+	assert.ok( !id( "save-state" ).textContent.includes( "草稿" ) );
+	id( "personal-settings" ).click();
+	id( "manage-profiles" ).click();
+	await tick();
+	const [ first, second ] = id( "profile-list" ).querySelectorAll( ".profile-select" );
+	first.click();
+	const rightClick = new window.Event( "contextmenu", { bubbles: true, cancelable: true } );
+	second.parentElement.oncontextmenu( rightClick );
+	assert.ok( rightClick.defaultPrevented );
+	assert.match( document.querySelector( ".session-popup" ).textContent, /复制档案 ID/ );
+	assert.deepEqual( posts, [] );
+	document.dispatchEvent( Object.assign( new window.Event( "keydown" ), { key: "Escape" } ) );
+	assert.equal( document.querySelector( ".session-popup" ), null );
+	second.click();
+	await tick();
+	assert.deepEqual( posts, [ { action: "use", name: "乙", id: "second" } ] );
+} );
+
 test( "便携请求绑定档案，未发送附件阻止直接切换", async () => {
 	const posts = [];
 	const { id, state, elements } = await startPage( { agent_id: "first" }, ( url, body, headers ) => {
@@ -225,7 +251,7 @@ test( "便携请求绑定档案，未发送附件阻止直接切换", async () =
 	id( "personal-settings" ).click();
 	id( "manage-profiles" ).click();
 	await tick();
-	id( "profile-list" ).querySelector( "button" ).click();
+	id( "profile-list" ).querySelectorAll( ".profile-select" )[1].click();
 	assert.ok( id( "profile-list" ).querySelector( ".discard-drafts" ) );
 	assert.deepEqual( posts, [] );
 	id( "return-chat" ).click();

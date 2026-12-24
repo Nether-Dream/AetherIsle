@@ -7,6 +7,24 @@ Created Time  ->  2026-10-25 23:00:00 Sun
 
 function createMarkdownRenderer( markdownit ) {
 	const parser = markdownit( { html: false, linkify: false, breaks: false, typographer: false, maxNesting: 32 } );
+	// 中文引号与正文之间通常没有空格。只调整双星号的开闭方向，
+	// 配对、转义、代码和链接仍交给原解析器，避免改写模型返回的原文。
+	const cjk = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
+	parser.inline.State = class extends parser.inline.State {
+		scanDelims( start, splitWord ) {
+			const flags = super.scanDelims( start, splitWord );
+			if( flags.length !== 2 || this.src[start] !== "*" ) { return flags; }
+			const before = this.src[start - 1] || "", after = this.src[start + 2] || "";
+			if( cjk.test( before ) && /[“‘「『【（《〈"']/.test( after ) ) {
+				flags.can_open = true;
+				flags.can_close = false;
+			} else if( /[”’」』】）》〉"']/.test( before ) && cjk.test( after ) ) {
+				flags.can_close = true;
+				flags.can_open = false;
+			}
+			return flags;
+		}
+	};
 	const tags = new Set( [ "p", "h1", "h2", "h3", "h4", "h5", "h6", "blockquote", "ul", "ol", "li", "strong", "em", "s", "table", "thead", "tbody", "tr", "th", "td", "a" ] );
 	const validLink = ( value ) => {
 		if( !/^(https?:|mailto:)/i.test( value ) || /[\u0000-\u0020\u007f]/.test( value ) ) { return false; }

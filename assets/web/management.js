@@ -105,11 +105,14 @@ const management = ( () => {
 		finally { pending = false; }
 	}
 	function useProfile( item, line ) {
+		if( locked() || item.id === currentProfileId ) { return; }
 		if( busy() || state.loading || state.attachmentLoading ) { message( "任务结束后可切换档案。" ); return; }
 		const drafts = [ ...draftBySession ].some( ( [ id, value ] ) => id !== state.selected && value );
 		if( drafts || elements.prompt.value || state.attachments.length || draftAttachments.size ) {
 			if( !line.querySelector( ".discard-drafts" ) ) {
-				const confirm = button( "放弃本窗口所有未发草稿与附件并切换", () => change( "profiles", { action: "use", ...item } ) );
+				const confirm = button( "放弃未发内容并切换", () => {
+					if( !busy() && !state.loading && !state.attachmentLoading ) { change( "profiles", { action: "use", ...item } ); }
+				} );
 				confirm.classList.add( "discard-drafts" );
 				line.append( confirm );
 			}
@@ -126,8 +129,35 @@ const management = ( () => {
 			const data = await ( await api( "/api/personal/profiles" ) ).json();
 			if( version !== generation ) { return; }
 			for( const item of data.profiles ) {
-				const line = row( list, item.name === "default" ? "默认档案" : item.name, item.name + "  ·  " + item.id );
-				line.append( item.id === data.current ? text( "span", "正在使用" ) : button( "切换", () => useProfile( item, line ) ) );
+				const active = item.id === data.current;
+				const title = item.name === "default" ? "默认档案" : item.name;
+				const line = text( "div", "" );
+				line.className = "settings-row profile-row";
+				const select = button( title, () => useProfile( item, line ) );
+				select.className = "profile-select";
+				if( active ) {
+					select.setAttribute( "aria-current", "true" );
+					select.append( text( "span", "正在使用" ) );
+				}
+				const more = button( "⋯", () => menu() );
+				more.className = "session-more";
+				more.setAttribute( "aria-label", "操作档案 " + title );
+				function menu( event ) {
+					event?.preventDefault();
+					if( locked() ) { return; }
+					const entries = active ? [ [ "通用设置", () => el( "nav-preferences" ).click() ] ] :
+						[ [ "切换到此档案", () => useProfile( item, line ) ] ];
+					for( const [ label, value ] of [ [ "复制档案名称", item.name ], [ "复制档案 ID", item.id ] ] ) {
+						entries.push( [ label, async () => {
+							try { await navigator.clipboard.writeText( value ); message( "已复制" ); }
+							catch { message( "请手动复制 " + value ); }
+						} ] );
+					}
+					personalUI.openMenu( more, entries, event );
+				}
+				line.oncontextmenu = menu;
+				line.append( select, more );
+				list.append( line );
 			}
 		} catch( error ) { if( version === generation ) { message( error.message ); } }
 	}

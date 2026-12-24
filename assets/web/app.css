@@ -438,6 +438,29 @@ dialog input:focus { border-color: #b4ce91; }
 #identity-settings input[type=file] { display: none; }
 .chat-stage .attachment-button { color: #c4d5fb; flex: none; }
 .chat-stage .attachment-summary { color: #c4d5fb; }
+/* 为历史图片预留固定位置，加载完成时不会把正在阅读的消息推走。 */
+.attachment-strip { display: flex; flex-wrap: wrap; gap: 9px; align-items: center; }
+.message-body .attachment-strip:not(:last-child) { margin-bottom: 9px; }
+.attachment-tile { position: relative; max-width: 100%; color: inherit; font-size: 12px; }
+.attachment-tile:not(:has(.image-preview)) { padding: 7px 26px 7px 10px; background: #ffffff0c; border-radius: 8px; }
+.image-preview { display: grid; place-items: center; padding: 0; width: clamp(72px, 20vw, 128px); aspect-ratio: 1; border: 1px solid #b8ccff40; border-radius: 11px; overflow: hidden; background: #121625; color: #c7d5fb; cursor: zoom-in; }
+.image-preview img { display: block; width: 100%; height: 100%; min-height: 0; min-width: 0; object-fit: cover; }
+.image-preview:hover { border-color: #acc6ff; }
+.attachment-summary .attachment-strip { flex-wrap: nowrap; overflow-x: auto; padding-block: 5px; }
+.attachment-summary .attachment-tile { flex: none; }
+.attachment-summary .image-preview { width: 68px; }
+.remove-attachment { position: absolute; right: 2px; top: 2px; width: 21px; height: 21px; border: 1px solid #ffffff40; border-radius: 50%; background: #101424de; color: white; padding: 0; line-height: 1; }
+#image-dialog { width: fit-content; max-width: 96vw; max-height: 94dvh; padding: 0; background: #101422; }
+#image-dialog::backdrop { background: #060914da; }
+#image-dialog .close-dialog { position: absolute; right: 8px; top: 8px; background: #101424de; border-radius: 50%; color: #fff; }
+#full-image { display: block; max-width: 94vw; max-height: 91dvh; object-fit: contain; }
+.model-wait { display: flex; align-items: center; gap: 10px; padding: 12px 16px; font-size: 13px; color: #c3d4fc; }
+.messages .model-wait { padding: 0 0 24px 4px; }
+.model-wait::before { content: ""; flex: none; width: 12px; height: 12px; border: 2px solid #afc6ff40; border-top-color: currentColor; border-radius: 50%; }
+@media (prefers-reduced-motion: no-preference) {
+	.model-wait::before { animation: model-wait-spin 1s linear infinite; }
+	@keyframes model-wait-spin { to { transform: rotate(360deg); } }
+}
 .chat-stage .composer-toolbar { flex-wrap: wrap; gap: 6px; }
 .chat-stage .composer-actions { margin-left: auto; flex-wrap: wrap; gap: 6px; }
 .chat-stage .composer-actions:has(#queue-input:not([hidden])) .keyboard-hint { display: none; }
@@ -485,6 +508,11 @@ dialog input:focus { border-color: #b4ce91; }
 #profile-name { flex: 1 1 180px; max-width: 420px; }
 .settings-row { padding: 18px 2px; display: flex; align-items: center; gap: 14px; flex-wrap: wrap; border-top: 1px solid #313853; font-size: 14px; }
 .settings-row:first-child { margin-top: 24px; }
+#profile-list .profile-row { gap: 4px; padding: 0 8px; }
+.profile-row:hover, .profile-row:focus-within { background: #28345770; }
+.profile-select { flex: 1; min-width: 0; padding: 20px 8px; color: inherit; border: 0; background: none; display: flex; align-items: center; justify-content: space-between; gap: 12px; overflow-wrap: anywhere; font-weight: 600; text-align: left; }
+.profile-select[aria-current] { cursor: default; }
+.profile-select span { color: #7fe0d2; font-size: 13px; font-weight: normal; flex: none; }
 .settings-row > div:first-child { flex: 1 1 260px; min-width: 0; overflow-wrap: anywhere; }
 .settings-row small { margin: 4px 0 0; }
 .settings-row span { color: #78e1ca; }
