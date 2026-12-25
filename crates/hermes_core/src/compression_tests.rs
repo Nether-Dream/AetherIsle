@@ -7,6 +7,16 @@ use tokio::sync::Mutex;
 use crate::ToolCall;
 
 #[ test ]
+fn document_text_is_budgeted_but_not_copied_to_summary_requests() {
+	let files = vec![ InputAttachment::Text { name: "notes.md".into(), data: "binary-private".into(), text: "正文".repeat( 3000 ) } ];
+	let messages = vec![ Message::UserRich { content: "原问题".into(), attachments: files } ];
+	let projected = summary_projection( &messages );
+	assert!( projected[0].text().contains( "notes.md" ) );
+	assert!( !projected[0].text().contains( "正文" ) && !projected[0].text().contains( "binary-private" ) );
+	assert!( matches!( estimate_request( &messages, &[] ), Ok( count ) if count >= 6000 ) );
+}
+
+#[ test ]
 fn rich_summary_excludes_binary_and_reasoning_but_budget_counts_them() {
 	let messages = vec![ Message::UserRich { content: "附件问题".into(), attachments: vec![ InputAttachment::Image { mime_type: "image/png".into(), data: "binary-sentinel".repeat( 1000 ) } ] }, Message::AssistantRich { content: "可见答案".into(), tool_calls: Vec::new(), reasoning: vec![ crate::ReasoningBlock::Plain { text: "private-thinking-sentinel".repeat( 1000 ) } ] } ];
 	let projected = summary_projection( &messages );

@@ -235,8 +235,15 @@ async fn send_text( events: &mpsc::Sender< AgentEvent >, cancel: &CancellationTo
 impl ModelProvider for OpenAiProvider {
 	fn validate_input( &self, attachments: &[ InputAttachment ] ) -> Result< (), AgentError > {
 		for attachment in attachments {
-			let enabled = match attachment { InputAttachment::Image { .. } => self.options.capabilities.image, InputAttachment::Audio { .. } => self.options.capabilities.audio, InputAttachment::Document { .. } => self.options.capabilities.document };
-			if enabled == Some( false ) { return Err( wire::error( "模型能力配置明确不支持该附件类型" ) ); }
+			let caps = &self.options.capabilities;
+			let ( kind, enabled ) = match attachment {
+				InputAttachment::Text { .. } => continue,
+				InputAttachment::Image { .. } => ( "图片", caps.image ),
+				InputAttachment::Audio { .. } => ( "音频", caps.audio ),
+				InputAttachment::Video { .. } => ( "视频", caps.video ),
+				InputAttachment::Document { .. } => ( "原生文档", caps.document ),
+			};
+			if enabled == Some( false ) { return Err( AgentError::InvalidInput( format!( "当前模型不支持{kind}输入，请更换模型或移除对应附件" ) ) ); }
 			if let Err( error ) = wire::attachment( attachment, self.options.protocol ) { return Err( error ); }
 		}
 		Ok( () )

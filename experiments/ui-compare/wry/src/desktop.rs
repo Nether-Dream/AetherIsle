@@ -132,11 +132,21 @@ fn run(root: PathBuf) {
             let _sent = pages.send_event(UiEvent::Page(msg.body().to_owned()));
         });
     #[cfg(all(test, windows))]
-    let view = view.with_initialization_script(&format!(
-        "window.checkReopen={};\n{}",
-        root.join("config/personal.json").is_file(),
-        include_str!("desktop.live.js")
-    ));
+    let view = if let Ok(port) = std::env::var("AIWS_ATTACHMENT_TEST_PORT") {
+        let Ok(port) = port.parse::<u16>() else {
+            panic!("无效的本机测试端口")
+        };
+        view.with_initialization_script(&format!(
+            "window.checkPort={port};\n{}",
+            include_str!("desktop.attachments.js")
+        ))
+    } else {
+        view.with_initialization_script(&format!(
+            "window.checkReopen={};\n{}",
+            root.join("config/personal.json").is_file(),
+            include_str!("desktop.live.js")
+        ))
+    };
     let view = match view.build(&window) {
         Ok(view) => view,
         Err(_) => {
@@ -184,9 +194,18 @@ fn run(root: PathBuf) {
                 return;
             }
             if let Event::UserEvent(UiEvent::Page(msg)) = &event {
+                if matches!(msg.as_str(), "dragEnter" | "dragOver" | "drop")
+                    && std::env::var_os("AIWS_ATTACHMENT_TEST_PORT").is_some()
+                {
+                    tests::drag_files(&view, &root, msg);
+                    return;
+                }
                 if matches!(
                     msg.as_str(),
                     "preview-models"
+                        | "preview-drop"
+                        | "preview-draft"
+                        | "preview-profiles"
                         | "preview-setup"
                         | "preview-welcome"
                         | "preview-settings"
@@ -284,6 +303,53 @@ fn run(root: PathBuf) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    // 仅在隔离测试中读取三份固定样本。网页不能指定路径，鼠标和用户窗口不参与。
+    #[cfg(windows)]
+    pub(super) fn drag_files(view: &wry::WebView, root: &std::path::Path, phase: &str) {
+        use webview2_com::{
+            CallDevToolsProtocolMethodCompletedHandler, CoTaskMemPWSTR,
+            Microsoft::Web::WebView2::Win32::ICoreWebView2Controller4,
+        };
+        use windows_core::Interface;
+        use wry::WebViewExtWindows;
+        let Ok(controller) = view.controller().cast::<ICoreWebView2Controller4>() else {
+            panic!("无法检查 WebView2 外部拖放开关")
+        };
+        let mut enabled = windows_core::BOOL::default();
+        // SAFETY: 在窗口线程上读取该控件的开关，输出地址指向活跃的本地变量。
+        if let Err(error) = unsafe { controller.AllowExternalDrop(&mut enabled) } {
+            panic!("读取外部拖放开关失败 {error}");
+        }
+        assert!(enabled.as_bool(), "WebView2 禁止外部拖放");
+        let files =
+            ["config/N90-FHD.jpg", "项目进展.docx", "观测笔记.md"].map(|name| root.join(name));
+        assert!(files.iter().all(|path| path.is_file()));
+        let args = serde_json::json!({
+            "type": phase, "x": 510, "y": 280,
+            "data": { "files": files, "items": [], "dragOperationsMask": 1 }
+        })
+        .to_string();
+        let method = CoTaskMemPWSTR::from("Input.dispatchDragEvent");
+        let args = CoTaskMemPWSTR::from(args.as_str());
+        let completed =
+            CallDevToolsProtocolMethodCompletedHandler::create(Box::new(|status, raw| {
+                if let Err(error) = status {
+                    eprintln!("控件拖放失败 {error} {raw}");
+                }
+                Ok(())
+            }));
+        // SAFETY: 与下方预览共用窗口线程，参数的所有者在调用返回前保持有效。
+        if let Err(error) = unsafe {
+            view.webview().CallDevToolsProtocolMethod(
+                *method.as_ref().as_pcwstr(),
+                *args.as_ref().as_pcwstr(),
+                &completed,
+            )
+        } {
+            panic!("发送控件拖放事件失败 {error}");
+        }
+    }
+
     // 仅截取从空目录运行的测试页面，不截取桌面或其他应用。
     #[cfg(windows)]
     pub(super) fn preview(view: &wry::WebView, path: PathBuf) {
@@ -308,6 +374,24 @@ mod tests {
                 &completed,
             )
         };
+    }
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "由 check-portable.cjs 创建空目录及本机模拟模型后运行"]
+    fn desktop_attachments() {
+        let Some(path) = std::env::var_os("AIWS_DESKTOP_CHECK_DIR") else {
+            panic!("缺少隔离测试目录")
+        };
+        let root = PathBuf::from(path);
+        assert!(std::env::var_os("AIWS_ATTACHMENT_TEST_PORT").is_some());
+        assert!(root.is_absolute() && root.join("AiWS.exe").is_file());
+        assert!(!root.join("profiles").exists() && !root.join("webview").exists());
+        assert!(!root.join("config/personal.json").exists());
+        assert_eq!(
+            std::env::var_os("WEBVIEW2_USER_DATA_FOLDER"),
+            Some(root.join("webview").into_os_string())
+        );
+        run(root);
     }
     #[cfg(windows)]
     #[test]

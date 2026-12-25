@@ -160,8 +160,15 @@ dialog input:focus { border-color: #b4ce91; }
 .archive-filter { display: flex; align-items: center; gap: 7px; color: #89947e; font-size: 11px; margin: 0 10px 9px; }
 .archive-filter input { width: auto; margin: 0; }
 #sessions-dialog .archive-filter { margin: 12px 0; }
-.attachment-button { border: 0; background: transparent; color: #acba98; font-size: 12px; padding: 5px; }
-.attachment-summary { padding: 0 18px 6px; color: #a7b990; font-size: 12px; overflow-wrap: anywhere; }
+.attachment-button { display: grid; place-items: center; width: 32px; height: 32px; flex: none; border: 0; border-radius: 50%; background: #ffffff0d; color: #acba98; padding: 0; }
+.attachment-button:hover:not(:disabled), .attachment-button:focus-visible { background: #ffffff1c; }
+.attachment-summary { padding: 9px 14px 0; color: #a7b990; font-size: 12px; overflow-wrap: anywhere; }
+/* 拖放提示覆盖整个聊天窗口，不占布局空间，不截走下层的拖放事件。 */
+#file-drop:not([hidden]) { display: grid; position: fixed; inset: 0; z-index: 1000; pointer-events: none; place-items: center; background: #102657ac; outline: 2px dashed #93b9ffb0; outline-offset: -12px; }
+#file-drop > div { display: grid; justify-items: center; gap: 7px; border: 1px solid #a9c8ff57; border-radius: 16px; padding: 20px 28px; color: #f6f8ff; background: #182745f5; box-shadow: 0 12px 42px #04092458; }
+#file-drop svg { color: #a9c7ff; margin-bottom: 3px; }
+#file-drop strong { font-size: 15px; }
+#file-drop small { font-size: 12px; color: #b7c8e8; }
 #manage-dialog { max-height: 85dvh; overflow-y: auto; }
 #manage-dialog form + form { border-top: 1px solid #3d4636; padding-top: 17px; margin-top: 20px; }
 #manage-dialog select { display: block; width: 100%; color: #d8dfd0; background: #20251e; border: 1px solid #4d5a44; border-radius: 7px; padding: 10px; margin-top: 8px; }
@@ -169,7 +176,7 @@ dialog input:focus { border-color: #b4ce91; }
 .session-links { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 20px; }
 .session-links button { font-size: 12px; border-radius: 7px; padding: 6px; }
 #usage-report { line-height: 1.8; }
-#manage-notice, #attachment-notice { color: #d1c08b; }
+#manage-notice { color: #d1c08b; }
 #sessions-dialog .session-list { display: block; max-height: 52dvh; min-height: 90px; margin: 18px -7px; padding: 0 4px; }
 #sessions-dialog .session-item strong { font-size: 13px; }
 #sessions-dialog .session-item { padding: 13px 11px; }
@@ -442,13 +449,16 @@ dialog input:focus { border-color: #b4ce91; }
 .attachment-strip { display: flex; flex-wrap: wrap; gap: 9px; align-items: center; }
 .message-body .attachment-strip:not(:last-child) { margin-bottom: 9px; }
 .attachment-tile { position: relative; max-width: 100%; color: inherit; font-size: 12px; }
-.attachment-tile:not(:has(.image-preview)) { padding: 7px 26px 7px 10px; background: #ffffff0c; border-radius: 8px; }
+.attachment-tile:not(:has(.image-preview)) { display: grid; gap: 4px; padding: 10px 13px; background: #ffffff0c; border: 1px solid #b8ccff30; border-radius: 10px; }
+.attachment-tile small { font-size: 11px; opacity: .76; }
+.attachment-name { display: block; min-width: 0; max-width: min(230px,45vw); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 550; }
 .image-preview { display: grid; place-items: center; padding: 0; width: clamp(72px, 20vw, 128px); aspect-ratio: 1; border: 1px solid #b8ccff40; border-radius: 11px; overflow: hidden; background: #121625; color: #c7d5fb; cursor: zoom-in; }
 .image-preview img { display: block; width: 100%; height: 100%; min-height: 0; min-width: 0; object-fit: cover; }
 .image-preview:hover { border-color: #acc6ff; }
 .attachment-summary .attachment-strip { flex-wrap: nowrap; overflow-x: auto; padding-block: 5px; }
 .attachment-summary .attachment-tile { flex: none; }
-.attachment-summary .image-preview { width: 68px; }
+.attachment-summary .attachment-tile:not(:has(.image-preview)) { padding-right: 32px; }
+.attachment-summary .image-preview { width: clamp(64px,10vh,100px); }
 .remove-attachment { position: absolute; right: 2px; top: 2px; width: 21px; height: 21px; border: 1px solid #ffffff40; border-radius: 50%; background: #101424de; color: white; padding: 0; line-height: 1; }
 #image-dialog { width: fit-content; max-width: 96vw; max-height: 94dvh; padding: 0; background: #101422; }
 #image-dialog::backdrop { background: #060914da; }

@@ -119,7 +119,11 @@ pub fn estimate_request( messages: &[ Message ], tools: &[ ToolSpec ] ) -> Resul
 	for message in messages {
 		if let Message::UserRich { attachments, .. } = message {
 			for attachment in attachments {
-				let estimate = match attachment { InputAttachment::Image { .. } => 4096, InputAttachment::Audio { data, .. } | InputAttachment::Document { data, .. } => data.len().div_ceil( 8 ).max( 4096 ) };
+				let estimate = match attachment {
+					InputAttachment::Text { text, .. } => estimate_text( text ),
+					InputAttachment::Image { .. } => 4096,
+					InputAttachment::Video { data, .. } | InputAttachment::Audio { data, .. } | InputAttachment::Document { data, .. } => data.len().div_ceil( 8 ).max( 4096 ),
+				};
 				tokens = tokens.saturating_add( estimate );
 			}
 		}
@@ -135,6 +139,8 @@ pub fn summary_projection( messages: &[ Message ] ) -> Vec< Message > {
 	messages.iter().map( |message| match message {
 		Message::UserRich { content, attachments } => {
 			let labels: Vec< String > = attachments.iter().map( |attachment| match attachment {
+				InputAttachment::Text { name, .. } => format!( "文字附件 {name}" ),
+				InputAttachment::Video { name, mime_type, .. } => format!( "视频 {name}（{mime_type}）" ),
 				InputAttachment::Image { mime_type, .. } => format!( "图片 {mime_type}" ),
 				InputAttachment::Audio { format, .. } => format!( "音频 {format}" ),
 				InputAttachment::Document { mime_type, name, .. } => format!( "文档 {name}（{mime_type}）" ),

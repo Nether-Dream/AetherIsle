@@ -51,9 +51,9 @@ impl Filter {
 				Ok( Value::String( self.text( value ) ) )
 			},
 			Value::Object( fields ) => {
-				let mut copy = serde_json::Map::new(); let attachment = matches!( fields.get( "type" ).and_then( Value::as_str ), Some( "image" | "audio" | "document" ) ) && fields.contains_key( "data" );
+				let mut copy = serde_json::Map::new(); let attachment = matches!( fields.get( "type" ).and_then( Value::as_str ), Some( "image" | "audio" | "video" | "document" | "text" ) ) && fields.contains_key( "data" );
 				for ( name, value ) in fields {
-					let value = if sensitive( name ) || attachment && name == "data" { Value::String( MASK.into() ) } else { match self.value( value, depth + 1, budget ) { Ok( value ) => value, Err( error ) => return Err( error ) } };
+					let value = if sensitive( name ) || attachment && matches!( name.as_str(), "data" | "text" ) { Value::String( MASK.into() ) } else { match self.value( value, depth + 1, budget ) { Ok( value ) => value, Err( error ) => return Err( error ) } };
 					copy.insert( self.text( name ), value );
 				} Ok( Value::Object( copy ) )
 			},
@@ -83,6 +83,18 @@ mod tests {
 		let before = archive.to_string(); let result = match copy( &archive ) { Ok( value ) => value, Err( error ) => panic!( "{error}" ) }; let result = result.to_string();
 		for private in [ "sk-abcdefghijk1234567890", "opaque-value", "opaque-url", "secret-with-spaces", "private-material", "opaque-json", "opaque-base64", "user:password" ] { assert!( !result.contains( private ), "unmasked fixture: {private}" ); }
 		assert!( result.contains( "keep=yes" ) ); assert_eq!( before, archive.to_string() ); assert!( result.contains( "redaction" ) );
+	}
+	#[ test ]
+	fn redaction_omits_both_attachment_bytes_and_extracted_text() {
+		let original = serde_json::json!( { "text": "问题", "attachments": [
+			{ "type": "text", "name": "报告.docx", "data": "private-archive", "text": "private-body" },
+			{ "type": "video", "name": "视频.mp4", "data": "private-video" }
+		] } );
+		let cleaned = match copy( &original ) { Ok( value ) => value, Err( error ) => panic!( "{error}" ) };
+		assert!( !cleaned.to_string().contains( "private-" ) );
+		assert_eq!( cleaned["text"], "问题" );
+		assert_eq!( cleaned["attachments"][0]["name"], "报告.docx" );
+		assert_eq!( original["attachments"][0]["text"], "private-body" );
 	}
 	#[ test ]
 	fn secret_export_keeps_regular_fields_and_is_idempotent() {

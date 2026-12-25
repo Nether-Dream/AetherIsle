@@ -34,7 +34,7 @@ function application( fetch, FileReader = class {} ) {
 		dialog.showModal = () => { dialog.open = true; };
 		dialog.close = () => { dialog.open = false; };
 	}
-	const source = fs.readFileSync( path.resolve( __dirname, "../../../assets/web/app.js" ), "utf8" );
+	const source = [ "attachments.js", "app.js" ].map( file => fs.readFileSync( path.resolve( __dirname, "../../../assets/web", file ), "utf8" ) ).join( "\n" );
 	const end = source.lastIndexOf( "\nstart();" );
 	assert.ok( end > 0 );
 	const app = vm.runInNewContext( source.slice( 0, end ) + "\n({ state, elements, sendMessage, renderMessages, renderSessions, controls });", {
@@ -53,32 +53,38 @@ function application( fetch, FileReader = class {} ) {
 
 function usage() { return json( { requests_with_usage: 1, usage: { input_tokens: null, output_tokens: 17 }, scope: "仅供应商已回报部分" } ); }
 
-test( "attachment selection rejects overlapping submits and keeps composer locked while encoding", async () => {
+test( "加号和 Ctrl+U 直接选文件，读取期间不能重入或发送，取消选择不清草稿", async () => {
 	const readers = [];
 	const requests = [];
 	class Reader { readAsDataURL( file ) { this.file = file; readers.push( this ); } }
 	const app = application( async ( url ) => { requests.push( url ); throw new Error( "附件选择不得发出HTTP请求" ); }, Reader );
-	Object.defineProperty( app.byId( "attachment-files" ), "files", { value: [ { name: "sample.png", size: 4 } ] } );
+	const picker = app.byId( "attachment-files" );
+	let opened = 0;
+	picker.addEventListener( "click", () => opened++ );
+	assert.equal( app.byId( "attachment-dialog" ), null );
+	assert.ok( picker.hidden );
 	app.elements.attach.click();
-	assert.equal( app.elements.attachments.open, true );
-	app.submit( "attachment-form" );
-	app.submit( "attachment-form" );
+	assert.equal( opened, 1 );
+	const key = Object.assign( new app.window.Event( "keydown", { cancelable: true } ), { ctrlKey: true, key: "u" } );
+	app.document.dispatchEvent( key );
+	assert.equal( opened, 2 );
+	assert.ok( key.defaultPrevented );
+	const select = () => picker.dispatchEvent( new app.window.Event( "change" ) );
+	Object.defineProperty( picker, "files", { value: [ { name: "sample.png", size: 4 } ], writable: true } );
+	select();
+	select();
 	assert.equal( readers.length, 1 );
-	assert.equal( app.byId( "confirm-attachments" ).disabled, true );
 	assert.equal( app.elements.send.disabled, true );
 	assert.equal( app.elements.newButton.disabled, true );
 	assert.equal( app.elements.attach.disabled, true );
-	assert.equal( app.byId( "clear-attachments" ).disabled, true );
-	assert.equal( app.byId( "close-attachments" ).disabled, true );
-	const cancel = new app.window.Event( "cancel", { cancelable: true } );
-	app.elements.attachments.dispatchEvent( cancel );
-	assert.equal( cancel.defaultPrevented, true );
 	app.elements.prompt.value = "不能越过读取请求发送";
 	await app.sendMessage( { preventDefault() {} } );
 	assert.deepEqual( requests, [] );
 	readers[ 0 ].result = "data:image/png;base64,cGl4ZWw=";
 	readers[ 0 ].onload();
-	await until( () => !app.elements.attachments.open, "附件读取结束" );
+	await until( () => !app.state.attachmentLoading, "附件读取结束" );
+	picker.files = [];
+	select();
 	assert.equal( app.state.attachments.length, 1 );
 	assert.equal( app.state.attachments[ 0 ].data, "cGl4ZWw=" );
 	assert.equal( app.elements.send.disabled, false );
@@ -92,6 +98,79 @@ test( "attachment selection rejects overlapping submits and keeps composer locke
 	strip.querySelector( ".remove-attachment" ).click();
 	assert.equal( app.state.attachments.length, 0 );
 	assert.equal( strip.hidden, true );
+} );
+
+function dragEvent( app, type, transfer, target = app.document ) {
+	const event = new app.window.Event( type, { bubbles: true, cancelable: true } );
+	event.dataTransfer = transfer;
+	target.dispatchEvent( event );
+	return event.defaultPrevented;
+}
+
+test( "可在聊天内容或输入框放下多种文件，离开和取消时消除遮罩，保留普通文字拖放", async () => {
+	class Reader { readAsDataURL() { this.result = "data:;base64,YQ=="; this.onload(); } }
+	const app = application( () => assert.fail( "松手不直接发送" ), Reader );
+	const overlay = app.byId( "file-drop" );
+	const transfer = { types: [ "Files" ] };
+	assert.equal( dragEvent( app, "dragover", { types: [ "text/plain" ] } ), false );
+	assert.equal( dragEvent( app, "drop", { types: [ "text/uri-list" ] } ), false );
+	assert.equal( dragEvent( app, "dragenter", transfer, app.elements.messages ), true );
+	assert.equal( transfer.dropEffect, "copy" );
+	assert.equal( overlay.hidden, false );
+	dragEvent( app, "dragenter", transfer, app.elements.prompt );
+	dragEvent( app, "dragleave", transfer, app.elements.messages );
+	assert.equal( overlay.hidden, false );
+	dragEvent( app, "dragleave", transfer, app.elements.prompt );
+	assert.equal( overlay.hidden, true );
+	dragEvent( app, "dragover", transfer );
+	app.document.dispatchEvent( Object.assign( new app.window.Event( "keydown" ), { key: "Escape" } ) );
+	assert.equal( overlay.hidden, true );
+	app.elements.prompt.value = "保留原文";
+	transfer.files = [ "项目.docx", "README", "星云.JPEG", "语音.mp3", "片段.mp4", "报告.pdf" ].map( name => ( { name, size: 1 } ) );
+	assert.equal( dragEvent( app, "drop", transfer, app.elements.messages ), true );
+	assert.equal( overlay.hidden, true );
+	await until( () => !app.state.attachmentLoading, "读取拖入的文件" );
+	assert.equal( app.elements.prompt.value, "保留原文" );
+	assert.deepEqual( Array.from( app.state.attachments, a => a.type ), [ "text", "text", "image", "audio", "video", "document" ] );
+	assert.match( app.elements.attachmentSummary.textContent, /项目\.docx/ );
+	assert.equal( app.elements.attachmentSummary.querySelectorAll( "img" ).length, 1 );
+	assert.equal( app.elements.attachmentSummary.querySelectorAll( ".remove-attachment" ).length, 6 );
+	transfer.files = [ { name: "追加.md", size: 1 }, { name: "示例.ts", type: "video/mp2t", size: 1 } ];
+	dragEvent( app, "drop", transfer, app.elements.prompt );
+	await until( () => !app.state.attachmentLoading, "追加附件" );
+	assert.equal( app.state.attachments[6].name, "追加.md" );
+	assert.equal( app.state.attachments[7].type, "text" );
+} );
+
+test( "已选和新文件合并限额，读取失败、目录、对话框内误放均不破坏原草稿", async () => {
+	const reads = [];
+	class Reader {
+		readAsDataURL( file ) {
+			reads.push( file.name );
+			if( file.name === "坏文件" ) { this.onerror(); return; }
+			this.result = "data:;base64,YQ=="; this.onload();
+		}
+	}
+	const app = application( () => assert.fail( "没有请求" ), Reader );
+	const original = app.state.attachments = [ { type: "text", name: "已有", data: "YQ==" } ];
+	const drop = ( files, items = [] ) => dragEvent( app, "drop", { types: [ "Files" ], files, items } );
+	assert.equal( drop( [ { name: "文件夹", size: 1 } ], [ { webkitGetAsEntry: () => ( { isDirectory: true } ) } ] ), true );
+	assert.match( app.elements.notice.textContent, /选择文件/ );
+	assert.equal( drop( [ { name: "超限", size: 2304 * 1024 } ] ), true );
+	assert.match( app.elements.notice.textContent, /2.25 MiB/ );
+	assert.equal( drop( [ { name: "空的.md", size: 0 } ] ), true );
+	assert.match( app.elements.notice.textContent, /为空/ );
+	const dialog = app.byId( "image-dialog" );
+	dialog.setAttribute( "open", "" );
+	assert.equal( drop( [ { name: "误放.txt", size: 10 } ] ), true );
+	dialog.removeAttribute( "open" );
+	assert.deepEqual( reads, [] );
+	drop( [ { name: "第一份", size: 1 }, { name: "坏文件", size: 1 } ] );
+	await until( () => !app.state.attachmentLoading, "失败后解锁输入" );
+	assert.deepEqual( reads, [ "第一份", "坏文件" ] );
+	assert.equal( app.state.attachments, original );
+	assert.equal( app.elements.attach.disabled, false );
+	assert.match( app.elements.notice.textContent, /坏文件/ );
 } );
 
 test( "粘贴图片追加到原草稿，超过数量限制不改动已选附件，普通粘贴不拦截", async () => {

@@ -29,7 +29,7 @@ function application( fetch ) {
 		dialog.showModal = () => { dialog.open = true; };
 		dialog.close = () => { dialog.open = false; };
 	}
-	const source = fs.readFileSync( path.resolve( __dirname, "../../../assets/web/app.js" ), "utf8" );
+	const source = [ "attachments.js", "app.js" ].map( file => fs.readFileSync( path.resolve( __dirname, "../../../assets/web", file ), "utf8" ) ).join( "\n" );
 	const end = source.lastIndexOf( "\nstart();" );
 	assert.ok( end > 0 );
 	const app = vm.runInNewContext( source.slice( 0, end ) + "\n({ state, elements, sendMessage, selectSession, controls });", {
@@ -114,6 +114,16 @@ test( "history and session-list recovery errors release loading and leave the UI
 	}
 } );
 
+async function waitForTurnAcceptance( app, active ) {
+	// 模拟服务开始构建响应时，前端还没有收到响应头。先核实这时不能把原附件重复放入队列。
+	await active.promise;
+	assert.equal( app.elements.attach.disabled, true );
+	assert.equal( app.elements.queue.disabled, true );
+	await new Promise( resolve => setImmediate( resolve ) );
+	assert.equal( app.elements.attach.disabled, false );
+	assert.equal( app.elements.prompt.value, "" );
+}
+
 test( "late queue acknowledgement drains once after completion and keeps a newer draft", async () => {
 	const queued = deferred(), recovery = deferred(), active = deferred(), first = deferred();
 	let stream, drains = 0, lists = 0;
@@ -126,7 +136,7 @@ test( "late queue acknowledgement drains once after completion and keeps a newer
 		if( url === "/api/sessions" ) { return json( { sessions: app.state.sessions } ); }
 		throw new Error( "unexpected request: " + url );
 	} );
-	const pending = app.sendMessage( { preventDefault() {} } ); await active.promise;
+	const pending = app.sendMessage( { preventDefault() {} } ); await waitForTurnAcceptance( app, active );
 	app.elements.prompt.value = "排队输入"; app.elements.prompt.dispatchEvent( new app.window.Event( "input" ) );
 	assert.equal( app.elements.queue.hidden, false ); assert.equal( app.elements.prompt.disabled, false );
 	app.elements.queue.click(); app.elements.queue.click();
@@ -148,7 +158,7 @@ test( "cancelled turn leaves the saved queue pending without starting another re
 		if( url === "/api/sessions" ) { return json( { sessions: app.state.sessions } ); }
 		throw new Error( "unexpected request: " + url );
 	} );
-	const pending = app.sendMessage( { preventDefault() {} } ); await active.promise;
+	const pending = app.sendMessage( { preventDefault() {} } ); await waitForTurnAcceptance( app, active );
 	app.elements.prompt.value = "下一步"; app.elements.prompt.dispatchEvent( new app.window.Event( "input" ) ); app.elements.queue.click(); await saved.promise;
 	stream.enqueue( new TextEncoder().encode( 'data: {"type":"cancelled"}\n\n' ) ); stream.close(); await pending;
 	assert.equal( listReads, 0 ); assert.equal( app.state.controller, null );
@@ -167,7 +177,7 @@ test( "本轮排队不能触发旧消息自动发送", async () => {
 		throw Error( url );
 	} );
 	const pending = app.sendMessage( { preventDefault() {} } );
-	await active.promise;
+	await waitForTurnAcceptance( app, active );
 	app.elements.prompt.value = "本轮排队";
 	app.elements.prompt.dispatchEvent( new app.window.Event( "input" ) );
 	app.elements.queue.click();

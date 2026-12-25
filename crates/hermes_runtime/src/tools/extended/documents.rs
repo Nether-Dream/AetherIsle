@@ -39,21 +39,12 @@ fn extract( path: PathBuf, args: ReadArgs, cancel: CancellationToken ) -> Result
 	if bytes.len() > MAX_INPUT { return Err( AgentError::LimitExceeded( "读取期间文档增长超过16 MiB".into() ) ); }
 	let extension = match path.extension().and_then( |value| value.to_str() ) { Some( value ) => value.to_ascii_lowercase(), None => String::new() };
 	let mut warnings = Vec::new();
-	let content = match extension.as_str() {
-		"pdf" => {
-			warnings.push( "仅PDF文字层，未执行OCR或检查图像；提取顺序不等于视觉布局" );
-			match pdf_text( &bytes, &cancel ) { Ok( text ) => text, Err( error ) => return Err( error ) }
-		},
-		"docx" | "pptx" | "xlsx" | "odt" | "ods" | "epub" => match office_text( bytes, &extension, &cancel ) { Ok( text ) => text, Err( error ) => return Err( error ) },
-		"db" | "sqlite" | "sqlite3" => match sqlite_text( &path, &cancel ) { Ok( text ) => text, Err( error ) => return Err( error ) },
-		"ipynb" => match notebook_text( &bytes ) { Ok( text ) => text, Err( error ) => return Err( error ) },
-		"html" | "htm" | "xhtml" => {
-			let source = match decode_text( &bytes ) { Ok( source ) => source, Err( error ) => return Err( error ) };
-			match html_text( &source ) { Ok( ( _, text, _ ) ) => text, Err( error ) => return Err( error ) }
-		},
-		"doc" | "xls" | "ppt" | "rtf" => return Err( AgentError::Tool( "该旧版文档格式尚未支持，请先转换为DOCX/XLSX/PPTX或UTF-8；未调用Python转换".into() ) ),
-		_ => match decode_text( &bytes ) { Ok( text ) => text, Err( error ) => return Err( error ) },
+	if extension == "pdf" { warnings.push( "仅PDF文字层，未执行OCR或检查图像；提取顺序不等于视觉布局" ); }
+	let parsed = match extension.as_str() {
+		"db" | "sqlite" | "sqlite3" => sqlite_text( &path, &cancel ),
+		_ => document_text( &extension, bytes, &cancel ),
 	};
+	let content = match parsed { Ok( text ) => text, Err( error ) => return Err( error ) };
 	if cancel.is_cancelled() { return Err( AgentError::Cancelled ); }
 	if content.len() > MAX_EXTRACTED { return Err( AgentError::LimitExceeded( "提取文字超过2 MiB，请拆分文档后读取".into() ) ); }
 	if content.trim().is_empty() { warnings.push( "未提取到文字；不代表文档没有可见内容，图像/扫描件需其他读取方式" ); }
@@ -68,6 +59,29 @@ fn extract( path: PathBuf, args: ReadArgs, cancel: CancellationToken ) -> Result
 	}
 	if lines.is_empty() && next_offset.is_some() { return Err( AgentError::LimitExceeded( "单行超过100000字符，无法按完整行返回；请使用文件搜索定位片段".into() ) ); }
 	output( &json!( { "path": args.path, "format": extension, "lines": lines, "total_lines": total_lines, "next_offset": next_offset, "truncated": next_offset.is_some(), "warnings": warnings } ) )
+}
+
+// ND-Astralan · 上传的文件与 read_document 共用纯字节解析。这里没有工作区路径权限，
+// 文件名只用于选择解析方式，绝不按上传者给的路径打开本机文件。
+pub fn document_text( extension: &str, bytes: Vec< u8 >, cancel: &CancellationToken ) -> Result< String, AgentError > {
+	if cancel.is_cancelled() { return Err( AgentError::Cancelled ); }
+	if bytes.len() > MAX_INPUT { return Err( AgentError::LimitExceeded( "文档超过16 MiB".into() ) ); }
+	let result = match extension {
+		"pdf" => pdf_text( &bytes, cancel ),
+		"docx" | "pptx" | "xlsx" | "odt" | "ods" | "epub" => office_text( bytes, extension, cancel ),
+		"ipynb" => notebook_text( &bytes ),
+		"html" | "htm" | "xhtml" => {
+			let source = match decode_text( &bytes ) { Ok( source ) => source, Err( error ) => return Err( error ) };
+			html_text( &source ).map( |( _, text, _ )| text )
+		},
+		"doc" | "xls" | "ppt" | "rtf" => Err( AgentError::Tool( "请先转换为 DOCX、XLSX、PPTX 或 UTF-8 文本".into() ) ),
+		"db" | "sqlite" | "sqlite3" => Err( AgentError::Tool( "请先把需要的数据库内容导出为文本".into() ) ),
+		_ => decode_text( &bytes ),
+	};
+	match result {
+		Ok( text ) if text.len() > MAX_EXTRACTED => Err( AgentError::LimitExceeded( "提取文字超过2 MiB，请拆分文档后读取".into() ) ),
+		other => other,
+	}
 }
 
 pub(super) fn decode_text( bytes: &[ u8 ] ) -> Result< String, AgentError > {
@@ -197,9 +211,12 @@ fn office_text( bytes: Vec< u8 >, extension: &str, cancel: &CancellationToken ) 
 		if cancel.is_cancelled() { return Err( AgentError::Cancelled ); }
 		let source = match archive_part( &mut archive, &name, &mut budget ) { Ok( source ) => source, Err( error ) => return Err( error ) };
 		let part = if extension == "epub" { match html_text( &source ) { Ok( ( _, text, _ ) ) => text, Err( error ) => return Err( error ) } } else if extension == "xlsx" { match worksheet( &source, &shared ) { Ok( text ) => text, Err( error ) => return Err( error ) } } else { match xml_text( &source ) { Ok( text ) => text, Err( error ) => return Err( error ) } };
+		// 只有插图的文档不应把压缩包内的路径当成正文交给模型。
+		if part.trim().is_empty() { continue; }
 		text.push_str( &format!( "\n[{name}]\n{part}\n" ) );
 		if text.len() > MAX_EXTRACTED { return Err( AgentError::LimitExceeded( "文档提取文字超过2 MiB".into() ) ); }
 	}
+	if text.is_empty() { return Ok( text ); }
 	if extension == "xlsx" { text.push_str( "\n[公式使用文件缓存值，不重新计算；未读取批注/图形，工作表按部件编号显示]\n" ); }
 	if extension == "epub" { text.push_str( "\n[按正文部件名提取，未按阅读器排版或目录重排]\n" ); }
 	Ok( text )

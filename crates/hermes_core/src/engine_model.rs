@@ -23,8 +23,34 @@ impl EngineModel {
 	}
 	pub(super) fn validate_input( &self, input: &str, attachments: &[ crate::InputAttachment ] ) -> Result< (), AgentError > {
 		if input.trim().is_empty() && attachments.is_empty() { return Err( AgentError::InvalidInput( "提问和附件不能同时为空".into() ) ); }
-		let bytes = attachments.iter().fold( 0usize, |total, attachment| total.saturating_add( match attachment { crate::InputAttachment::Image { data, .. } | crate::InputAttachment::Audio { data, .. } | crate::InputAttachment::Document { data, .. } => data.len() } ) );
-		if input.len() > 1024 * 1024 || attachments.len() > 8 || bytes > 3 * 1024 * 1024 { return Err( AgentError::LimitExceeded( "输入最多1MiB，最多8个附件且编码后合计不超过3MiB".into() ) ); } self.provider.validate_input( attachments )
+		if input.len() > 1024 * 1024 { return Err( AgentError::LimitExceeded( "输入最多1MiB".into() ) ); }
+		if let Err( error ) = crate::InputAttachment::check_size( attachments ) { return Err( error ); }
+		let mut has_text = false;
+		for file in attachments {
+			if let crate::InputAttachment::Text { text, name, .. } = file {
+				if text.trim().is_empty() { return Err( AgentError::InvalidInput( format!( "未能从「{name}」提取文字" ) ) ); }
+				has_text = true;
+			}
+		}
+		if !has_text { return self.provider.validate_input( attachments ); }
+		// 纯文本模型也可以读文档。只把需要模型原生支持的部分交给适配器校验。
+		let media: Vec< _ > = attachments.iter().filter( |item| !matches!( item, crate::InputAttachment::Text { .. } ) ).cloned().collect();
+		self.provider.validate_input( &media )
+	}
+}
+
+// 只修改当前请求的副本。附件属于用户提供的参考资料，永远不提升为系统提示或工具调用。
+pub(super) fn expand_text_files( messages: &mut [ Message ] ) {
+	for message in messages {
+		let Message::UserRich { content, attachments } = message else { continue; };
+		attachments.retain( |attachment| {
+			let crate::InputAttachment::Text { name, text, .. } = attachment else { return true; };
+			if !content.is_empty() { content.push_str( "\n\n" ); }
+			content.push_str( "[附件资料] " );
+			content.push_str( &serde_json::json!( { "name": name, "text": text } ).to_string() );
+			false
+		} );
+		if attachments.is_empty() { *message = Message::User { content: std::mem::take( content ) }; }
 	}
 }
 

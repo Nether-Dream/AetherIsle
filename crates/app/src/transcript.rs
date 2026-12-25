@@ -36,7 +36,19 @@ pub fn render( archive: &Value, format: Format ) -> Result< Vec< u8 >, AgentErro
 		let role = match message { Message::User { .. } | Message::UserRich { .. } => "你", Message::Assistant { .. } | Message::AssistantRich { .. } => "Hermes", Message::Tool { name, .. } => name, Message::System { .. } => "系统资料" };
 		let mut text = message.text().to_string();
 		match message {
-			Message::UserRich { attachments, .. } => { for attachment in attachments { let ( name, kind ) = match attachment { hermes_core::InputAttachment::Image { mime_type, .. } => ( "图片", mime_type.as_str() ), hermes_core::InputAttachment::Audio { format, .. } => ( "音频", format.as_str() ), hermes_core::InputAttachment::Document { name, mime_type, .. } => ( name.as_str(), mime_type.as_str() ) }; let note = if redacted { "附件原文已省略" } else { "完整附件保存在JSON导出" }; text.push_str( &format!( "\n[附件：{name} · {kind}；{note}]" ) ); } },
+			Message::UserRich { attachments, .. } => {
+				use hermes_core::InputAttachment;
+				for attachment in attachments {
+					let ( name, kind ) = match attachment {
+						InputAttachment::Image { mime_type, .. } => ( "图片", mime_type.as_str() ),
+						InputAttachment::Audio { format, .. } => ( "音频", format.as_str() ),
+						InputAttachment::Text { name, .. } => ( name.as_str(), "已提取文字" ),
+						InputAttachment::Video { name, mime_type, .. } | InputAttachment::Document { name, mime_type, .. } => ( name.as_str(), mime_type.as_str() ),
+					};
+					let note = if redacted { "附件原文已省略" } else { "完整附件保存在JSON导出" };
+					text.push_str( &format!( "\n[附件：{name} · {kind}；{note}]" ) );
+				}
+			},
 			Message::Assistant { tool_calls, .. } | Message::AssistantRich { tool_calls, .. } => { for call in tool_calls { text.push_str( &format!( "\n[工具 {} · {}]\n{}", call.name, call.id, call.arguments ) ); } },
 			_ => {},
 		}

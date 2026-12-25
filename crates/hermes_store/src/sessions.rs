@@ -214,9 +214,7 @@ impl SessionStore for SqliteStore {
 
 	async fn begin_rich_turn( &self, session: SessionId, turn: TurnId, input: &str, attachments: &[ InputAttachment ] ) -> Result< Vec< Message >, AgentError > {
 		if input.trim().is_empty() && attachments.is_empty() { return Err( AgentError::InvalidInput( "消息不能为空".into() ) ); }
-		if attachments.len() > 8 { return Err( AgentError::LimitExceeded( "每条消息最多 8 个附件".into() ) ); }
-		let attachment_bytes = attachments.iter().map( |attachment| match attachment { InputAttachment::Image { data, .. } | InputAttachment::Audio { data, .. } | InputAttachment::Document { data, .. } => data.len() } ).fold( 0usize, usize::saturating_add );
-		if attachment_bytes > 3 * 1024 * 1024 { return Err( AgentError::LimitExceeded( "附件编码总大小超过 3 MiB".into() ) ); }
+		if let Err( error ) = InputAttachment::check_size( attachments ) { return Err( error ); }
 		let attachments = attachments.to_vec();
 		let input = input.to_owned();
 		self.run( move |connection| {

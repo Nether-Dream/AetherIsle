@@ -155,7 +155,7 @@ struct ImportConfigArgs {
 struct ChatArgs {
 	#[ arg( long, help = "个人模式，接入已启用的 MCP 服务器，仅本次会话有效。可重复指定" ) ]
 	mcp_server: Vec< String >,
-	#[ arg( long, alias = "image", value_name = "PATH", help = "附加图片、音频或 PDF，可多次指定；模型须支持对应格式" ) ]
+	#[ arg( long, alias = "image", value_name = "PATH", help = "附加文件，可多次指定。文档可提取文字，图片、音频和视频需要模型支持" ) ]
 	attach: Vec< PathBuf >,
 	#[ arg( short = 'q', long, conflicts_with = "query_file" ) ]
 	query: Option< String >,
@@ -541,7 +541,7 @@ async fn minimal_chat( cli: Cli ) -> Result< u8, AgentError > {
 
 async fn chat( engine: Arc< Engine >, store: Arc< SqliteStore >, services: Option< Arc< hermes_runtime::RuntimeServices > >, config: &RuntimeConfig, mut resume: Option< String >, mut arguments: ChatArgs, mut personal: Option< crate::personal::Personal > ) -> Result< u8, AgentError > {
 	let interactions = match &services { Some( services ) => services.interactions.clone(), None => Arc::new( hermes_runtime::InteractionHub::default() ) };
-	let attachments = match crate::attachments::load( &arguments.attach ).await { Ok( attachments ) => attachments, Err( error ) => return Err( error ) };
+	let attachments = match crate::attachments::load( &arguments.attach, &engine ).await { Ok( attachments ) => attachments, Err( error ) => return Err( error ) };
 	let mut query = match read_query( &mut arguments ).await { Ok( query ) => query, Err( error ) => return Err( error ) };
 	if query.is_none() && !attachments.is_empty() { query = Some( String::new() ); }
 	let terminal = std::io::stdin().is_terminal();

@@ -167,6 +167,9 @@ async fn oauth_wrong_issuer_fails_before_network_and_token_file_rotation_preserv
 
 #[ test ]
 fn native_attachments_and_routes_reject_invalid_input_instead_of_losing_it() {
+	let video = InputAttachment::Video { name: "test.mp4".into(), mime_type: "video/mp4".into(), data: "YWJj".into() };
+	assert!( matches!( wire::attachment( &video, ProviderProtocol::Gemini ), Ok( body ) if body == json!( { "inlineData": { "mimeType": "video/mp4", "data": "YWJj" } } ) ) );
+	assert!( wire::attachment( &video, ProviderProtocol::ChatCompletions ).is_err() );
 	let audio = InputAttachment::Audio { format: "mp3".into(), data: "YWJj".into() }; assert!( wire::attachment( &audio, ProviderProtocol::Gemini ).is_ok() ); assert!( wire::attachment( &audio, ProviderProtocol::BedrockConverse ).is_err() );
 	let pdf = InputAttachment::Document { mime_type: "application/pdf".into(), name: "a.pdf".into(), data: "YWJj".into() }; assert!( wire::attachment( &pdf, ProviderProtocol::BedrockConverse ).is_ok() );
 	let routing = RoutingConfig { headers: std::collections::BTreeMap::from( [ ( "Authorization".into(), "never-output".into() ) ] ), ..RoutingConfig::default() }; assert!( routing.validate().is_err() );
@@ -195,6 +198,7 @@ async fn model_catalog_is_cached_per_account_and_exposes_capabilities_without_to
 	let listener = match tokio::net::TcpListener::bind( "127.0.0.1:0" ).await { Ok( value ) => value, Err( error ) => panic!( "{error}" ) }; let address = match listener.local_addr() { Ok( value ) => value, Err( error ) => panic!( "{error}" ) }; let task = tokio::spawn( async move { if let Err( error ) = axum::serve( listener, app ).await { panic!( "{error}" ); } } );
 	let ( mut provider, _, other ) = fixture( ProviderProtocol::ChatCompletions, Vec::new() ).await; other.abort(); provider.base_url = format!( "http://{address}/v1" ); provider.api_key = Some( "first".into() );
 	let first = match provider.list_models( false ).await { Ok( value ) => value, Err( error ) => panic!( "{error}" ) }; assert_eq!( first[ 0 ].capabilities.context_tokens, Some( 65536 ) ); assert_eq!( first[ 0 ].capabilities.image, Some( true ) ); assert_eq!( first[ 0 ].capabilities.tools, Some( true ) );
+	assert_eq!( first[ 0 ].capabilities.video, Some( false ) );
 	assert!( provider.list_models( false ).await.is_ok() ); let rates = match provider.cached_rates( &auth::fingerprint( b"first" ) ) { Some( value ) => value, None => panic!( "rates missing" ) }; assert_eq!( rates.input_per_million.as_deref(), Some( "2" ) );
 	provider.api_key = Some( "second".into() ); assert!( matches!( provider.list_models( false ).await, Ok( records ) if records[ 0 ].id == "second-model" ) ); let captured = match requests.lock() { Ok( value ) => value.clone(), Err( _ ) => panic!( "lock" ) }; assert_eq!( captured.len(), 2 );
 	for entry in match std::fs::read_dir( &provider.cache_dir ) { Ok( value ) => value, Err( error ) => panic!( "{error}" ) } { let path = match entry { Ok( value ) => value.path(), Err( error ) => panic!( "{error}" ) }; let body = match std::fs::read_to_string( path ) { Ok( value ) => value, Err( error ) => panic!( "{error}" ) }; assert!( !body.contains( "Bearer" ) ); }

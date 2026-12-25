@@ -55,9 +55,15 @@ pub fn bound( issuer: &str, model: &str, provider: &OpenAiProvider ) -> Result< 
 }
 
 pub fn attachment( attachment: &InputAttachment, protocol: ProviderProtocol ) -> Result< Value, AgentError > {
-	let data = match attachment { InputAttachment::Image { data, .. } | InputAttachment::Audio { data, .. } | InputAttachment::Document { data, .. } => data };
+	let data = attachment.data();
 	if data.is_empty() || data.len() > 12 * 1024 * 1024 || base64::engine::general_purpose::STANDARD.decode( data ).is_err() { return Err( AgentError::InvalidInput( "附件必须是非空且不超过 12 MiB 的 base64 数据".into() ) ); }
 	match attachment {
+		InputAttachment::Text { .. } => Err( AgentError::InvalidInput( "文字附件需要先由运行时提取正文".into() ) ),
+		InputAttachment::Video { mime_type, data, .. } => {
+			if protocol != ProviderProtocol::Gemini { return Err( AgentError::InvalidInput( "当前接口不支持视频输入，请选择可读视频的 Gemini 接口或移除视频".into() ) ); }
+			if !matches!( mime_type.as_str(), "video/mp4" | "video/webm" | "video/quicktime" ) { return Err( AgentError::InvalidInput( "视频请使用 MP4、WebM 或 MOV".into() ) ); }
+			Ok( json!( { "inlineData": { "mimeType": mime_type, "data": data } } ) )
+		},
 		InputAttachment::Image { mime_type, data } => {
 			if !matches!( mime_type.as_str(), "image/png" | "image/jpeg" | "image/gif" | "image/webp" ) { return Err( AgentError::InvalidInput( "图片只支持 PNG/JPEG/GIF/WebP MIME".into() ) ); }
 			match protocol {
@@ -70,7 +76,7 @@ pub fn attachment( attachment: &InputAttachment, protocol: ProviderProtocol ) ->
 		},
 		InputAttachment::Audio { format, data } => {
 			if protocol == ProviderProtocol::Gemini && matches!( format.as_str(), "wav" | "mp3" ) { return Ok( json!( { "inlineData": { "mimeType": if format == "mp3" { "audio/mpeg" } else { "audio/wav" }, "data": data } } ) ); }
-			if protocol != ProviderProtocol::ChatCompletions || !matches!( format.as_str(), "wav" | "mp3" ) { return Err( AgentError::InvalidInput( "当前音频输入仅支持 Chat Completions 的 WAV/MP3；所选模型还必须支持音频".into() ) ); }
+			if protocol != ProviderProtocol::ChatCompletions || !matches!( format.as_str(), "wav" | "mp3" ) { return Err( AgentError::InvalidInput( "音频输入需要支持 WAV 或 MP3 的 Chat Completions 或 Gemini 模型".into() ) ); }
 			Ok( json!( { "type": "input_audio", "input_audio": { "data": data, "format": format } } ) )
 		},
 		InputAttachment::Document { mime_type, name, data } => {

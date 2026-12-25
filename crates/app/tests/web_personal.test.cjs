@@ -42,11 +42,13 @@ async function startPage( override = {}, handler = () => {} ) {
 		if( url.endsWith( "/providers" ) ) { return json( [ { name: "deepseek", endpoint: "https://example.invalid", protocol: "chat_completions", key_env: "DEEPSEEK_API_KEY" } ] ); }
 		throw Error( url );
 	};
-	const ctx = vm.createContext( { document, window, HTMLElement: window.HTMLElement, Event: window.Event, fetch, AbortController,
+	class FileReader { readAsDataURL() { this.result = "data:;base64,YQ=="; this.onload(); } }
+	const ctx = vm.createContext( { document, window, HTMLElement: window.HTMLElement, Event: window.Event, fetch, FileReader, AbortController,
 		JSON, Intl, Date, URL, setTimeout, clearTimeout, history: { replaceState() {} }, location: { hash: "", pathname: "/", search: "" } } );
 	vm.runInContext( load( "model-picker.js" ), ctx );
 	vm.runInContext( load( "personal-ui.js" ), ctx );
 	vm.runInContext( load( "management.js" ), ctx );
+	vm.runInContext( load( "attachments.js" ), ctx );
 	const result = vm.runInContext( load( "app.js" ).split( "\nstart();" )[0] + "\n({ start, selectSession, state, elements });", ctx );
 	await result.start();
 	assert.equal( result.state.ready, true, result.elements.notice.textContent );
@@ -73,6 +75,35 @@ test( "无模型可进入，切换历史与空白草稿相互隔离，统计使�
 	assert.equal( calls.filter( url => url === "/api/sessions" ).length, 1 );
 	await selectSession( "test" );
 	assert.equal( elements.prompt.value, "旧会话的草稿" );
+} );
+
+test( "离线拖入只进当前草稿，设置页误放不会修改附件，切换会话后能找回", async () => {
+	const { calls, id, window, document, elements, state, selectSession } = await startPage();
+	const drag = ( type, name ) => {
+		const event = new window.Event( type, { bubbles: true, cancelable: true } );
+		event.dataTransfer = { types: [ "Files" ], files: [ { name, size: 1 } ] };
+		document.dispatchEvent( event );
+		assert.ok( event.defaultPrevented );
+		return event.dataTransfer.dropEffect;
+	};
+	assert.equal( document.querySelector( ".composer-toolbar button" ), elements.attach );
+	drag( "drop", "读书笔记.docx" );
+	await tick();
+	assert.equal( state.attachments[0].name, "读书笔记.docx" );
+	assert.match( elements.attachmentSummary.textContent, /发送时提取文字/ );
+	assert.deepEqual( calls, [ "/api/status", "/api/sessions" ] );
+	id( "personal-settings" ).click();
+	assert.equal( drag( "dragover", "误放.md" ), "none" );
+	assert.ok( id( "file-drop" ).hidden );
+	drag( "drop", "误放.md" );
+	await tick();
+	id( "return-chat" ).click();
+	await selectSession( "test" );
+	assert.equal( state.attachments.length, 0 );
+	assert.ok( elements.attachmentSummary.hidden );
+	elements.newButton.click();
+	assert.deepEqual( Array.from( state.attachments, file => file.name ), [ "读书笔记.docx" ] );
+	assert.ok( !elements.attachmentSummary.hidden );
 } );
 
 test( "预设支持直接输入密钥，读取列表后选用，无额外勾选，切换保留草稿", async () => {

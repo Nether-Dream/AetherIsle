@@ -94,6 +94,18 @@ fn archive( parts: &[ ( &str, &str ) ] ) -> Vec< u8 > {
 	match writer.finish() { Ok( cursor ) => cursor.into_inner(), Err( error ) => panic!( "{error}" ) }
 }
 
+#[ test ]
+fn empty_document_parts_are_not_text() {
+	for ( kind, name, body ) in [
+		( "docx", "word/document.xml", r#"<w:document xmlns:w="x"><w:p><w:drawing/></w:p></w:document>"# ),
+		( "xlsx", "xl/worksheets/sheet1.xml", "<worksheet><sheetData/></worksheet>" ),
+		( "epub", "page.xhtml", "<html><body><img src='page.png'></body></html>" ),
+	] {
+		let result = documents::document_text( kind, archive( &[ ( name, body ) ] ), &CancellationToken::new() );
+		assert!( matches!( result, Ok( text ) if text.trim().is_empty() ), "{kind}" );
+	}
+}
+
 #[ tokio::test ]
 async fn documents_extract_office_notebook_utf16_and_paginate_without_executing_content() {
 	let fixture = Fixture::new();

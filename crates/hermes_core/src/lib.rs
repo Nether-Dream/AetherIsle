@@ -97,9 +97,34 @@ pub struct ToolCall {
 #[ derive( Debug, Clone, Serialize, Deserialize, PartialEq ) ]
 #[ serde( tag = "type", rename_all = "snake_case" ) ]
 pub enum InputAttachment {
+	// ND-Astralan · data 保存原文件，text 是读取工具生成的正文。只在构造模型请求时展开正文。
+	Text { name: String, data: String, #[ serde( default ) ] text: String },
 	Image { mime_type: String, data: String },
 	Audio { format: String, data: String },
+	Video { mime_type: String, name: String, data: String },
 	Document { mime_type: String, name: String, data: String },
+}
+
+impl InputAttachment {
+	pub fn data( &self ) -> &str {
+		match self {
+			Self::Text { data, .. } | Self::Image { data, .. } | Self::Audio { data, .. } |
+			Self::Video { data, .. } | Self::Document { data, .. } => data,
+		}
+	}
+
+	// 上传、排队和写入历史共用同一个上限。原文件和解压后的文字分别计量。
+	pub fn check_size( attachments: &[ Self ] ) -> Result< (), AgentError > {
+		let mut encoded = 0usize;
+		let mut extracted = 0usize;
+		for file in attachments {
+			encoded = encoded.saturating_add( file.data().len() );
+			if let Self::Text { text, .. } = file { extracted = extracted.saturating_add( text.len() ); }
+		}
+		if attachments.len() > 8 || encoded > 3 * 1024 * 1024 { return Err( AgentError::LimitExceeded( "最多 8 个附件，编码后合计不超过 3 MiB（原文件约 2.25 MiB）".into() ) ); }
+		if extracted > 2 * 1024 * 1024 { return Err( AgentError::LimitExceeded( "附件提取文字合计超过 2 MiB，请分次发送".into() ) ); }
+		Ok( () )
+	}
 }
 
 #[ derive( Debug, Clone, Serialize, Deserialize, PartialEq ) ]

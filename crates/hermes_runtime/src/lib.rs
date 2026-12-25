@@ -55,6 +55,7 @@ pub use provider::{ AuthConfig, OAuthClient, OAuthFlow, TokenSet, DeviceAuthoriz
 pub use summarizer::ModelContextCompressor;
 pub use tools::{ BuiltinTools, ToolsConfig, ExecutionConfig, ExecutionEnvironment, ManagedModalConfig, NativeModalConfig, CloudBackend, BrowserConfig, ComputerConfig, MediaConfig, MediaServiceConfig, MediaProtocol };
 pub use tools::extended::WebToolsConfig;
+pub use tools::extended::documents::document_text;
 pub use context_skills::{ SkillLibrary, SkillsConfig };
 pub use context_sources::{ ContextSource, ContextSourceStatus, context_sources };
 pub use interaction::{ InteractionHub, InteractionRequest };

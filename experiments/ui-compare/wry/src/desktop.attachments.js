@@ -1,0 +1,87 @@
+// ND-Astralan · 只编译进隔离的桌面测试，不接触真实桌面、剪贴板或用户档案。
+window.addEventListener( "load", async () => {
+	const el = id => document.getElementById( id );
+	if( !el( "composer" ) || location.hostname !== "127.0.0.1" ) { return; }
+	const post = message => window.ipc.postMessage( message );
+	const pause = ms => new Promise( done => setTimeout( done, ms ) );
+	const check = ( flag, message ) => { if( !flag ) { throw Error( message ); } };
+	async function until( test, description ) {
+		for( let n = 0; n < 160; n++ ) {
+			if( test() ) { return; }
+			await pause( 50 );
+		}
+		throw Error( description + " " + el( "notice" ).textContent );
+	}
+	async function preview( name ) {
+		await pause( 120 );
+		post( "preview-" + name );
+		await pause( 450 );
+	}
+	try {
+		const input = el( "prompt" );
+		await until( () => window.restoreDraft && !input.disabled, "加载桌面" );
+		const status = await ( await fetch( "/api/status" ) ).json();
+		if( status.profile === "第二份" ) {
+			check( !el( "messages" ).children.length && !input.value && el( "attachment-summary" ).hidden, "档案串入草稿或历史" );
+			post( "check:ok" );
+			return;
+		}
+		if( !status.personal.saved_model ) {
+			const send = async ( action, body ) => {
+				const response = await fetch( "/api/personal/" + action, { method: "POST", headers: {
+					"Content-Type": "application/json", "x-aiws-profile": status.personal.agent_id
+				}, body: JSON.stringify( body ) } );
+				check( response.ok, action + " HTTP " + response.status );
+			};
+			await send( "profiles", { action: "create", name: "第二份" } );
+			await send( "connect", { source: { provider: "local", port: window.checkPort }, model: "fixture", revision: status.personal.revision, confirm: true } );
+			location.reload();
+			return;
+		}
+		await pause( 150 );
+		input.value = "一起看看这张星空照片，结合观测笔记整理一下报告。";
+		input.dispatchEvent( new Event( "input" ) );
+		// 用 WebView2 本身的输入事件读取磁盘文件，核实宿主没有吞掉文件拖放。
+		let over = false, dropped = false;
+		document.addEventListener( "dragover", event => { over = event.isTrusted && event.defaultPrevented; } );
+		document.addEventListener( "drop", event => { dropped = event.isTrusted && event.dataTransfer.files.length === 3; }, { once: true } );
+		post( "dragEnter" );
+		await until( () => !el( "file-drop" ).hidden, "接收文件拖入" );
+		post( "dragOver" );
+		await until( () => over, "接收控件拖放事件" );
+		check( el( "file-drop" ).offsetHeight >= innerHeight - 1, "遮罩没有覆盖窗口" );
+		await preview( "drop" );
+		post( "drop" );
+		await until( () => dropped && el( "file-drop" ).hidden, "读取三个文件并关闭遮罩" );
+		await until( () => el( "attachment-summary" ).querySelector( "img" )?.naturalWidth, "读取草稿图片" );
+		check( el( "attachment-summary" ).textContent.includes( "观测笔记.md" ) && input.value.startsWith( "一起" ), "草稿被覆盖" );
+		check( el( "attachment-summary" ).textContent.includes( "项目进展.docx" ), "缺少 Word 文件卡片" );
+		await preview( "draft" );
+		// 混入损坏的文档后仅移除该文件再发。首个失败请求不能丢失输入或联系模型。
+		const broken = new DataTransfer();
+		broken.items.add( new File( [ "not an archive" ], "损坏.docx" ) );
+		input.dispatchEvent( new DragEvent( "drop", { bubbles: true, cancelable: true, dataTransfer: broken } ) );
+		await until( () => el( "attachment-summary" ).querySelectorAll( ".remove-attachment" ).length === 4 && !el( "send" ).disabled, "追加坏文档" );
+		el( "send" ).click();
+		await until( () => el( "notice" ).textContent.includes( "损坏.docx" ) && !el( "send" ).disabled, "定位解析失败的文档" );
+		check( input.value.startsWith( "一起" ) && !el( "messages" ).children.length, "拒收后出现幽灵消息或丢失草稿" );
+		el( "attachment-summary" ).querySelector( '[aria-label="移除损坏.docx"]' ).click();
+		el( "send" ).click();
+		await until( () => el( "messages" ).querySelector( ".model-wait" )?.textContent.includes( "等待" ), "首段回复等待提示" );
+		await until( () => !el( "new-session" ).disabled && el( "messages" ).querySelector( ".assistant .message-body" )?.textContent === "完成", "等待模型回复" );
+		check( !document.querySelector( ".model-wait" ) && !input.value && el( "attachment-summary" ).hidden, "发送结束后状态残留" );
+		await until( () => el( "messages" ).querySelector( ".user img" )?.naturalWidth, "历史缩略图" );
+		check( el( "messages" ).textContent.includes( "项目进展.docx" ) && !el( "messages" ).textContent.includes( "损坏.docx" ), "历史附件不一致" );
+		await preview( "chat" );
+		el( "personal-settings" ).click();
+		el( "manage-profiles" ).click();
+		await until( () => el( "profile-list" ).querySelector( ".profile-select:not([aria-current])" ), "档案列表" );
+		const next = el( "profile-list" ).querySelector( ".profile-select:not([aria-current])" );
+		const rect = next.getBoundingClientRect();
+		const event = new MouseEvent( "contextmenu", { bubbles: true, cancelable: true, clientX: rect.left + 75, clientY: rect.top + 15 } );
+		check( !next.dispatchEvent( event ) && document.querySelector( ".session-popup" )?.textContent.includes( "切换到此档案" ), "档案右键菜单" );
+		await preview( "profiles" );
+		document.dispatchEvent( new KeyboardEvent( "keydown", { key: "Escape" } ) );
+		next.click();
+	} catch( error ) { post( "check:" + error.message ); }
+} );

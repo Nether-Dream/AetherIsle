@@ -15,6 +15,8 @@ const http = require( "node:http" );
 const exe = fs.realpathSync( process.argv[2] );
 const root = fs.mkdtempSync( path.join( os.tmpdir(), "aiws-check-" ) );
 const requests = [], methods = [];
+// 只含 word/document.xml 的最小 ZIP 样本。正文含实体转义，用来区分真实解析和直接转发。
+const docx = { type: "text", name: "项目进展.docx", data: "UEsDBBQAAAAIAAG1mF0QKkSjmgAAAK4AAAARAAAAd29yZC9kb2N1bWVudC54bWyyKbdKyU8uzU3NK1GoyM3JK7Yqt1XKKCkpsNLXL07OSM1NLNbLL0jNq8jNScsvyk0sKdbLL0rXL88vSikoyk9OLS7OzEvPzdE3MjAw089NzMxTsrMpt0rKT6kE0QUgoghElNg9mzH/2Y71z6a1P1u4+NnW7hfrpyqoJeYWWCs4Ojnb6INUgMgiMFkAJiGm6CNcaAcAAAD//wMAUEsBAhQAFAAAAAgAAbWYXRAqRKOaAAAArgAAABEAAAAAAAAAAAAAAAAAAAAAAHdvcmQvZG9jdW1lbnQueG1sUEsFBgAAAAABAAEAPwAAAMkAAAAAAA==" };
 const fixture = http.createServer( async ( req, res ) => {
 	const chunks = [];
 	for await ( const chunk of req ) { chunks.push( chunk ); }
@@ -31,6 +33,9 @@ const fixture = http.createServer( async ( req, res ) => {
 		return;
 	}
 	requests.push( body );
+	if( JSON.stringify( body.messages.at( -1 ) ).includes( "桌面拖入的资料" ) ) {
+		await new Promise( resolve => setTimeout( resolve, 1100 ) );
+	}
 	const call = body.tools?.length && body.messages.at( -1 ).role === "user";
 	const delta = call ? { tool_calls: [ { index: 0, id: "fixture", type: "function",
 		function: { name: "mcp__demo__echo", arguments: JSON.stringify( { text: "夜空" } ) } } ] } : { content: "完成" };
@@ -56,6 +61,33 @@ async function api( url, body, expected, id = profile ) {
 }
 const extensions = body => api( "/api/personal/integrations", body );
 const profiles = body => api( "/api/personal/profiles", body );
+// 可选的第三个参数为 cargo test --no-run 构建的桌面测试程序。使用新目录，保留预览供人工核对。
+async function checkDesktop( binary, port ) {
+	const folder = fs.mkdtempSync( path.join( os.tmpdir(), "aiws-desktop-drop-" ) );
+	console.log( "桌面测试目录", folder );
+	fs.copyFileSync( exe, path.join( folder, "AiWS.exe" ) );
+	fs.mkdirSync( path.join( folder, "config" ) );
+	fs.copyFileSync( path.resolve( __dirname, "../../../测试成品/AiWS-Figma/N90-FHD.jpg" ), path.join( folder, "config/N90-FHD.jpg" ) );
+	fs.writeFileSync( path.join( folder, docx.name ), Buffer.from( docx.data, "base64" ) );
+	fs.writeFileSync( path.join( folder, "观测笔记.md" ), "桌面拖入的资料" );
+	const before = requests.length;
+	await require( "node:util" ).promisify( execFile )( fs.realpathSync( binary ), [ "--ignored", "--exact", "tests::desktop_attachments", "--nocapture" ], {
+		windowsHide: true, encoding: "utf8", timeout: 105000,
+		env: { ...process.env, AIWS_DESKTOP_CHECK_DIR: folder, WEBVIEW2_USER_DATA_FOLDER: path.join( folder, "webview" ), AIWS_ATTACHMENT_TEST_PORT: String( port ) },
+	} );
+	assert.equal( requests.length, before + 1 );
+	const files = requests.at( -1 ).messages.at( -1 ).content;
+	assert.match( files[0].text, /桌面拖入的资料/ );
+	assert.match( files[0].text, /星港文档测试 & ABC/ );
+	assert.ok( !files[0].text.includes( docx.data ) );
+	assert.equal( files.length, 2 );
+	assert.equal( files[1].image_url.url, "data:image/jpeg;base64," + fs.readFileSync( path.join( folder, "config/N90-FHD.jpg" ), "base64" ) );
+	for( const name of [ "drop", "draft", "chat", "profiles" ] ) {
+		const file = path.join( folder, "preview-" + name );
+		fs.writeFileSync( file + ".png", Buffer.from( fs.readFileSync( file + ".b64", "utf8" ), "base64" ) );
+	}
+	console.log( "通过：隐藏 WebView2 窗口模拟拖放、DOCX 与图片混合、坏文档重试、等待提示、档案菜单和切换" );
+}
 async function check() {
 	fixture.listen( 0, "127.0.0.1" );
 	await once( fixture, "listening" );
@@ -66,13 +98,13 @@ async function check() {
 	try {
 		const [ output ] = await Promise.race( [ once( child.stdout, "data" ), exited.then( () => { throw Error( "启动失败" ); } ) ] );
 		base = "http://127.0.0.1:" + Number( output.toString().trim() );
-		for( const file of [ "index.html", "app.js", "app.css", "model-picker.js", "personal-ui.js", "management.js", "markdown.js" ] ) {
+		for( const file of [ "index.html", "app.js", "app.css", "attachments.js", "model-picker.js", "personal-ui.js", "management.js", "markdown.js" ] ) {
 			const embedded = await api( file === "index.html" ? "/" : "/" + file );
 			const source = fs.readFileSync( path.join( __dirname, "../../../assets/web", file ), "utf8" );
 			const expected = file === "index.html" ? source.replace( 'data-mode="full"', 'data-mode="personal"' ) : source;
 			assert.ok( embedded === expected, "程序内的界面与源码不符 " + file );
 		}
-		console.log( "通过：程序内七份界面资源与源码一致" );
+		console.log( "通过：程序内八份界面资源与源码一致" );
 		await api( "/api/status" );
 		const first = profile;
 		assert.ok( first );
@@ -120,6 +152,42 @@ async function check() {
 		const index = history.messages.findIndex( row => row.role === "user_rich" );
 		const preview = chat + "/images/" + index + "/0/" + history.messages[index].attachments[0].tag;
 		assert.equal( ( await api( preview ) ).data, pixel );
+		// 兼容仅收字符串的文本端点，拒收的请求不得改写历史或联系模型。
+		const countBefore = requests.length;
+		for( const invalid of [
+			{ ...docx, data: "YmFk" }, { ...docx, name: "../报告.docx" },
+			{ type: "text", name: "binary.bin", data: "AAAA" },
+			{ type: "video", name: "test.mp4", mime_type: "video/mp4", data: "AAAA" },
+		] ) {
+			await api( chat + "/turns", { text: "不要接收", attachments: [ invalid ], revision }, 400 );
+		}
+		assert.equal( requests.length, countBefore );
+		assert.equal( ( await api( chat + "/messages" ) ).messages.length, history.messages.length );
+		await api( chat + "/turns", { text: "请读正文", attachments: [ { ...docx, text: "伪造正文" } ], revision } );
+		const word = requests.at( -1 ).messages.at( -1 );
+		assert.equal( word.role, "user" );
+		assert.equal( typeof word.content, "string" );
+		assert.match( word.content, /星港文档测试 & ABC/ );
+		assert.ok( !word.content.includes( "伪造正文" ) && !word.content.includes( docx.data ) );
+		const recent = ( await api( chat + "/messages" ) ).messages.at( -2 );
+		assert.equal( recent.content, "请读正文" );
+		assert.deepEqual( recent.attachments, [ { type: "text", name: docx.name } ] );
+		const archive = await api( chat + "/export?format=json" );
+		const exported = JSON.stringify( archive );
+		const redacted = JSON.stringify( await api( chat + "/export?format=json&redact=true" ) );
+		for( const privateValue of [ docx.data, "星港文档测试" ] ) {
+			assert.ok( exported.includes( privateValue ) );
+			assert.ok( !redacted.includes( privateValue ) );
+		}
+		const note = { type: "text", name: "README", data: Buffer.from( "排队文字资料" ).toString( "base64" ) };
+		const entry = await api( chat + "/queue", { text: "", mode: "queue", attachments: [ note, image ] } );
+		assert.equal( ( await api( chat + "/queue" ) )[0].has_attachments, true );
+		await api( chat + "/queue/" + entry.id + "/run", {} );
+		const mixed = requests.at( -1 ).messages.at( -1 ).content;
+		assert.match( mixed[0].text, /排队文字资料/ );
+		assert.equal( mixed[1].image_url.url, "data:image/png;base64," + pixel );
+		assert.equal( JSON.stringify( requests.at( -1 ) ).split( "星港文档测试" ).length, 2 );
+		console.log( "通过：Word 提取、非法附件拒收、原件导出、脱敏及队列图文混发" );
 		assert.equal( methods.length, 3 );
 		await api( "/api/sessions/" + a.id + "/archive", { archived: true } );
 		await api( "/api/personal/integrations", { action: "connect", name: "demo", session: a.id }, 400 );
@@ -164,6 +232,19 @@ async function check() {
 		assert.equal( methods.length, 3 );
 		assert.equal( ( await api( "/api/personal/integrations?session=" + a.id ) ).servers[0].tools, null );
 		console.log( "通过：档案来回切换、重载模型与偏好、插件作用域、旧窗口拦截" );
+		// 从完整导出恢复一份独立会话，逐条比对，再核实续聊使用的是正文，原会话不变。
+		const original = await api( chat + "/messages" );
+		const copy = await api( "/api/sessions/import", { archive, title: "附件恢复演练" } );
+		assert.notEqual( copy.id, b.id );
+		const recovered = await api( "/api/sessions/" + copy.id + "/export?format=json" );
+		assert.deepEqual( recovered.messages, archive.messages );
+		assert.equal( recovered.messages.at( -2 ).attachments[0].data, docx.data );
+		await turn( copy.id );
+		const continued = JSON.stringify( requests.at( -1 ).messages );
+		assert.equal( continued.split( "星港文档测试" ).length, 2 );
+		assert.ok( !continued.includes( docx.data ) && !continued.includes( "排队文字资料" ) );
+		assert.deepEqual( await api( chat + "/messages" ), original );
+		console.log( "通过：完整 JSON 恢复后原件逐字节一致，续聊能读取正文，原会话不变" );
 	} finally {
 		child.stdin.end();
 		const [ code ] = await exited;
@@ -178,9 +259,12 @@ async function check() {
 	assert.equal( cli( "plugins", "list" ).plugins.filter( p => p.enabled ).length, 1 );
 	cli( "profile", "use", "default" );
 	const count = methods.length;
+	const wordFile = path.join( root, docx.name );
+	fs.writeFileSync( wordFile, Buffer.from( docx.data, "base64" ) );
 	await require( "node:util" ).promisify( execFile )( exe,
-		[ "--portable", "--home", root, "chat", "--mcp-server", "demo", "-q", "终端测试" ],
+		[ "--portable", "--home", root, "chat", "--mcp-server", "demo", "--attach", wordFile, "-q", "终端测试" ],
 		{ windowsHide: true, encoding: "utf8", timeout: 15000 } );
+	assert.match( requests.at( -2 ).messages.at( -1 ).content, /星港文档测试 & ABC/ );
 	assert.deepEqual( methods.slice( count ), [ "server/discover", "tools/list", "tools/call" ] );
 	const packageDir = path.join( root, "source" );
 	fs.mkdirSync( packageDir );
@@ -189,6 +273,7 @@ async function check() {
 	cli( "plugins", "install", packageDir );
 	assert.equal( cli( "plugins", "list" ).plugins.find( p => p.manifest.scope === "profile" ).enabled, false );
 	console.log( "通过：CLI 重启、改名、会话与服务器隔离、终端 MCP 调用、同名插件重装默认停用" );
+	if( process.argv[3] ) { await checkDesktop( process.argv[3], port ); }
 }
 check().catch( error => { console.error( error ); process.exitCode = 1; } ).finally( () => {
 	fixture.close();

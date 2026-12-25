@@ -16,6 +16,7 @@ pub struct ModelCapabilities {
 	pub tools: Option< bool >,
 	pub image: Option< bool >,
 	pub audio: Option< bool >,
+	pub video: Option< bool >,
 	pub document: Option< bool >,
 	pub reasoning: Option< bool >,
 	pub source: Option< String >,
@@ -83,7 +84,9 @@ fn parse_record( value: &Value, source: &str ) -> Option< ModelRecord > {
 	let capabilities = ModelCapabilities {
 		context_tokens: value.get( "context_length" ).or_else( || value.get( "inputTokenLimit" ) ).or_else( || value.get( "context_window" ) ).and_then( Value::as_u64 ),
 		max_output_tokens: value.get( "outputTokenLimit" ).or_else( || value.get( "max_output_tokens" ) ).or_else( || value.get( "top_provider" ).and_then( |value| value.get( "max_completion_tokens" ) ) ).and_then( Value::as_u64 ),
-		tools: value.get( "supported_parameters" ).and_then( Value::as_array ).map( |values| values.iter().any( |value| value == "tools" ) ), image: modality( "image" ), audio: modality( "audio" ), document: modality( "file" ), reasoning: value.get( "reasoning" ).and_then( Value::as_bool ), source: Some( source.into() ),
+		tools: value.get( "supported_parameters" ).and_then( Value::as_array ).map( |values| values.iter().any( |value| value == "tools" ) ),
+		image: modality( "image" ), audio: modality( "audio" ), video: modality( "video" ), document: modality( "file" ),
+		reasoning: value.get( "reasoning" ).and_then( Value::as_bool ), source: Some( source.into() ),
 	};
 	Some( ModelRecord { id, display_name: value.get( "displayName" ).or_else( || value.get( "display_name" ) ).or_else( || value.get( "modelName" ) ).and_then( Value::as_str ).map( str::to_owned ), capabilities, pricing: value.get( "pricing" ).cloned(), source: source.into() } )
 }

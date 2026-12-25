@@ -240,6 +240,8 @@ impl Engine {
 			};
 			let mut recovered_context = false;
 			let response = loop {
+				// 首次请求及超窗重试都从本轮副本展开，原始历史仍可导出和恢复。
+				model::expand_text_files( &mut request_messages );
 				let usage = crate::UsageCapture::default();
 				let response = tokio::select! {
 					biased;

@@ -30,6 +30,7 @@ mod integrations;
 const INDEX: &str = include_str!( concat!( env!( "OUT_DIR" ), "/index.html" ) );
 const CSS: &str = include_str!( concat!( env!( "OUT_DIR" ), "/app.css" ) );
 const JAVASCRIPT: &str = include_str!( concat!( env!( "OUT_DIR" ), "/app.js" ) );
+const ATTACHMENTS_JS: &str = include_str!( concat!( env!( "OUT_DIR" ), "/attachments.js" ) );
 const MODEL_PICKER: &str = include_str!( concat!( env!( "OUT_DIR" ), "/model-picker.js" ) );
 const MANAGEMENT_JS: &str = include_str!( concat!( env!( "OUT_DIR" ), "/management.js" ) );
 const PERSONAL_UI: &str = include_str!( concat!( env!( "OUT_DIR" ), "/personal-ui.js" ) );
@@ -214,6 +215,7 @@ fn chat_routes( state: Arc< ChatState > ) -> Router {
 		.route( "/app.css", get( || async { ( [ ( header::CONTENT_TYPE, "text/css; charset=utf-8" ) ], CSS ) } ) )
 		.route( "/model-picker.js", get( || async { ( [ ( header::CONTENT_TYPE, "text/javascript; charset=utf-8" ) ], MODEL_PICKER ) } ) )
 		.route( "/app.js", get( || async { ( [ ( header::CONTENT_TYPE, "text/javascript; charset=utf-8" ) ], JAVASCRIPT ) } ) )
+		.route( "/attachments.js", get( || async { ( [ ( header::CONTENT_TYPE, "text/javascript; charset=utf-8" ) ], ATTACHMENTS_JS ) } ) )
 		.route( "/workbench.js", get( || async { ( [ ( header::CONTENT_TYPE, "text/javascript; charset=utf-8" ) ], WORKBENCH_JS ) } ) )
 		.route( "/workbench.css", get( || async { ( [ ( header::CONTENT_TYPE, "text/css; charset=utf-8" ) ], WORKBENCH_CSS ) } ) )
 		.route( "/markdown.js", get( || async { ( [ ( header::CONTENT_TYPE, "text/javascript; charset=utf-8" ) ], MARKDOWN ) } ) )
@@ -469,10 +471,10 @@ async fn import_session( State( state ): State< Arc< ChatState > >, Json( reques
 #[ derive( Deserialize ) ]
 #[ serde( deny_unknown_fields ) ]
 struct QueueRequest { text: String, #[ serde( default ) ] attachments: Vec< InputAttachment >, mode: hermes_store::QueuedInputMode }
-async fn queue_add( State( state ): State< Arc< ChatState > >, Path( id ): Path< SessionId >, headers: HeaderMap, Json( request ): Json< QueueRequest > ) -> Result< Json< serde_json::Value >, ApiError > {
+async fn queue_add( State( state ): State< Arc< ChatState > >, Path( id ): Path< SessionId >, headers: HeaderMap, Json( mut request ): Json< QueueRequest > ) -> Result< Json< serde_json::Value >, ApiError > {
 	if state.shutdown.is_cancelled() { return Err( ApiError( AgentError::Busy( "服务正在关闭".into() ) ) ); }
+	request.attachments = match crate::attachments::prepare( request.attachments, &state.engine, state.shutdown.child_token() ).await { Ok( files ) => files, Err( error ) => return Err( ApiError( error ) ) };
 	if let Err( error ) = state.engine.validate_input( &request.text, &request.attachments ) { return Err( ApiError( error ) ); }
-	if let Err( error ) = crate::attachments::validate_size( &request.attachments ) { return Err( ApiError( error ) ); }
 	// 追加要求可能被运行中的回合直接读取。保持与切换服务相同的锁顺序和版本检查。
 	let _active = state.active.lock().await;
 	let revision = match client_revision( &headers ) { Ok( value ) => value, Err( error ) => return Err( error ) };
@@ -712,6 +714,8 @@ fn display_messages( messages: Vec< hermes_core::Message > ) -> Vec< serde_json:
 			let attachments: Vec< _ > = attachments.into_iter().map( |attachment| match attachment {
 				InputAttachment::Image { mime_type, data } => json!( { "type": "image", "mime_type": mime_type, "tag": image_tag( &data ) } ),
 				InputAttachment::Audio { format, .. } => json!( { "type": "audio", "format": format } ),
+				InputAttachment::Text { name, .. } => json!( { "type": "text", "name": name } ),
+				InputAttachment::Video { name, mime_type, .. } => json!( { "type": "video", "name": name, "mime_type": mime_type } ),
 				InputAttachment::Document { mime_type, name, .. } => json!( { "type": "document", "mime_type": mime_type, "name": name } ),
 			} ).collect();
 			json!( { "role": "user_rich", "content": content, "attachments": attachments } )
@@ -720,9 +724,9 @@ fn display_messages( messages: Vec< hermes_core::Message > ) -> Vec< serde_json:
 	} ).collect()
 }
 
-async fn run_turn( State( state ): State< Arc< ChatState > >, Path( id ): Path< SessionId >, Json( request ): Json< TurnRequest > ) -> Result< impl IntoResponse, ApiError > {
+async fn run_turn( State( state ): State< Arc< ChatState > >, Path( id ): Path< SessionId >, Json( mut request ): Json< TurnRequest > ) -> Result< impl IntoResponse, ApiError > {
 	if request.text.trim().is_empty() && request.attachments.is_empty() { return Err( ApiError( AgentError::InvalidInput( "提问和附件不能同时为空".into() ) ) ); }
-	if let Err( error ) = crate::attachments::validate_size( &request.attachments ) { return Err( ApiError( error ) ); }
+	request.attachments = match crate::attachments::prepare( request.attachments, &state.engine, state.shutdown.child_token() ).await { Ok( files ) => files, Err( error ) => return Err( ApiError( error ) ) };
 	if let Err( error ) = state.engine.validate_input( &request.text, &request.attachments ) { return Err( ApiError( error ) ); }
 	spawn_turn( state, id, PendingInput::Direct( request ) ).await
 }
