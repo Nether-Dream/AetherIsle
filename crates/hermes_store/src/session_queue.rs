@@ -26,11 +26,15 @@ fn decode( body: &str ) -> Result< Body, AgentError > {
 
 impl SqliteStore {
 	pub async fn queue_add( &self, session: SessionId, message: Message, mode: QueuedInputMode ) -> Result< Value, AgentError > {
+		self.queue_input( session, message, mode, None ).await
+	}
+	pub async fn queue_input( &self, session: SessionId, message: Message, mode: QueuedInputMode, draft: Option< uuid::Uuid > ) -> Result< Value, AgentError > {
 		if !message.is_user() || message.text().len() > 1024 * 1024 { return Err( AgentError::InvalidInput( "仅可排队用户输入，正文最多1MiB".into() ) ); }
 		let body = match serde_json::to_string( &Body { mode, message } ) { Ok( value ) if value.len() <= 4 * 1024 * 1024 => value, Ok( _ ) => return Err( AgentError::LimitExceeded( "排队消息最多4MiB".into() ) ), Err( error ) => return Err( AgentError::InvalidInput( error.to_string() ) ) };
 		self.run( move |connection| {
 			let transaction = match connection.transaction_with_behavior( TransactionBehavior::Immediate ) { Ok( value ) => value, Err( error ) => return Err( db::failure( error ) ) };
 			if let Err( error ) = sessions::require_session( &transaction, session ) { return Err( error ); }
+			if let Some( revision ) = draft && let Err( error ) = crate::drafts::transfer( &transaction, session, revision, false ) { return Err( error ); }
 			let ( count, size, maximum ): ( i64, i64, i64 ) = match transaction.query_row( "SELECT COUNT(*),COALESCE(SUM(length(CAST(body AS BLOB))),0),COALESCE(MAX(position),0) FROM session_queue WHERE session_id=?1", [ session.to_string() ], |row| { let count = match row.get( 0 ) { Ok( value ) => value, Err( error ) => return Err( error ) }; let size = match row.get( 1 ) { Ok( value ) => value, Err( error ) => return Err( error ) }; let maximum = match row.get( 2 ) { Ok( value ) => value, Err( error ) => return Err( error ) }; Ok( ( count, size, maximum ) ) } ) { Ok( value ) => value, Err( error ) => return Err( db::failure( error ) ) };
 			if count >= 64 || size.saturating_add( body.len() as i64 ) > 16 * 1024 * 1024 { return Err( AgentError::LimitExceeded( "单会话队列最多64条、16MiB".into() ) ); }
 			let position = match maximum.checked_add( 1 ) { Some( value ) => value, None => return Err( AgentError::LimitExceeded( "队列序号溢出".into() ) ) }; let id = uuid::Uuid::new_v4().to_string(); let now = match db::now() { Ok( value ) => value, Err( error ) => return Err( error ) };

@@ -26,11 +26,13 @@ use uuid::Uuid;
 mod personal_models;
 mod portable;
 mod integrations;
+mod drafts;
 
 const INDEX: &str = include_str!( concat!( env!( "OUT_DIR" ), "/index.html" ) );
 const CSS: &str = include_str!( concat!( env!( "OUT_DIR" ), "/app.css" ) );
 const JAVASCRIPT: &str = include_str!( concat!( env!( "OUT_DIR" ), "/app.js" ) );
 const ATTACHMENTS_JS: &str = include_str!( concat!( env!( "OUT_DIR" ), "/attachments.js" ) );
+const DRAFTS_JS: &str = include_str!( concat!( env!( "OUT_DIR" ), "/drafts.js" ) );
 const MODEL_PICKER: &str = include_str!( concat!( env!( "OUT_DIR" ), "/model-picker.js" ) );
 const MANAGEMENT_JS: &str = include_str!( concat!( env!( "OUT_DIR" ), "/management.js" ) );
 const PERSONAL_UI: &str = include_str!( concat!( env!( "OUT_DIR" ), "/personal-ui.js" ) );
@@ -100,11 +102,11 @@ impl IntoResponse for ApiError {
 
 #[ derive( Deserialize ) ]
 #[ serde( deny_unknown_fields ) ]
-struct CreateSession { title: Option< String > }
+struct CreateSession { title: Option< String >, draft: Option< Uuid > }
 
 #[ derive( Deserialize ) ]
 #[ serde( deny_unknown_fields ) ]
-struct TurnRequest { text: String, #[ serde( default ) ] revision: Option< Uuid >, #[ serde( default ) ] attachments: Vec< InputAttachment > }
+struct TurnRequest { text: String, draft: Option< Uuid >, #[ serde( default ) ] revision: Option< Uuid >, #[ serde( default ) ] attachments: Vec< InputAttachment > }
 
 #[ derive( Deserialize ) ]
 #[ serde( deny_unknown_fields ) ]
@@ -216,6 +218,7 @@ fn chat_routes( state: Arc< ChatState > ) -> Router {
 		.route( "/model-picker.js", get( || async { ( [ ( header::CONTENT_TYPE, "text/javascript; charset=utf-8" ) ], MODEL_PICKER ) } ) )
 		.route( "/app.js", get( || async { ( [ ( header::CONTENT_TYPE, "text/javascript; charset=utf-8" ) ], JAVASCRIPT ) } ) )
 		.route( "/attachments.js", get( || async { ( [ ( header::CONTENT_TYPE, "text/javascript; charset=utf-8" ) ], ATTACHMENTS_JS ) } ) )
+		.route( "/drafts.js", get( || async { ( [ ( header::CONTENT_TYPE, "text/javascript; charset=utf-8" ) ], DRAFTS_JS ) } ) )
 		.route( "/workbench.js", get( || async { ( [ ( header::CONTENT_TYPE, "text/javascript; charset=utf-8" ) ], WORKBENCH_JS ) } ) )
 		.route( "/workbench.css", get( || async { ( [ ( header::CONTENT_TYPE, "text/css; charset=utf-8" ) ], WORKBENCH_CSS ) } ) )
 		.route( "/markdown.js", get( || async { ( [ ( header::CONTENT_TYPE, "text/javascript; charset=utf-8" ) ], MARKDOWN ) } ) )
@@ -252,6 +255,7 @@ fn chat_routes( state: Arc< ChatState > ) -> Router {
 			.route( "/api/sessions/{id}/revisions/{revision}/restore", post( restore_revision ) )
 			.route( "/api/personal/integrations", get( integrations::list ).post( integrations::change ) )
 			.route( "/api/personal/preferences", post( save_preferences ) )
+			.route( "/api/personal/drafts/{key}", get( drafts::load ).post( drafts::save ) )
 			.route( "/api/personal/probe", post( probe_model ) )
 			.route( "/api/personal/providers", get( personal_models::providers ) )
 			.route( "/api/personal/models", post( personal_models::models ) )
@@ -383,7 +387,15 @@ async fn list_sessions( State( state ): State< Arc< ChatState > > ) -> Result< J
 	let sessions = match state.store.list_sessions().await { Ok( sessions ) => sessions, Err( error ) => return Err( ApiError( error ) ) };
 	let archived = match state.store.archived_ids().await { Ok( ids ) => ids, Err( error ) => return Err( ApiError( error ) ) };
 	let links = match state.store.session_links().await { Ok( links ) => links, Err( error ) => return Err( ApiError( error ) ) };
-	Ok( Json( json!( { "sessions": sessions, "archived": archived, "links": links } ) ) )
+	let mut list = json!( { "sessions": sessions, "archived": archived, "links": links } );
+	// 列表只标记哪些输入框有草稿，正文和附件在选中后单独读取。
+	if state.personal.is_some() {
+		match state.store.draft_keys().await {
+			Ok( keys ) => list[ "drafts" ] = json!( keys ),
+			Err( error ) => eprintln!( "无法列出草稿：{error}" ),
+		}
+	}
+	Ok( Json( list ) )
 }
 
 async fn rename_session( State( state ): State< Arc< ChatState > >, Path( id ): Path< SessionId >, Json( request ): Json< RenameRequest > ) -> Result< Json< serde_json::Value >, ApiError > {
@@ -470,8 +482,9 @@ async fn import_session( State( state ): State< Arc< ChatState > >, Json( reques
 
 #[ derive( Deserialize ) ]
 #[ serde( deny_unknown_fields ) ]
-struct QueueRequest { text: String, #[ serde( default ) ] attachments: Vec< InputAttachment >, mode: hermes_store::QueuedInputMode }
+struct QueueRequest { text: String, draft: Option< Uuid >, #[ serde( default ) ] attachments: Vec< InputAttachment >, mode: hermes_store::QueuedInputMode }
 async fn queue_add( State( state ): State< Arc< ChatState > >, Path( id ): Path< SessionId >, headers: HeaderMap, Json( mut request ): Json< QueueRequest > ) -> Result< Json< serde_json::Value >, ApiError > {
+	if let Some( revision ) = request.draft && let Err( error ) = drafts::resolve( &state, id, revision, &mut request.text, &mut request.attachments ).await { return Err( error ); }
 	if state.shutdown.is_cancelled() { return Err( ApiError( AgentError::Busy( "服务正在关闭".into() ) ) ); }
 	request.attachments = match crate::attachments::prepare( request.attachments, &state.engine, state.shutdown.child_token() ).await { Ok( files ) => files, Err( error ) => return Err( ApiError( error ) ) };
 	if let Err( error ) = state.engine.validate_input( &request.text, &request.attachments ) { return Err( ApiError( error ) ); }
@@ -482,7 +495,7 @@ async fn queue_add( State( state ): State< Arc< ChatState > >, Path( id ): Path<
 		return Err( ApiError( AgentError::Busy( "配置已变化，请刷新后再加入队列".into() ) ) );
 	}
 	let message = if request.attachments.is_empty() { hermes_core::Message::User { content: request.text } } else { hermes_core::Message::UserRich { content: request.text, attachments: request.attachments } };
-	match state.store.queue_add( id, message, request.mode ).await { Ok( value ) => Ok( Json( value ) ), Err( error ) => Err( ApiError( error ) ) }
+	match state.store.queue_input( id, message, request.mode, request.draft ).await { Ok( value ) => Ok( Json( value ) ), Err( error ) => Err( ApiError( error ) ) }
 }
 async fn queue_list( State( state ): State< Arc< ChatState > >, Path( id ): Path< SessionId > ) -> Result< Json< serde_json::Value >, ApiError > { match state.store.queue_list( id ).await { Ok( value ) => Ok( Json( value ) ), Err( error ) => Err( ApiError( error ) ) } }
 async fn queue_remove( State( state ): State< Arc< ChatState > >, Path( ( id, entry ) ): Path< ( SessionId, String ) > ) -> Result< Json< serde_json::Value >, ApiError > { match state.store.queue_remove( id, &entry ).await { Ok( value ) => Ok( Json( value ) ), Err( error ) => Err( ApiError( error ) ) } }
@@ -656,7 +669,8 @@ async fn create_session( State( state ): State< Arc< ChatState > >, Json( reques
 		Some( title ) if !title.trim().is_empty() => title.trim().chars().take( 120 ).collect::< String >(),
 		_ => "新会话".into(),
 	};
-	let session = match state.store.create_session( &state.workspace, &title ).await {
+	if request.draft.is_some() && state.personal.is_none() { return Err( ApiError( AgentError::InvalidInput( "此入口不支持草稿".into() ) ) ); }
+	let session = match state.store.create_session_with_draft( &state.workspace, &title, request.draft ).await {
 		Ok( session ) => session, Err( error ) => return Err( ApiError( error ) ),
 	};
 	if let Some( settings ) = &state.personal && let Err( error ) = settings.lock().await.remember( session.id ) {
@@ -725,6 +739,7 @@ fn display_messages( messages: Vec< hermes_core::Message > ) -> Vec< serde_json:
 }
 
 async fn run_turn( State( state ): State< Arc< ChatState > >, Path( id ): Path< SessionId >, Json( mut request ): Json< TurnRequest > ) -> Result< impl IntoResponse, ApiError > {
+	if let Some( revision ) = request.draft && let Err( error ) = drafts::resolve( &state, id, revision, &mut request.text, &mut request.attachments ).await { return Err( error ); }
 	if request.text.trim().is_empty() && request.attachments.is_empty() { return Err( ApiError( AgentError::InvalidInput( "提问和附件不能同时为空".into() ) ) ); }
 	request.attachments = match crate::attachments::prepare( request.attachments, &state.engine, state.shutdown.child_token() ).await { Ok( files ) => files, Err( error ) => return Err( ApiError( error ) ) };
 	if let Err( error ) = state.engine.validate_input( &request.text, &request.attachments ) { return Err( ApiError( error ) ); }
@@ -750,7 +765,7 @@ async fn spawn_turn( state: Arc< ChatState >, id: SessionId, input: PendingInput
 	let task_state = state.clone();
 	let task_cancel = cancel.clone();
 	state.tasks.spawn( async move {
-		let result = match input { PendingInput::Direct( request ) => task_state.engine.run_rich_turn( id, &request.text, &request.attachments, sender, task_cancel ).await, PendingInput::Queue( entry, _ ) => task_state.engine.run_queued_turn( id, &entry, sender, task_cancel ).await };
+		let result = match input { PendingInput::Direct( request ) => task_state.engine.run_input( id, &request.text, &request.attachments, request.draft, sender, task_cancel ).await, PendingInput::Queue( entry, _ ) => task_state.engine.run_queued_turn( id, &entry, sender, task_cancel ).await };
 		if let Err( error ) = result && !matches!( error, AgentError::Cancelled ) { eprintln!( "会话 {id}：{error}" ); }
 		let mut active = task_state.active.lock().await;
 		if matches!( active.get( &id ), Some( turn ) if turn.identity == identity ) { active.remove( &id ); }
@@ -975,7 +990,7 @@ mod tests {
 			desktop: false, engine, store, model: String::new(), workspace: ".".into(), profile_name: "测试".into(),
 			active: Mutex::new( HashMap::new() ), shutdown: CancellationToken::new(), tasks: TaskTracker::new(), personal: Some( Mutex::new( saved ) ),
 		} );
-		let turn = || TurnRequest { text: "未发送的草稿".into(), attachments: Vec::new(), revision: None };
+		let turn = || TurnRequest { draft: None, text: "未发送的草稿".into(), attachments: Vec::new(), revision: None };
 		assert!( matches!( run_turn( State( state.clone() ), Path( first.id ), Json( turn() ) ).await, Err( ApiError( AgentError::InvalidInput( _ ) ) ) ) );
 		assert!( matches!( state.store.load_messages( first.id ).await, Ok( entries ) if entries.is_empty() ) );
 		let Ok( listener ) = TcpListener::bind( "127.0.0.1:0" ).await else { panic!( "监听" ) };

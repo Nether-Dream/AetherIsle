@@ -56,7 +56,7 @@ async function api( url, body, expected, id = profile ) {
 	if( !raw || !response.headers.get( "content-type" )?.includes( "application/json" ) ) { return raw; }
 	const data = JSON.parse( raw );
 	if( url === "/api/status" ) { profile = data.personal.agent_id; revision = data.personal.revision; }
-	if( "revision" in data ) { revision = data.revision; }
+	if( "revision" in data && !url.startsWith( "/api/personal/drafts/" ) ) { revision = data.revision; }
 	return data;
 }
 const extensions = body => api( "/api/personal/integrations", body );
@@ -75,6 +75,23 @@ async function checkDesktop( binary, port ) {
 		windowsHide: true, encoding: "utf8", timeout: 105000,
 		env: { ...process.env, AIWS_DESKTOP_CHECK_DIR: folder, WEBVIEW2_USER_DATA_FOLDER: path.join( folder, "webview" ), AIWS_ATTACHMENT_TEST_PORT: String( port ) },
 	} );
+	const reopened = spawn( exe, [ "--portable", "--home", folder, "web", "--desktop-stdio", "--port", "0" ],
+		{ windowsHide: true, stdio: [ "pipe", "pipe", "inherit" ] } );
+	const stopped = once( reopened, "exit" );
+	try {
+		const [ output ] = await Promise.race( [ once( reopened.stdout, "data" ), stopped.then( () => { throw Error( "重启失败" ); } ) ] );
+		base = "http://127.0.0.1:" + Number( output.toString().trim() );
+		assert.equal( ( await api( "/api/status" ) ).profile, "第二份" );
+		assert.equal( ( await api( "/api/personal/drafts/new" ) ).text, "刚打完就关窗" );
+		const primary = ( await profiles() ).profiles.find( item => item.name === "default" );
+		await profiles( { action: "use", ...primary } );
+		const original = await api( "/api/status" );
+		assert.equal( ( await api( "/api/personal/drafts/" + original.selected ) ).text, "只留在第一份档案的未发草稿" );
+	} finally {
+		reopened.stdin.end();
+		assert.equal( ( await stopped )[0], 0 );
+	}
+	console.log( "通过：隐藏桌面关窗前最后一笔输入落盘，重启服务后找回两个档案的不同草稿" );
 	assert.equal( requests.length, before + 1 );
 	const files = requests.at( -1 ).messages.at( -1 ).content;
 	assert.match( files[0].text, /桌面拖入的资料/ );
@@ -98,16 +115,24 @@ async function check() {
 	try {
 		const [ output ] = await Promise.race( [ once( child.stdout, "data" ), exited.then( () => { throw Error( "启动失败" ); } ) ] );
 		base = "http://127.0.0.1:" + Number( output.toString().trim() );
-		for( const file of [ "index.html", "app.js", "app.css", "attachments.js", "model-picker.js", "personal-ui.js", "management.js", "markdown.js" ] ) {
+		for( const file of [ "index.html", "app.js", "app.css", "attachments.js", "drafts.js", "model-picker.js", "personal-ui.js", "management.js", "markdown.js" ] ) {
 			const embedded = await api( file === "index.html" ? "/" : "/" + file );
 			const source = fs.readFileSync( path.join( __dirname, "../../../assets/web", file ), "utf8" );
 			const expected = file === "index.html" ? source.replace( 'data-mode="full"', 'data-mode="personal"' ) : source;
 			assert.ok( embedded === expected, "程序内的界面与源码不符 " + file );
 		}
-		console.log( "通过：程序内八份界面资源与源码一致" );
+		console.log( "通过：程序内九份界面资源与源码一致" );
 		await api( "/api/status" );
 		const first = profile;
 		assert.ok( first );
+		const blank = "/api/personal/drafts/new";
+		const seed = await api( blank, { text: "不要发送的测试内容", attachments: [ docx ] } );
+		const saved = await api( blank, { text: "第一份私人草稿", revision: seed.revision } );
+		assert.ok( saved.revision && seed.revision !== saved.revision );
+		await api( blank, { revision: seed.revision, text: "另一页不应覆盖新内容" }, 409 );
+		assert.equal( ( await api( blank ) ).attachments[0].data, docx.data );
+		assert.equal( ( await api( "/api/sessions" ) ).sessions.length, 0 );
+		assert.equal( requests.length, 0 );
 		await api( "/api/sessions", undefined, 409, null );
 		const a = await api( "/api/sessions", { title: "第一份" } );
 		const b = await api( "/api/sessions", { title: "未接入工具" } );
@@ -180,7 +205,15 @@ async function check() {
 			assert.ok( !redacted.includes( privateValue ) );
 		}
 		const note = { type: "text", name: "README", data: Buffer.from( "排队文字资料" ).toString( "base64" ) };
-		const entry = await api( chat + "/queue", { text: "", mode: "queue", attachments: [ note, image ] } );
+		const draftUrl = "/api/personal/drafts/" + b.id;
+		const pending = await api( draftUrl, { text: "仅给队列", attachments: [ note, image ] } );
+		await api( chat + "/turns", { text: "", draft: saved.revision, revision }, 409 );
+		await api( chat + "/queue", { text: "不接受两份内容", draft: pending.revision, mode: "queue" }, 400 );
+		assert.equal( ( await api( draftUrl ) ).revision, pending.revision );
+		assert.ok( !JSON.stringify( await api( chat + "/export?format=json" ) ).includes( "仅给队列" ) );
+		const entry = await api( chat + "/queue", { text: "", mode: "queue", draft: pending.revision } );
+		assert.equal( ( await api( draftUrl ) ).revision, null );
+		await api( chat + "/queue", { text: "", mode: "queue", draft: pending.revision }, 409 );
 		assert.equal( ( await api( chat + "/queue" ) )[0].has_attachments, true );
 		await api( chat + "/queue/" + entry.id + "/run", {} );
 		const mixed = requests.at( -1 ).messages.at( -1 ).content;
@@ -207,10 +240,12 @@ async function check() {
 		assert.equal( ( await profiles() ).current, first );
 		assert.equal( fs.readFileSync( path.join( config, "personal.json" ), "utf8" ), "invalid" );
 		await profiles( { action: "use", ...target } );
+		await api( blank, { text: "过期窗口", revision: saved.revision }, 409 );
 		await api( preview, undefined, 409 );
 		await api( "/api/sessions", { title: "过期写入" }, 409 );
 		const status = await api( "/api/status" );
 		assert.equal( profile, target.id );
+		assert.equal( ( await api( blank ) ).revision, null );
 		assert.equal( status.personal.saved_model, "" );
 		assert.equal( status.personal.preferences.plain, false );
 		assert.equal( status.personal.preferences.identity.agent, "" );
@@ -223,6 +258,9 @@ async function check() {
 		await profiles( { action: "use", id: first, name: "default" } );
 		const restored = await api( "/api/status" );
 		assert.equal( profile, first );
+		assert.equal( ( await api( blank ) ).text, "第一份私人草稿" );
+		assert.ok( !JSON.stringify( requests ).includes( "第一份私人草稿" ) );
+		console.log( "通过：草稿隔离、跨窗口冲突、附件增量保存、排队去重和导出排除" );
 		assert.equal( ( await api( preview ) ).data, pixel );
 		console.log( "通过：模型收到 PNG 原图，历史按需预览，档案切换未串图" );
 		assert.equal( restored.personal.preferences.identity.agent, "甲" );

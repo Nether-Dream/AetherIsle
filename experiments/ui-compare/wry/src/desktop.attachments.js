@@ -23,7 +23,10 @@ window.addEventListener( "load", async () => {
 		const status = await ( await fetch( "/api/status" ) ).json();
 		if( status.profile === "第二份" ) {
 			check( !el( "messages" ).children.length && !input.value && el( "attachment-summary" ).hidden, "档案串入草稿或历史" );
-			post( "check:ok" );
+			input.value = "刚打完就关窗";
+			input.dispatchEvent( new Event( "input" ) );
+			// 不等防抖计时器，直接走桌面宿主的关窗路径。
+			post( "check-close" );
 			return;
 		}
 		if( !status.personal.saved_model ) {
@@ -38,25 +41,37 @@ window.addEventListener( "load", async () => {
 			location.reload();
 			return;
 		}
-		await pause( 150 );
-		input.value = "一起看看这张星空照片，结合观测笔记整理一下报告。";
-		input.dispatchEvent( new Event( "input" ) );
-		// 用 WebView2 本身的输入事件读取磁盘文件，核实宿主没有吞掉文件拖放。
-		let over = false, dropped = false;
-		document.addEventListener( "dragover", event => { over = event.isTrusted && event.defaultPrevented; } );
-		document.addEventListener( "drop", event => { dropped = event.isTrusted && event.dataTransfer.files.length === 3; }, { once: true } );
-		post( "dragEnter" );
-		await until( () => !el( "file-drop" ).hidden, "接收文件拖入" );
-		post( "dragOver" );
-		await until( () => over, "接收控件拖放事件" );
-		check( el( "file-drop" ).offsetHeight >= innerHeight - 1, "遮罩没有覆盖窗口" );
-		await preview( "drop" );
-		post( "drop" );
-		await until( () => dropped && el( "file-drop" ).hidden, "读取三个文件并关闭遮罩" );
-		await until( () => el( "attachment-summary" ).querySelector( "img" )?.naturalWidth, "读取草稿图片" );
-		check( el( "attachment-summary" ).textContent.includes( "观测笔记.md" ) && input.value.startsWith( "一起" ), "草稿被覆盖" );
-		check( el( "attachment-summary" ).textContent.includes( "项目进展.docx" ), "缺少 Word 文件卡片" );
-		await preview( "draft" );
+		const path = "/api/personal/drafts/";
+		const draft = async key => ( await fetch( path + key, { headers: { "x-aiws-profile": status.personal.agent_id } } ) ).json();
+		if( !location.hash ) {
+			await pause( 150 );
+			input.value = "一起看看这张星空照片，结合观测笔记整理一下报告。";
+			input.dispatchEvent( new Event( "input" ) );
+			// 用 WebView2 本身的输入事件读取磁盘文件，核实宿主没有吞掉文件拖放。
+			let over = false, dropped = false;
+			document.addEventListener( "dragover", event => { over = event.isTrusted && event.defaultPrevented; } );
+			document.addEventListener( "drop", event => { dropped = event.isTrusted && event.dataTransfer.files.length === 3; }, { once: true } );
+			post( "dragEnter" );
+			await until( () => !el( "file-drop" ).hidden, "接收文件拖入" );
+			post( "dragOver" );
+			await until( () => over, "接收控件拖放事件" );
+			check( el( "file-drop" ).offsetHeight >= innerHeight - 1, "遮罩没有覆盖窗口" );
+			await preview( "drop" );
+			post( "drop" );
+			await until( () => dropped && el( "file-drop" ).hidden, "读取三个文件并关闭遮罩" );
+			await until( () => el( "attachment-summary" ).querySelector( "img" )?.naturalWidth, "读取草稿图片" );
+			check( el( "attachment-summary" ).textContent.includes( "观测笔记.md" ) && input.value.startsWith( "一起" ), "草稿被覆盖" );
+			check( el( "attachment-summary" ).textContent.includes( "项目进展.docx" ), "缺少 Word 文件卡片" );
+			await preview( "draft" );
+			await until( () => el( "save-state" ).textContent === "草稿已保存", "附件落盘" );
+			check( ( await draft( "new" ) ).attachments.length === 3, "磁盘草稿缺附件" );
+			location.hash = "new";
+			location.reload();
+			return;
+		}
+		check( location.hash === "#new" && input.value.startsWith( "一起" ), "重载未恢复文字" );
+		await until( () => el( "attachment-summary" ).querySelector( "img" )?.naturalWidth, "重载草稿图片" );
+		check( el( "attachment-summary" ).querySelectorAll( ".remove-attachment" ).length === 3, "重载丢失附件" );
 		// 混入损坏的文档后仅移除该文件再发。首个失败请求不能丢失输入或联系模型。
 		const broken = new DataTransfer();
 		broken.items.add( new File( [ "not an archive" ], "损坏.docx" ) );
@@ -65,14 +80,19 @@ window.addEventListener( "load", async () => {
 		el( "send" ).click();
 		await until( () => el( "notice" ).textContent.includes( "损坏.docx" ) && !el( "send" ).disabled, "定位解析失败的文档" );
 		check( input.value.startsWith( "一起" ) && !el( "messages" ).children.length, "拒收后出现幽灵消息或丢失草稿" );
+		const key = location.hash.slice( 1 );
+		check( key !== "new" && !( await draft( "new" ) ).revision && ( await draft( key ) ).attachments.length === 4, "草稿迁移或拒收保存失败" );
 		el( "attachment-summary" ).querySelector( '[aria-label="移除损坏.docx"]' ).click();
 		el( "send" ).click();
 		await until( () => el( "messages" ).querySelector( ".model-wait" )?.textContent.includes( "等待" ), "首段回复等待提示" );
 		await until( () => !el( "new-session" ).disabled && el( "messages" ).querySelector( ".assistant .message-body" )?.textContent === "完成", "等待模型回复" );
 		check( !document.querySelector( ".model-wait" ) && !input.value && el( "attachment-summary" ).hidden, "发送结束后状态残留" );
+		check( !( await draft( key ) ).revision, "已发草稿仍存在" );
 		await until( () => el( "messages" ).querySelector( ".user img" )?.naturalWidth, "历史缩略图" );
 		check( el( "messages" ).textContent.includes( "项目进展.docx" ) && !el( "messages" ).textContent.includes( "损坏.docx" ), "历史附件不一致" );
 		await preview( "chat" );
+		input.value = "只留在第一份档案的未发草稿";
+		input.dispatchEvent( new Event( "input" ) );
 		el( "personal-settings" ).click();
 		el( "manage-profiles" ).click();
 		await until( () => el( "profile-list" ).querySelector( ".profile-select:not([aria-current])" ), "档案列表" );

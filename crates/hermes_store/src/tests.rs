@@ -42,6 +42,55 @@ fn call( id: &str ) -> ToolCall { ToolCall { id: id.into(), name: "read_file".in
 mod session_ops;
 
 #[ tokio::test ]
+async fn draft_moves_once_survives_restart_and_is_consumed_only_with_a_message() {
+	let Ok( directory ) = TestDirectory::new() else { panic!( "临时目录" ); };
+	let Ok( store ) = SqliteStore::open( directory.database() ) else { panic!( "打开测试库" ); };
+	assert!( matches!( store.load_draft( None ).await, Ok( draft ) if draft.revision.is_none() ) );
+	let file = hermes_core::InputAttachment::Text { name: "资料.md".into(), data: "YQ==".into(), text: String::new() };
+	let Ok( Some( old ) ) = store.save_draft( None, None, "第一版".into(), Some( vec![ file.clone() ] ) ).await else { panic!( "存入草稿" ); };
+	let Ok( Some( next ) ) = store.save_draft( None, Some( old ), "第二版".into(), None ).await else { panic!( "只改文字" ); };
+	assert!( matches!( store.save_draft( None, None, "另一窗口".into(), None ).await, Err( AgentError::Busy( _ ) ) ) );
+	assert!( matches!( store.create_session_with_draft( ".", "过期", Some( old ) ).await, Err( AgentError::Busy( _ ) ) ) );
+	assert!( matches!( store.list_sessions().await, Ok( rows ) if rows.is_empty() ) );
+	let Ok( chat ) = store.create_session_with_draft( ".", "写作", Some( next ) ).await else { panic!( "创建会话" ); };
+	drop( store );
+	let Ok( store ) = SqliteStore::open( directory.database() ) else { panic!( "重开测试库" ); };
+	assert!( matches!( store.draft_keys().await, Ok( keys ) if keys == [ chat.id.to_string() ] ) );
+	assert!( matches!( store.load_draft( None ).await, Ok( draft ) if draft.text.is_empty() && draft.attachments.is_empty() ) );
+	let Ok( draft ) = store.load_draft( Some( chat.id ) ).await else { panic!( "读取草稿" ); };
+	assert_eq!( draft.text, "第二版" );
+	assert_eq!( draft.attachments, [ file ] );
+	assert!( matches!( store.load_messages( chat.id ).await, Ok( rows ) if rows.is_empty() ) );
+	let turn = TurnId::new();
+	assert!( matches!( store.begin_input( chat.id, turn, &draft.text, &draft.attachments, Some( old ) ).await, Err( AgentError::Busy( _ ) ) ) );
+	assert!( matches!( store.load_draft( Some( chat.id ) ).await, Ok( saved ) if saved.revision == Some( next ) ) );
+	assert!( store.begin_input( chat.id, turn, &draft.text, &draft.attachments, Some( next ) ).await.is_ok() );
+	assert!( matches!( store.load_messages( chat.id ).await, Ok( rows ) if rows.len() == 1 ) );
+	assert!( matches!( store.draft_keys().await, Ok( keys ) if keys.is_empty() ) );
+	assert!( matches!( store.save_draft( Some( chat.id ), Some( next ), "过期".into(), None ).await, Err( AgentError::Busy( _ ) ) ) );
+}
+
+#[ tokio::test ]
+async fn draft_attachment_removal_and_queue_conflicts_do_not_affect_other_sessions() {
+	let Ok( directory ) = TestDirectory::new() else { panic!( "临时目录" ); };
+	let Ok( store ) = SqliteStore::open( directory.database() ) else { panic!( "测试库" ); };
+	let Ok( chat ) = store.create_session( ".", "测试" ).await else { panic!( "会话" ); };
+	let image = hermes_core::InputAttachment::Image { mime_type: "image/png".into(), data: "YQ==".into() };
+	assert!( store.save_draft( None, None, String::new(), Some( vec![ image.clone(); 9 ] ) ).await.is_err() );
+	let Ok( Some( a ) ) = store.save_draft( None, None, String::new(), Some( vec![ image ] ) ).await else { panic!( "图片草稿" ); };
+	let id = Some( chat.id );
+	let Ok( Some( b ) ) = store.save_draft( id, None, "队列".into(), None ).await else { panic!( "文字草稿" ); };
+	let message = Message::User { content: "队列".into() };
+	assert!( matches!( store.queue_input( chat.id, message.clone(), crate::QueuedInputMode::Queue, Some( a ) ).await, Err( AgentError::Busy( _ ) ) ) );
+	assert!( matches!( store.queue_list( chat.id ).await, Ok( list ) if list == json!( [] ) ) );
+	assert!( store.queue_input( chat.id, message, crate::QueuedInputMode::Queue, Some( b ) ).await.is_ok() );
+	assert!( matches!( store.load_draft( id ).await, Ok( draft ) if draft.revision.is_none() ) );
+	assert!( matches!( store.load_draft( None ).await, Ok( draft ) if draft.attachments.len() == 1 ) );
+	assert!( matches!( store.save_draft( None, Some( a ), String::new(), Some( Vec::new() ) ).await, Ok( None ) ) );
+	assert!( matches!( store.draft_keys().await, Ok( keys ) if keys.is_empty() ) );
+}
+
+#[ tokio::test ]
 async fn rich_history_branch_archive_and_usage_survive_restart() -> Result< (), AgentError > {
 	let directory = match TestDirectory::new() { Ok( directory ) => directory, Err( error ) => return Err( error ) };
 	let store = match SqliteStore::open( directory.database() ) { Ok( store ) => store, Err( error ) => return Err( error ) };

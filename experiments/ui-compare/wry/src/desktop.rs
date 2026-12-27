@@ -177,6 +177,10 @@ fn run(root: PathBuf) {
     let mut starting = false;
     let mut failed = false;
     let mut draft = String::new();
+    // ND-Astralan · 仅在有未落盘的输入时等待页面确认，不把附件拷贝到宿主。
+    let mut pending_draft = false;
+    let mut closing = None;
+    let mut discard_warned = false;
     let location = root.join("config/reading.json");
     let mut reading = reading::Reading::load(&location);
     #[cfg(all(test, windows))]
@@ -186,6 +190,15 @@ fn run(root: PathBuf) {
     use tao::platform::run_return::EventLoopExtRunReturn;
     events.run_return(|event, _, flow| {
         *flow = ControlFlow::Wait;
+        if let Some(until) = closing {
+            if std::time::Instant::now() >= until {
+                closing = None;
+                discard_warned = true;
+                window.set_title("AiWS · 等待保存超时，再次关闭将放弃未保存的修改");
+            } else {
+                *flow = ControlFlow::WaitUntil(until);
+            }
+        }
         #[cfg(all(test, windows))]
         {
             *flow = ControlFlow::WaitUntil(deadline);
@@ -232,11 +245,32 @@ fn run(root: PathBuf) {
                 }
             }
         }
-        match event {
+        let close_requested = matches!(
+            &event,
             Event::WindowEvent {
                 event: WindowEvent::CloseRequested,
                 ..
-            } => *flow = ControlFlow::Exit,
+            }
+        );
+        #[cfg(all(test, windows))]
+        let close_requested = close_requested
+            || matches!(&event, Event::UserEvent(UiEvent::Page(msg)) if msg == "check-close");
+        match event {
+            _ if close_requested && pending_draft && !discard_warned && pipe.is_some() => {
+                if closing.is_some() {
+                    return;
+                }
+                window.set_title("AiWS · 正在保存草稿…");
+                if view.evaluate_script("window.aiwsBeforeClose()").is_err() {
+                    discard_warned = true;
+                    window.set_title("AiWS · 无法保存草稿，再次关闭将放弃未保存的修改");
+                } else {
+                    let until = std::time::Instant::now() + std::time::Duration::from_secs(8);
+                    closing = Some(until);
+                    *flow = ControlFlow::WaitUntil(until);
+                }
+            }
+            _ if close_requested => *flow = ControlFlow::Exit,
             Event::UserEvent(UiEvent::Page(msg)) if port.get() == 0 => {
                 // 首次启动也直接进入档案，模型连接交给桌面和浏览器共用的选择器。
                 if !starting && (msg == "open" || (msg == "setup" && !failed)) {
@@ -267,11 +301,32 @@ fn run(root: PathBuf) {
                 }
             }
             Event::UserEvent(UiEvent::Page(msg)) => {
-                if let Some(text) = msg.strip_prefix("draft:") {
+                if msg == "draft-pending" {
+                    pending_draft = true;
+                } else if msg == "draft-stored" {
+                    pending_draft = false;
+                    discard_warned = false;
+                    if closing.is_none() {
+                        window.set_title("AiWS");
+                    }
+                } else if (closing.is_some() || discard_warned) && msg == "close-ready" {
+                    #[cfg(all(test, windows))]
+                    {
+                        passed = true;
+                    }
+                    *flow = ControlFlow::Exit;
+                } else if msg == "close-blocked" {
+                    closing = None;
+                    discard_warned = true;
+                    window.set_title("AiWS · 草稿未保存，再次关闭将放弃未保存的修改");
+                } else if let Some(text) = msg.strip_prefix("draft:") {
                     draft = text.to_owned();
                 } else if let Some(text) = msg.strip_prefix("position:") {
                     reading.update(text);
                 } else if msg == "ready" {
+                    pending_draft = false;
+                    closing = None;
+                    discard_warned = false;
                     let text = serde_json::json!(draft);
                     let position = serde_json::json!(reading.position);
                     let _restored =

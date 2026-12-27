@@ -54,11 +54,16 @@ function bindAttachmentInput() {
 	}
 
 
-	async function add( files ) {
+	function add( files ) {
 		if( !files.length || !canAdd() ) { return; }
+		state.attachmentRead = readBatch( files );
+	}
+
+	async function readBatch( files ) {
 		const session = state.selected;
 		const current = state.attachments;
 		state.attachmentLoading = true;
+		drafts?.status();
 		controls();
 		try {
 			if( current.length + files.length > 8 ) { throw Error( "每条消息最多添加 8 个文件。" ); }
@@ -75,11 +80,13 @@ function bindAttachmentInput() {
 			if( state.selected !== session || state.attachments !== current ) { throw Error( "草稿已变化，请重新添加文件。" ); }
 			state.attachments = result;
 			updateAttachmentSummary();
+			drafts?.changed( true );
 			notice( "" );
 		} catch( error ) {
 			notice( error.message );
 		} finally {
 			state.attachmentLoading = false;
+			drafts?.status();
 			controls();
 			if( chatVisible() ) { elements.prompt.focus(); }
 		}

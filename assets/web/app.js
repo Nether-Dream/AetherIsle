@@ -10,6 +10,7 @@ let ctrlEnter = false;
 let modelSelected = !personal;
 let modelRevision = null;
 let currentProfileId = null;
+let drafts = null;
 let desktop = false;
 let assistantName = personal ? "" : "Hermes";
 const byId = ( id ) => document.getElementById( id );
@@ -38,14 +39,14 @@ function notice( text, informational = false ) {
 
 function controls() {
 	const running = busy();
-	const locked = state.loading || state.managing || state.attachmentLoading;
+	const locked = state.loading || state.managing || state.attachmentLoading || Boolean( state.closing );
 	elements.send.disabled = !modelSelected || !state.ready || locked || running || queuePosting || ( !elements.prompt.value.trim() && !state.attachments.length );
 	elements.send.hidden = running;
 	elements.stop.hidden = !running;
 	elements.stop.disabled = !state.selected;
 	elements.newButton.disabled = !state.ready || locked || running;
 	elements.openSessions.disabled = !state.ready || locked || running;
-	elements.prompt.disabled = locked || !state.ready;
+	elements.prompt.disabled = locked || !state.ready || Boolean( drafts && ( submitting || queuePosting ) );
 	elements.manage.disabled = !state.ready || locked || running || ( !personal && !state.selected );
 	if( personal ) { byId( "current-actions" ).hidden = !state.selected; byId( "current-actions" ).disabled = locked || running; }
 	// 服务端确认收件后，模型生成期间也能给下一条消息准备附件。
@@ -68,7 +69,7 @@ async function api( path, options = {} ) {
 			const detail = await response.text();
 			if( detail ) { message += "：" + detail.slice( 0, 300 ); }
 		}
-		throw new Error( message );
+		throw Object.assign( new Error( message ), { status: response.status } );
 	}
 	return response;
 }
@@ -182,6 +183,7 @@ function renderAttachments( parent, attachments, index = null ) {
 				if( elements.attach.disabled || state.attachments !== attachments ) { return; }
 				state.attachments = attachments.filter( ( _, i ) => i !== slot );
 				updateAttachmentSummary();
+				drafts?.changed( true );
 			};
 			tile.append( remove );
 		}
@@ -272,6 +274,7 @@ function renderSessions() {
 			button.title = session.title + "\n" + session.id;
 			const title = document.createElement( "strong" );
 			title.textContent = session.title + ( state.archived.has( session.id ) ? " · 已归档" : "" );
+			drafts?.badge( session.id, title );
 			const time = document.createElement( "small" );
 			time.textContent = displayDate( session.updated_at );
 			button.append( title, time );
@@ -303,6 +306,7 @@ async function refreshSessions() {
 	state.sessions = body.sessions.slice().sort( ( left, right ) => right.updated_at - left.updated_at );
 	state.archived = new Set( body.archived || [] );
 	state.links = body.links || [];
+	drafts?.list( body.drafts );
 	renderSessions();
 }
 
@@ -312,10 +316,11 @@ async function selectSession( id, fromManagement = false ) {
 	controls();
 	try {
 		// 主动选择才更新便携档案的续聊位置。刷新消息仍使用只读接口。
+		const record = drafts && id !== state.selected ? await drafts.read( id ) : null;
 		const path = "/api/sessions/" + encodeURIComponent( id );
 		const response = personal ? await api( path + "/select", { method: "POST", body: "{}" } ) : await api( path + "/messages" );
 		const body = await response.json();
-		if( personal ) { switchDraft( id ); }
+		if( personal ) { switchDraft( id, record ); }
 		state.selected = id;
 		if( personal ) { management.toolsLabel( body.tool_count ); }
 		state.remoteRunning = body.running;
@@ -333,19 +338,21 @@ async function selectSession( id, fromManagement = false ) {
 	}
 }
 
-async function createSession( title ) {
-	if( state.selected ) { await api( "/api/sessions/" + encodeURIComponent( state.selected ) + "/close", { method: "POST", body: "{}" } ); }
-	const response = await api( "/api/sessions", { method: "POST", body: JSON.stringify( { title } ) } );
+async function createSession( title, duplicate = false ) {
+	if( drafts && !duplicate ) { await drafts.flush(); }
+	if( state.selected && !duplicate ) { await api( "/api/sessions/" + encodeURIComponent( state.selected ) + "/close", { method: "POST", body: "{}" } ); }
+	const draft = !state.selected && !duplicate ? drafts?.revision() : undefined;
+	const response = await api( "/api/sessions", { method: "POST", body: JSON.stringify( { title, draft } ) } );
 	const session = await response.json();
-	await refreshSessions();
 	if( personal && !state.selected ) { draftBySession.delete( null ); draftAttachments.delete( null ); }
 	state.selected = session.id;
+	drafts?.created( duplicate );
 	if( personal ) { management.toolsLabel(); }
 	state.remoteRunning = false;
 	elements.title.textContent = session.title;
 	history.replaceState( null, "", "#" + session.id );
 	renderMessages( [] );
-	renderSessions();
+	await refreshSessions();
 	notice( "" );
 	return session;
 }
@@ -391,6 +398,17 @@ async function consumeEvents( response, onEvent ) {
 	}
 }
 
+function clearAccepted( text, attachments ) {
+	if( elements.prompt.value === text ) {
+		elements.prompt.value = "";
+		if( personal ) { resizePrompt(); }
+		if( desktop && !drafts ) { window.ipc.postMessage( "draft:" ); }
+	}
+	if( state.attachments === attachments ) { state.attachments = []; }
+	drafts?.accepted();
+	updateAttachmentSummary();
+}
+
 async function sendMessage( event, queued = null ) {
 	event.preventDefault();
 	if( busy() || state.loading || state.managing || state.attachmentLoading || queuePosting || !state.ready ) { return; }
@@ -411,6 +429,7 @@ async function sendMessage( event, queued = null ) {
 	waiting.textContent = "正在提交请求…";
 	elements.form.prepend( waiting );
 	try {
+		const input = queued ? {} : drafts ? await drafts.submit() : { text, attachments };
 		if( !selected ) { selected = ( await createSession( text.trim().slice( 0, 40 ) || "附件会话" ) ).id; }
 		const controller = new AbortController();
 		state.controller = controller;
@@ -424,22 +443,21 @@ async function sendMessage( event, queued = null ) {
 		controls();
 		scrollToEnd();
 		const endpoint = queued ? "/queue/" + encodeURIComponent( queued.id ) + "/run" : "/turns";
-		const response = await api( "/api/sessions/" + encodeURIComponent( selected ) + endpoint, { method: "POST", headers: personal && modelRevision ? { "x-aiws-revision": modelRevision } : {}, body: JSON.stringify( queued ? {} : { text, attachments, revision: personal ? modelRevision : undefined } ), signal: controller.signal } );
-		submitting = false;
-		if( !queued && elements.prompt.value === text ) {
-			elements.prompt.value = "";
-			if( personal ) { resizePrompt(); }
-			if( desktop ) { window.ipc.postMessage( "draft:" ); }
+		const response = await api( "/api/sessions/" + encodeURIComponent( selected ) + endpoint, { method: "POST", headers: personal && modelRevision ? { "x-aiws-revision": modelRevision } : {}, body: JSON.stringify( queued ? {} : { ...input, revision: personal ? modelRevision : undefined } ), signal: controller.signal } );
+		function accepted() {
+			submitting = false;
+			if( !queued ) { clearAccepted( text, attachments ); } else { controls(); }
+			message( "user", text, attachments );
+			waiting.textContent = "等待模型回复…";
+			elements.messages.append( waiting );
+			scrollToEnd();
 		}
-		if( !queued && state.attachments === attachments ) { state.attachments = []; }
-		updateAttachmentSummary();
-		message( "user", text, attachments );
-		waiting.textContent = "等待模型回复…";
-		elements.messages.append( waiting );
-		scrollToEnd();
+		// HTTP 成功仅代表流已建立。草稿要等 started，确认用户消息已落库。
+		if( !input.draft ) { accepted(); }
 		await consumeEvents( response, ( item ) => {
 			switch( item.type ) {
 				case "started":
+					if( submitting ) { accepted(); }
 					waiting.textContent = "正在等待模型响应，首次加载可能需要一些时间…";
 					elements.status.textContent = "等待模型响应…";
 					break;
@@ -484,6 +502,7 @@ async function sendMessage( event, queued = null ) {
 				case "failed":
 				case "transport_error":
 					terminal = true;
+					if( submitting && drafts ) { drafts.checkConflict(); }
 					elements.status.textContent = "本轮未完成";
 					notice( item.message );
 					break;
@@ -494,6 +513,7 @@ async function sendMessage( event, queued = null ) {
 		if( !terminal ) { throw new Error( "连接在本轮结束前断开，已请求停止。请检查已保存的记录后再继续。" ); }
 	} catch( error ) {
 		if( state.controller ) { state.controller.abort(); }
+		if( submitting && drafts && error.status === 409 ) { drafts.checkConflict(); }
 		if( error && error.name === "AbortError" ) {
 			notice( "连接已停止，请检查会话记录。", true );
 			elements.status.textContent = "已停止";
@@ -548,24 +568,21 @@ async function queueMessage( mode ) {
 	const text = elements.prompt.value, attachments = state.attachments, session = state.selected;
 	if( !text.trim() && !attachments.length ) { return; } queuePosting = true; controls();
 	try {
+		const input = drafts ? await drafts.submit() : { text, attachments };
 		const response = await api( "/api/sessions/" + encodeURIComponent( session ) + "/queue", {
 			method: "POST", headers: personal && modelRevision ? { "x-aiws-revision": modelRevision } : {},
-			body: JSON.stringify( { text, attachments, mode } ),
+			body: JSON.stringify( { ...input, mode } ),
 		} );
 		const entry = await response.json();
 		if( !queuedSessions.has( session ) ) { queuedSessions.set( session, new Set() ); }
 		queuedSessions.get( session ).add( entry.id );
 		if( session !== state.selected ) { return; }
-		if( elements.prompt.value === text ) {
-			elements.prompt.value = "";
-			resizePrompt();
-			if( desktop ) { window.ipc.postMessage( "draft:" ); }
-		}
-		if( state.attachments === attachments ) { state.attachments = []; }
-		updateAttachmentSummary();
+		clearAccepted( text, attachments );
 		notice( mode === "steer" ? "已保存追加要求，未被本轮读取时将排队。" : "已加入队列，当前回合成功结束后继续。", true );
-	} catch( error ) { showError( error ); }
-	finally { queuePosting = false; controls(); }
+	} catch( error ) {
+		if( drafts && error.status === 409 ) { drafts.checkConflict(); }
+		showError( error );
+	} finally { queuePosting = false; controls(); }
 }
 for( const [ button, mode ] of [ [ elements.queue, "queue" ], [ elements.steer, "steer" ] ] ) {
 	button.addEventListener( "click", () => {
@@ -712,15 +729,21 @@ elements.openSessions.addEventListener( "click", () => {
 byId( "close-sessions" ).addEventListener( "click", () => elements.sessionsDialog.close() );
 byId( "back-to-chat" ).addEventListener( "click", () => { elements.sessionsDialog.close(); elements.prompt.focus(); } );
 elements.stop.addEventListener( "click", () => { stopTurn().catch( showError ); } );
-elements.newButton.addEventListener( "click", () => {
+elements.newButton.addEventListener( "click", async () => {
 	if( busy() || state.loading || state.attachmentLoading || !state.ready ) { return; }
 	if( personal ) {
 		// 用户可以先写草稿或试选模型，首次真正发送再建立会话。
-		switchDraft( null );
+		if( drafts && state.selected ) {
+			state.loading = true;
+			controls();
+			try { switchDraft( null, await drafts.read( null ) ); }
+			catch( error ) { showError( error ); return; }
+			finally { state.loading = false; controls(); }
+		} else { switchDraft( null ); }
 		state.selected = null;
 		management.toolsLabel();
 		elements.title.textContent = "新会话";
-		history.replaceState( null, "", location.pathname + location.search );
+		history.replaceState( null, "", location.pathname + location.search + ( drafts ? "#new" : "" ) );
 		renderMessages( [] );
 		renderSessions();
 		notice( "" );
@@ -768,17 +791,18 @@ document.addEventListener( "keydown", ( event ) => {
 	}
 } );
 
-// ND-Astralan · 草稿属于会话，空白页也有独立草稿。只保留在当前窗口，避免浏览器写入明文。
+// ND-Astralan · 连接未提供草稿接口时保留旧版的窗口内切换能力。
 const draftBySession = new Map();
 const draftAttachments = new Map();
 const readingBySession = new Map();
-function switchDraft( next ) {
+function switchDraft( next, record ) {
 	if( !personal || next === state.selected ) { return; }
 	const box = elements.scroll;
 	if( state.selected ) {
 		const atBottom = box.scrollHeight - box.clientHeight - box.scrollTop <= 4;
 		readingBySession.set( state.selected, atBottom ? null : box.scrollTop );
 	}
+	if( drafts ) { drafts.restore( next, record ); return; }
 	if( elements.prompt.value ) { draftBySession.set( state.selected, elements.prompt.value ); }
 	else { draftBySession.delete( state.selected ); }
 	elements.prompt.value = draftBySession.get( next ) || "";
@@ -807,7 +831,8 @@ async function refreshUsage() {
 	const button = byId( "session-usage" );
 	personalUI.hideUsage();
 	button.hidden = true;
-	byId( "save-state" ).textContent = state.selected ? "本机会话" : "";
+	if( drafts ) { drafts.status(); }
+	else { byId( "save-state" ).textContent = state.selected ? "本机会话" : ""; }
 	if( !state.selected || !state.messages.length ) { return; }
 	const rounds = state.messages.filter( item => item.role === "user" || item.role === "user_rich" ).length;
 	const value = number => Number.isSafeInteger( number ) ? number.toLocaleString( "zh-CN" ) : "未报告";
@@ -995,17 +1020,16 @@ function connectionSettings( status ) {
 	};
 }
 
-// 只在桌面宿主中保留未发出的输入。重建页面后等待原回合落库，不重放发送操作。
+// 重建页面时以当前档案的已存草稿为准，旧宿主的未分档案输入不能覆盖它。
 function bindWindow() {
 	window.restoreDraft = ( text, position ) => {
-		elements.prompt.value = text;
-		resizePrompt();
+		if( !drafts ) { elements.prompt.value = text; resizePrompt(); }
 		if( position && position.id === state.selected && position.y !== null && !state.remoteRunning ) {
 			elements.scroll.scrollTop = position.y;
 		}
 		controls();
 	};
-	elements.prompt.addEventListener( "input", () => window.ipc.postMessage( "draft:" + elements.prompt.value ) );
+	if( !drafts ) { elements.prompt.addEventListener( "input", () => window.ipc.postMessage( "draft:" + elements.prompt.value ) ); }
 	window.ipc.postMessage( "ready" );
 	elements.scroll.addEventListener( "scroll", () => {
 		if( !busy() && state.selected && !state.loading ) {
@@ -1047,6 +1071,7 @@ async function start() {
 				currentProfileId = status.personal.agent_id || null;
 				connectionSettings( status );
 				desktop = Boolean( status.personal.desktop && window.ipc );
+				if( status.personal.drafts ) { drafts = createDrafts(); }
 			}
 			const display = status.profile === "default" ? "默认档案" : status.profile;
 			byId( "workspace-name" ).textContent = display;
@@ -1056,10 +1081,12 @@ async function start() {
 		}
 		byId( "connection-dot" ).classList.add( "connected" );
 		byId( "connection-dot" ).title = "已连接本机服务";
-		state.ready = !status.shutting_down;
+		if( !drafts ) { state.ready = !status.shutting_down; }
 		await refreshSessions();
 		const requested = location.hash.slice( 1 ) || ( personal && status.selected );
 		if( requested && state.sessions.some( ( session ) => session.id === requested ) ) { await selectSession( requested ); }
+		else if( drafts ) { drafts.restore( null, await drafts.read( null ) ); }
+		state.ready = !status.shutting_down;
 		if( desktop ) { bindWindow(); }
 		controls();
 	} catch( error ) {

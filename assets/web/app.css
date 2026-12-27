@@ -304,6 +304,12 @@ dialog input:focus { border-color: #b4ce91; }
 .chat-stage .message.user .message-avatar::after { content: ""; width: 12px; height: 5px; border: 1.4px solid #dce0ff; border-radius: 8px 8px 2px 2px; }
 #personal-status { display: flex; align-items: center; justify-content: flex-end; gap: 12px; min-height: 30px; padding: 3px 20px; font-size: 11px; color: #b8c5df; border-top: 1px solid #edf3ff14; background: #12162873; }
 #turn-status { margin-right: auto; }
+.draft-badge, #new-draft { font-size: 11px; font-weight: 500; color: #b8ccff; background: #87a8ff22; padding: 1px 5px; border-radius: 5px; margin-right: 6px; }
+#new-draft { color: inherit; background: #ffffff1c; }
+#draft-warning { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 12px 14px 0; padding: 9px 12px; border-radius: 10px; background: #ffbd6614; color: #ffdaac; font-size: 13px; }
+#draft-error { flex: 1 1 14em; overflow-wrap: anywhere; }
+#draft-warning button { border: 1px solid #ffcf8f57; border-radius: 6px; padding: 4px 8px; color: inherit; background: transparent; }
+#draft-warning button:hover { background: #ffcc8b20; }
 #session-usage { background: none; border: none; color: #c2d6ff; padding: 4px; }
 #session-usage:hover { color: #fff; text-decoration: underline; }
 #usage-details { display: grid; grid-template-columns: 1fr auto; gap: 12px; font-size: 14px; font-variant-numeric: tabular-nums; }

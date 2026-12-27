@@ -26,6 +26,20 @@ pub(crate) fn require_turn( connection: &Connection, session: SessionId, turn: T
 }
 
 impl SqliteStore {
+	pub async fn create_session_with_draft( &self, workspace: &str, title: &str, draft: Option< Uuid > ) -> Result< Session, AgentError > {
+		if workspace.trim().is_empty() { return Err( AgentError::InvalidInput( "工作区不能为空".into() ) ); }
+		let workspace = workspace.to_owned();
+		let title = title.to_owned();
+		self.run( move |connection| {
+			let timestamp = match db::now() { Ok( value ) => value, Err( error ) => return Err( error ) };
+			let session = Session { id: SessionId::new(), title, workspace, created_at: timestamp, updated_at: timestamp };
+			let tx = match connection.transaction() { Ok( tx ) => tx, Err( error ) => return Err( db::failure( error ) ) };
+			if let Err( error ) = tx.execute( "INSERT INTO sessions(id, title, workspace, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?4)", params![ session.id.to_string(), session.title, session.workspace, timestamp ] ) { return Err( db::failure( error ) ); }
+			if let Some( revision ) = draft && let Err( error ) = crate::drafts::transfer( &tx, session.id, revision, true ) { return Err( error ); }
+			match tx.commit() { Ok( () ) => Ok( session ), Err( error ) => Err( db::failure( error ) ) }
+		} ).await
+	}
+
 	// 预览按历史列表中的位置取单条消息，避免每张图片都反序列化整段历史。
 	pub async fn message_at( &self, session: SessionId, index: u32 ) -> Result< Message, AgentError > {
 		self.run( move |connection| {
@@ -153,18 +167,7 @@ impl SessionStore for SqliteStore {
 	async fn begin_queued_turn( &self, session: SessionId, turn: TurnId, id: &str, expected: &Message ) -> Result< Vec< Message >, AgentError > { self.queue_begin( session, turn, id, expected ).await }
 	async fn take_steering( &self, session: SessionId, turn: TurnId ) -> Result< Vec< Message >, AgentError > { self.queue_steering( session, turn ).await }
 	async fn create_session( &self, workspace: &str, title: &str ) -> Result< Session, AgentError > {
-		if( workspace.trim().is_empty() ) { return Err( AgentError::InvalidInput( "工作区不能为空".into() ) ); }
-		let workspace = workspace.to_owned();
-		let title = title.to_owned();
-		self.run( move |connection| {
-			let timestamp = match db::now() {
-				Ok( timestamp ) => timestamp,
-				Err( error ) => return Err( error ),
-			};
-			let session = Session { id: SessionId::new(), title, workspace, created_at: timestamp, updated_at: timestamp };
-			if let Err( error ) = connection.execute( "INSERT INTO sessions(id, title, workspace, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?4)", params![ session.id.to_string(), session.title, session.workspace, timestamp ] ) { return Err( db::failure( error ) ); }
-			Ok( session )
-		} ).await
+		self.create_session_with_draft( workspace, title, None ).await
 	}
 
 	async fn list_sessions( &self ) -> Result< Vec< Session >, AgentError > {
@@ -213,6 +216,10 @@ impl SessionStore for SqliteStore {
 	}
 
 	async fn begin_rich_turn( &self, session: SessionId, turn: TurnId, input: &str, attachments: &[ InputAttachment ] ) -> Result< Vec< Message >, AgentError > {
+		self.begin_input( session, turn, input, attachments, None ).await
+	}
+
+	async fn begin_input( &self, session: SessionId, turn: TurnId, input: &str, attachments: &[ InputAttachment ], draft: Option< Uuid > ) -> Result< Vec< Message >, AgentError > {
 		if input.trim().is_empty() && attachments.is_empty() { return Err( AgentError::InvalidInput( "消息不能为空".into() ) ); }
 		if let Err( error ) = InputAttachment::check_size( attachments ) { return Err( error ); }
 		let attachments = attachments.to_vec();
@@ -228,6 +235,7 @@ impl SessionStore for SqliteStore {
 				Err( error ) => return Err( db::failure( error ) ),
 			};
 			if( busy ) { return Err( AgentError::Busy( format!( "会话 {session} 已有活动回合" ) ) ); }
+			if let Some( revision ) = draft && let Err( error ) = crate::drafts::transfer( &transaction, session, revision, false ) { return Err( error ); }
 			let mut messages = match read_messages( &transaction, session, None ) {
 				Ok( messages ) => messages,
 				Err( error ) => return Err( error ),

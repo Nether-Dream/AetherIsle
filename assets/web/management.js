@@ -83,6 +83,7 @@ const management = ( () => {
 		pending = true;
 		message( body.action === "connect" ? "正在连接并读取工具列表…" : "正在保存…" );
 		try {
+			if( body.action === "use" && drafts ) { await drafts.flush(); }
 			const result = await ( await api( "/api/personal/" + path, { method: "POST",
 				headers: modelRevision ? { "x-aiws-revision": modelRevision } : {}, body: JSON.stringify( body ) } ) ).json();
 			if( body.action === "use" ) {
@@ -107,8 +108,8 @@ const management = ( () => {
 	function useProfile( item, line ) {
 		if( locked() || item.id === currentProfileId ) { return; }
 		if( busy() || state.loading || state.attachmentLoading ) { message( "任务结束后可切换档案。" ); return; }
-		const drafts = [ ...draftBySession ].some( ( [ id, value ] ) => id !== state.selected && value );
-		if( drafts || elements.prompt.value || state.attachments.length || draftAttachments.size ) {
+		const hasDraft = [ ...draftBySession ].some( ( [ id, value ] ) => id !== state.selected && value );
+		if( !drafts && ( hasDraft || elements.prompt.value || state.attachments.length || draftAttachments.size ) ) {
 			if( !line.querySelector( ".discard-drafts" ) ) {
 				const confirm = button( "放弃未发内容并切换", () => {
 					if( !busy() && !state.loading && !state.attachmentLoading ) { change( "profiles", { action: "use", ...item } ); }

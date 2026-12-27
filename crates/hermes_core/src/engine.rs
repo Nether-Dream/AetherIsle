@@ -141,6 +141,10 @@ impl Engine {
 	}
 
 	pub async fn run_rich_turn( &self, session: SessionId, input: &str, attachments: &[ crate::InputAttachment ], events: mpsc::Sender< AgentEvent >, cancel: CancellationToken ) -> Result< TurnOutcome, AgentError > {
+		self.run_input( session, input, attachments, None, events, cancel ).await
+	}
+
+	pub async fn run_input( &self, session: SessionId, input: &str, attachments: &[ crate::InputAttachment ], draft: Option< uuid::Uuid >, events: mpsc::Sender< AgentEvent >, cancel: CancellationToken ) -> Result< TurnOutcome, AgentError > {
 		let turn = TurnId::new();
 		let _guard = match self.sessions.enter( session, false ) {
 			Ok( guard ) => guard,
@@ -155,7 +159,7 @@ impl Engine {
 			publish_terminal( &events, AgentEvent::Cancelled { session_id: session, turn_id: turn } ).await;
 			return Err( AgentError::Cancelled );
 		}
-		let mut messages = match self.store.begin_rich_turn( session, turn, input, attachments ).await {
+		let mut messages = match self.store.begin_input( session, turn, input, attachments, draft ).await {
 			Ok( messages ) => messages,
 			Err( error ) => {
 				publish_terminal( &events, AgentEvent::Failed { session_id: session, turn_id: turn, message: error.to_string() } ).await;

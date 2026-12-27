@@ -291,6 +291,11 @@ pub trait SessionStore: Send + Sync {
 		if !attachments.is_empty() { return Err( AgentError::InvalidInput( "当前会话存储不支持附件".into() ) ); }
 		self.begin_turn( session, turn, input ).await
 	}
+	// 旧存储继续使用原来的写入入口。支持草稿的存储必须在同一事务里核对版本并接收消息。
+	async fn begin_input( &self, session: SessionId, turn: TurnId, input: &str, attachments: &[ InputAttachment ], draft: Option< Uuid > ) -> Result< Vec< Message >, AgentError > {
+		if draft.is_some() { return Err( AgentError::InvalidInput( "当前会话存储不支持草稿".into() ) ); }
+		self.begin_rich_turn( session, turn, input, attachments ).await
+	}
 	async fn record_usage( &self, _session: SessionId, _turn: TurnId, _usage: &ModelUsage ) -> Result< (), AgentError > { Ok( () ) }
 	async fn append_messages( &self, session: SessionId, turn: TurnId, messages: &[ Message ] ) -> Result< (), AgentError >;
 	async fn finish_turn( &self, session: SessionId, turn: TurnId, status: TurnStatus ) -> Result< (), AgentError >;

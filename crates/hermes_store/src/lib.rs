@@ -7,6 +7,7 @@
 mod aiws;
 mod compression;
 mod db;
+mod drafts;
 mod feedback;
 mod legacy;
 mod resources;
@@ -34,6 +35,7 @@ use hermes_core::AgentError;
 use rusqlite::Connection;
 
 pub use aiws::{ Fact, Feedback, FeedbackStatus };
+pub use drafts::{ Draft, draft_conflict };
 pub use feedback::{ FeedbackEntry, FeedbackFilter, FeedbackRecord, FeedbackRecordResult, FeedbackSide, FeedbackSource, ObservationFilter, ToolObservationRecord, ToolObservationStatus };
 pub use legacy::{ LegacyImportMapping, LegacyImportReport };
 pub use management::{ SessionLink, UsageReport, sum_usage };

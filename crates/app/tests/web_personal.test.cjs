@@ -18,6 +18,8 @@ const info = { preferences: { plain: false, ctrl_enter: false }, photo: true, sa
 async function startPage( override = {}, handler = () => {} ) {
 	const { document, window } = parseHTML( load( "index.html" ).replace( 'data-mode="full"', 'data-mode="personal"' ) );
 	const id = name => document.getElementById( name );
+	const ipc = [];
+	if( override.desktop ) { window.ipc = { postMessage: value => ipc.push( value ) }; }
 	for( const dialog of document.querySelectorAll( "dialog" ) ) {
 		dialog.showModal = () => { dialog.open = true; };
 		dialog.close = () => { dialog.open = false; dialog.onclose?.(); };
@@ -49,11 +51,123 @@ async function startPage( override = {}, handler = () => {} ) {
 	vm.runInContext( load( "personal-ui.js" ), ctx );
 	vm.runInContext( load( "management.js" ), ctx );
 	vm.runInContext( load( "attachments.js" ), ctx );
-	const result = vm.runInContext( load( "app.js" ).split( "\nstart();" )[0] + "\n({ start, selectSession, state, elements });", ctx );
+	vm.runInContext( load( "drafts.js" ), ctx );
+	const result = vm.runInContext( load( "app.js" ).split( "\nstart();" )[0] + "\n({ start, selectSession, state, elements, get drafts() { return drafts; } });", ctx );
 	await result.start();
 	assert.equal( result.state.ready, true, result.elements.notice.textContent );
-	return { ...result, calls, id, document, window };
+	return { ...result, calls, id, document, window, ipc };
 }
+
+function draftService() {
+	const slots = new Map(), writes = [];
+	function handler( url, body ) {
+		if( url === "/api/sessions" && body?.title === "草稿副本" ) { return json( { id: "copy", title: body.title } ); }
+		if( !url.startsWith( "/api/personal/drafts/" ) ) { return; }
+		const key = url.split( "/" ).at( -1 );
+		const old = slots.get( key ) || { revision: null, text: "", attachments: [] };
+		if( !body ) { return json( old ); }
+		if( old.revision !== body.revision ) { return new Response( "草稿版次不符", { status: 409 } ); }
+		writes.push( body );
+		const next = { ...old, ...body, revision: String( writes.length ) };
+		slots.set( key, next );
+		return json( { revision: next.revision } );
+	}
+	return { slots, writes, handler };
+}
+
+test( "草稿含附件可重开，只改文字不重传，切换会话不触发模型", async () => {
+	const { handler, writes, slots } = draftService();
+	const app = await startPage( { drafts: true }, handler );
+	const drop = new app.window.Event( "drop", { bubbles: true, cancelable: true } );
+	drop.dataTransfer = { types: [ "Files" ], files: [ { name: "资料.docx", size: 1 } ] };
+	app.document.dispatchEvent( drop );
+	await app.state.attachmentRead;
+	await app.drafts.flush();
+	app.elements.prompt.value = "查看这份资料";
+	app.elements.prompt.dispatchEvent( new app.window.Event( "input" ) );
+	await app.selectSession( "test" );
+	assert.equal( writes.length, 2 );
+	assert.equal( writes[1].attachments, undefined );
+	assert.equal( app.state.attachments.length, 0 );
+	assert.equal( app.id( "new-draft" ).hidden, false );
+	app.elements.prompt.value = "会话中";
+	app.elements.newButton.click();
+	await tick();
+	assert.equal( slots.get( "test" ).text, "会话中" );
+	assert.equal( app.elements.prompt.value, "查看这份资料" );
+	const next = await startPage( { drafts: true }, handler );
+	assert.equal( next.elements.prompt.value, "查看这份资料" );
+	assert.equal( next.state.attachments[0].name, "资料.docx" );
+	assert.ok( !app.calls.concat( next.calls ).some( url => /turns|queue/.test( url ) ) );
+} );
+
+test( "另一窗口抢先保存后，阻止旧草稿覆盖，可另存为独立会话", async () => {
+	const { handler, slots } = draftService();
+	const one = await startPage( { drafts: true }, handler );
+	const two = await startPage( { drafts: true }, handler );
+	one.elements.prompt.value = "新版";
+	await one.drafts.flush();
+	two.elements.prompt.value = "另一版";
+	await assert.rejects( two.selectSession( "test" ), /409/ );
+	assert.equal( two.state.selected, null );
+	assert.equal( two.elements.prompt.value, "另一版" );
+	assert.equal( two.id( "draft-copy" ).hidden, false );
+	two.id( "draft-copy" ).click();
+	await tick();
+	assert.equal( slots.get( "new" ).text, "新版" );
+	assert.equal( slots.get( "copy" ).text, "另一版" );
+	assert.equal( two.id( "draft-warning" ).hidden, true );
+} );
+
+test( "关窗前完成最后一次写入，旧宿主输入不能覆盖当前档案", async () => {
+	const { handler, slots } = draftService();
+	const app = await startPage( { drafts: true, desktop: true }, handler );
+	app.elements.prompt.value = "关窗前最后一个字";
+	app.elements.prompt.dispatchEvent( new app.window.Event( "input" ) );
+	assert.equal( app.ipc.at( -1 ), "draft-pending" );
+	await app.window.aiwsBeforeClose();
+	assert.equal( slots.get( "new" ).text, "关窗前最后一个字" );
+	assert.equal( app.ipc.at( -1 ), "close-ready" );
+	const next = await startPage( { drafts: true, desktop: true }, handler );
+	next.window.restoreDraft( "过期输入", null );
+	assert.equal( next.elements.prompt.value, "关窗前最后一个字" );
+} );
+
+test( "保存未完成时继续输入，串行补写新内容，旧请求不会抢回输入框", async () => {
+	const { handler, slots, writes } = draftService();
+	let resume;
+	const app = await startPage( { drafts: true }, ( url, body ) => {
+		if( body?.text === "甲" ) { return new Promise( resolve => { resume = () => resolve( handler( url, body ) ); } ); }
+		return handler( url, body );
+	} );
+	app.elements.prompt.value = "甲";
+	const saving = app.drafts.flush();
+	app.elements.prompt.value = "甲乙";
+	const changing = app.selectSession( "test" );
+	resume();
+	await Promise.all( [ saving, changing ] );
+	assert.equal( writes.length, 2 );
+	assert.equal( writes[1].revision, "1" );
+	assert.equal( slots.get( "new" ).text, "甲乙" );
+	assert.equal( app.elements.prompt.value, "" );
+} );
+
+test( "草稿读取失败时仍可浏览会话，保存失败时桌面保留未发输入", async () => {
+	const app = await startPage( { drafts: true, desktop: true }, url => {
+		if( url.endsWith( "/drafts/new" ) ) { return new Response( "读取失败", { status: 500 } ); }
+		if( url.endsWith( "/drafts/test" ) ) { return new Response( "写入失败", { status: 500 } ); }
+	} );
+	assert.equal( app.id( "draft-warning" ).hidden, false );
+	await app.selectSession( "test" );
+	assert.equal( app.state.selected, "test" );
+	app.elements.prompt.value = "未落盘";
+	app.elements.prompt.dispatchEvent( new app.window.Event( "input" ) );
+	await app.window.aiwsBeforeClose();
+	assert.equal( app.ipc.at( -1 ), "close-blocked" );
+	assert.equal( app.elements.prompt.value, "未落盘" );
+	assert.equal( app.elements.prompt.disabled, false );
+	assert.equal( app.id( "draft-warning" ).hidden, false );
+} );
 
 test( "无模型可进入，切换历史与空白草稿相互隔离，统计使用真实接口", async () => {
 	const { calls, id, document, elements, selectSession } = await startPage();

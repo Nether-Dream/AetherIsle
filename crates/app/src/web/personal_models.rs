@@ -16,7 +16,7 @@ pub(super) fn info( saved: &Personal, desktop: bool ) -> Value {
 		item[ "key_ready" ] = json!( service.key.is_some() );
 		item
 	} ).collect();
-	json!( { "agent_id": saved.agent_id, "services": services, "desktop": desktop, "local_url": saved.local_url(), "preferences": saved.preferences,
+	json!( { "agent_id": saved.agent_id, "drafts": true, "services": services, "desktop": desktop, "local_url": saved.local_url(), "preferences": saved.preferences,
 		"photo": saved.background().is_file(), "provider": saved.provider, "endpoint": saved.endpoint(),
 		"saved_model": saved.model, "problem": saved.problem, "revision": saved.revision } )
 }
@@ -222,7 +222,7 @@ mod tests {
 		assert_eq!( preview[ "trigger" ], 4800 );
 		assert_eq!( second[ "services" ][ 0 ][ "models" ][ 1 ][ "id" ], "a" );
 		let Ok( revision ) = serde_json::from_value( second[ "revision" ].clone() ) else { panic!( "版本" ) };
-		let input = TurnRequest { text: "测试".into(), attachments: Vec::new(), revision };
+		let input = TurnRequest { draft: None, text: "测试".into(), attachments: Vec::new(), revision };
 		let Ok( response ) = run_turn( State( state.clone() ), Path( session.id ), Json( input ) ).await else { panic!( "发送" ) };
 		let Ok( body ) = axum::body::to_bytes( response.into_response().into_body(), 65536 ).await else { panic!( "读取流" ) };
 		assert!( String::from_utf8_lossy( &body ).contains( "测试通过" ) );
