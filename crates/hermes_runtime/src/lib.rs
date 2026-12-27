@@ -50,7 +50,7 @@ pub use config_import::{ ConfigImportReport, import_legacy_config };
 pub use memory::AiwsMemory;
 pub use feedback::AiwsFeedback;
 pub use local_models::{ LocalModels, LocalModelsConfig, LeaseOptions };
-pub use provider::{ OpenAiProvider, ProviderOptions, ProviderProtocol, CacheTtl };
+pub use provider::{ OpenAiProvider, ProviderOptions, ProviderProtocol, CacheTtl, EffortFormat };
 pub use provider::{ AuthConfig, OAuthClient, OAuthFlow, TokenSet, DeviceAuthorization, DevicePoll, PkceAuthorization, read_token_file, write_token_file, RoutingConfig, ProviderPreset, provider_preset, PROVIDERS, PricingRates, CatalogConfig, ModelCapabilities, ModelRecord };
 pub use summarizer::ModelContextCompressor;
 pub use tools::{ BuiltinTools, ToolsConfig, ExecutionConfig, ExecutionEnvironment, ManagedModalConfig, NativeModalConfig, CloudBackend, BrowserConfig, ComputerConfig, MediaConfig, MediaServiceConfig, MediaProtocol };

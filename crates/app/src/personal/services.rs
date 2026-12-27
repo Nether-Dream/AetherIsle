@@ -12,6 +12,8 @@ pub struct Model {
 	pub id: String,
 	pub label: String,
 	pub effort: Option< String >,
+	#[ serde( skip_serializing_if = "Option::is_none" ) ]
+	pub reasoning: Option< super::reasoning::Settings >,
 	pub max_output_tokens: Option< u64 >,
 	pub compression: Option< Compression >,
 }
@@ -85,7 +87,7 @@ impl Service {
 			Ok( config ) => config, Err( error ) => return Err( error ),
 		};
 		config.provider.protocol = self.protocol;
-		config.provider.reasoning_effort = model.effort.clone();
+		if let Err( error ) = super::reasoning::apply( &self.provider, model, &mut config.provider ) { return Err( error ); }
 		if let Some( policy ) = &model.compression {
 			if !( 1024..=4_000_000 ).contains( &policy.budget ) || !( 1..=100 ).contains( &policy.keep ) {
 				return Err( invalid( "请检查输入预算（1024 至 4000000）和保留轮数（1 至 100）" ) );

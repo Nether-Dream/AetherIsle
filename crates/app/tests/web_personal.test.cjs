@@ -249,6 +249,104 @@ test( "预设支持直接输入密钥，读取列表后选用，无额外勾选�
 	assert.equal( elements.send.disabled, false );
 } );
 
+async function strengthPage( provider, model, protocol = "chat_completions" ) {
+	const changes = [];
+	const service = { provider, protocol, endpoint: "https://example.invalid/v1", models: [ model ] };
+	const page = await startPage( { services: [ service ], saved_model: model.id, revision: "r0",
+		reasoning_presets: JSON.parse( load( "../providers/reasoning.json" ) ) }, ( url, body ) => {
+		if( !url.endsWith( "/connect" ) ) { return; }
+		changes.push( body );
+		return json( { revision: "r" + changes.length, saved_model: body.model,
+			services: [ { ...service, models: [ { ...body.options, id: body.model } ] } ] } );
+	} );
+	const id = page.id;
+	async function choose( level ) {
+		id( "quick-effort" ).click();
+		assert.ok( id( "quick-models" ).open && id( "quick-search" ).hidden );
+		const item = id( "quick-list" ).querySelector( '[data-level="' + level + '"]' );
+		assert.ok( item, "应包含档位 " + level );
+		item.click();
+		await tick();
+		assert.equal( id( "quick-models" ).open, false );
+	}
+	return { ...page, changes, choose };
+}
+
+test( "内置档位可从默认直接切换，保留草稿和输出设置，模型菜单独立", async () => {
+	const model = { id: "deepseek-flash", label: "日常", max_output_tokens: 1500, compression: { keep: 2, budget: 8000, trigger: 6000 } };
+	const { id, changes, choose, calls, elements, state, document } = await strengthPage( "deepseek", model );
+	elements.prompt.value = "私人草稿";
+	state.attachments = [ { name: "未发送的附件" } ];
+	assert.equal( id( "quick-effort" ).hidden, false );
+	await choose( "high" );
+	assert.deepEqual( Array.from( id( "quick-list" ).children, row => row.dataset.level ), [ "default", "none", "low", "high", "max" ] );
+	await choose( "default" );
+	assert.equal( id( "quick-effort" ).hidden, false );
+	assert.equal( changes[1].options.effort, null );
+	await choose( "none" );
+	assert.equal( changes[2].options.effort, "none" );
+	assert.deepEqual( changes.map( r => r.revision ), [ "r0", "r1", "r2" ] );
+	assert.equal( changes[2].options.max_output_tokens, 1500 );
+	assert.deepEqual( changes[2].options.compression, model.compression );
+	assert.equal( elements.prompt.value, "私人草稿" );
+	assert.equal( state.attachments[0].name, "未发送的附件" );
+	assert.doesNotMatch( JSON.stringify( changes ), /未发送的附件|私人草稿/ );
+	assert.ok( !calls.some( url => /\/(models|turns)$/.test( url ) ) );
+	document.querySelector( ".model-pill" ).click();
+	assert.equal( id( "quick-search" ).hidden, false );
+	assert.equal( id( "quick-list" ).querySelector( "[data-level]" ), null );
+} );
+
+test( "关闭调节会清空强度，官方模型未列入预设也不会显示其他型号的档位", async () => {
+	const { id, changes } = await strengthPage( "deepseek", { id: "deepseek-flash", effort: "high" } );
+	await id( "model-library" ).onclick();
+	assert.ok( id( "reasoning" ).checked && id( "reasoning-custom" ).hidden );
+	id( "reasoning" ).checked = false;
+	id( "reasoning" ).onchange();
+	await id( "use-model" ).onclick();
+	assert.deepEqual( changes[0].options.reasoning, { enabled: false } );
+	assert.equal( changes[0].options.effort, null );
+	assert.equal( id( "quick-effort" ).hidden, true );
+	const unknown = await strengthPage( "deepseek", { id: "deepseek-flash-new" } );
+	assert.ok( unknown.id( "quick-effort" ).hidden );
+	await unknown.id( "model-library" ).onclick();
+	assert.ok( unknown.id( "reasoning" ).disabled );
+	const gemini = await strengthPage( "gemini", { id: "models/gemini-3-pro-preview" }, "gemini" );
+	await gemini.choose( "low" );
+	assert.deepEqual( Array.from( gemini.id( "quick-list" ).children, row => row.dataset.level ), [ "default", "low", "high" ] );
+} );
+
+test( "同名中转模型独立设置映射，改变地址不复用旧映射", async () => {
+	const { id, choose, changes } = await strengthPage( "custom", { id: "deepseek-flash" }, "responses" );
+	assert.ok( id( "quick-effort" ).hidden );
+	await id( "model-library" ).onclick();
+	id( "reasoning" ).checked = true;
+	id( "reasoning" ).onchange();
+	assert.ok( id( "deepseek-format" ).hidden );
+	const field = id( "reasoning-mapping" ).querySelector( '[aria-label="高档 API 参数值"]' );
+	field.value = "custom_high";
+	field.oninput();
+	await id( "use-model" ).onclick();
+	assert.equal( changes[0].options.reasoning.mapping.high, "custom_high" );
+	await choose( "high" );
+	assert.equal( changes[1].options.effort, "high" );
+	assert.equal( changes[1].options.reasoning.mapping.high, "custom_high" );
+	await id( "model-library" ).onclick();
+	id( "service-url" ).value = "https://another.invalid/v1";
+	id( "service-url" ).oninput();
+	id( "model-id" ).value = "deepseek-flash";
+	id( "model-id" ).oninput();
+	assert.equal( id( "reasoning" ).checked, false );
+} );
+
+test( "只存过强度的旧版模型在切回默认后仍可调节", async () => {
+	const { id, choose, changes } = await strengthPage( "custom", { id: "old", effort: "medium" } );
+	await choose( "default" );
+	assert.ok( !id( "quick-effort" ).hidden );
+	await choose( "medium" );
+	assert.deepEqual( changes[1].options.reasoning.mapping, { medium: "medium" } );
+} );
+
 test( "快捷模型在本地分组搜索，点击即切换，不重新读取目录", async () => {
 	const service = { name: "试验服", provider: "custom", protocol: "responses", endpoint: "https://example.invalid/v1",
 		models: [ { id: "a" }, { id: "b", effort: "high" } ] };

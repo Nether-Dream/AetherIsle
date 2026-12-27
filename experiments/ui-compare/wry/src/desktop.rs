@@ -216,6 +216,8 @@ fn run(root: PathBuf) {
                 if matches!(
                     msg.as_str(),
                     "preview-models"
+                        | "preview-effort"
+                        | "preview-mapping"
                         | "preview-drop"
                         | "preview-draft"
                         | "preview-profiles"

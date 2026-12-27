@@ -28,7 +28,7 @@ use serde_json::Value;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 use crate::RuntimeConfig;
-pub use options::{ CacheTtl, ProviderOptions, ProviderProtocol };
+pub use options::{ CacheTtl, EffortFormat, ProviderOptions, ProviderProtocol };
 pub use auth::AuthConfig;
 pub use oauth::{ OAuthClient, OAuthFlow, TokenSet, DeviceAuthorization, DevicePoll, PkceAuthorization, read_token_file, write_token_file };
 pub use routing::{ RoutingConfig, ProviderPreset, provider_preset, PROVIDERS };

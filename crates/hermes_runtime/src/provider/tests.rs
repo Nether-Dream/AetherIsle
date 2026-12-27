@@ -72,6 +72,52 @@ async fn complete( provider: &OpenAiProvider, messages: &[ Message ] ) -> ( Resu
 
 fn user() -> Vec< Message > { vec![ Message::User { content: "测试".into() } ] }
 
+// ND-Astralan · 在编码后的请求上检查，避免只测试菜单能否保存。
+#[ tokio::test ]
+async fn effort_defaults_off_and_overrides_have_distinct_wire_formats() {
+	let ( mut provider, _, task ) = fixture( ProviderProtocol::ChatCompletions, vec![] ).await;
+	task.abort();
+	provider.options.name = Some( "deepseek".into() );
+	let Ok( default ) = chat::request( &provider, &user(), &[] ) else { panic!( "默认请求" ) };
+	assert!( default.get( "thinking" ).is_none() && default.get( "reasoning_effort" ).is_none() );
+	provider.options.reasoning_effort = Some( "none".into() );
+	let Ok( off ) = chat::request( &provider, &user(), &[] ) else { panic!( "关闭思考" ) };
+	assert_eq!( off[ "thinking" ][ "type" ], "disabled" );
+	assert!( off.get( "reasoning_effort" ).is_none() );
+	provider.options.reasoning_effort = Some( "max".into() );
+	let Ok( highest ) = chat::request( &provider, &user(), &[] ) else { panic!( "最高档" ) };
+	assert_eq!( highest[ "thinking" ][ "type" ], "enabled" );
+	assert_eq!( highest[ "reasoning_effort" ], "max" );
+
+	provider.options.name = Some( "openai-api".into() );
+	provider.options.reasoning_effort = Some( "none".into() );
+	provider.options.chat_max_completion_tokens = true;
+	let Ok( chat ) = chat::request( &provider, &user(), &[] ) else { panic!( "Chat 请求" ) };
+	assert_eq!( chat[ "reasoning_effort" ], "none" );
+	assert!( chat.get( "thinking" ).is_none() && chat.get( "max_tokens" ).is_none() );
+	assert_eq!( chat[ "max_completion_tokens" ], provider.options.max_output_tokens );
+	provider.options.chat_max_completion_tokens = false;
+	provider.options.protocol = ProviderProtocol::Responses;
+	provider.options.reasoning_effort = Some( "extra_high".into() );
+	provider.options.effort_format = EffortFormat::Custom;
+	let Ok( custom ) = responses::request( &provider, &user(), &[] ) else { panic!( "Responses 请求" ) };
+	assert_eq!( custom[ "reasoning" ][ "effort" ], "extra_high" );
+	assert!( custom.get( "reasoning_effort" ).is_none() );
+
+	provider.options.name = Some( "anthropic".into() );
+	provider.options.protocol = ProviderProtocol::Anthropic;
+	provider.options.reasoning_effort = Some( "xhigh".into() );
+	provider.options.effort_format = EffortFormat::Standard;
+	let Ok( claude ) = anthropic::request( &provider, &user(), &[] ) else { panic!( "Claude 请求" ) };
+	assert_eq!( claude[ "thinking" ][ "type" ], "adaptive" );
+	assert_eq!( claude[ "output_config" ][ "effort" ], "xhigh" );
+	provider.options.name = Some( "gemini".into() );
+	provider.options.protocol = ProviderProtocol::Gemini;
+	provider.options.reasoning_effort = Some( "minimal".into() );
+	let Ok( gemini ) = gemini::request( &provider, &user(), &[] ) else { panic!( "Gemini 请求" ) };
+	assert_eq!( gemini[ "generationConfig" ][ "thinkingConfig" ][ "thinkingLevel" ], "MINIMAL" );
+}
+
 #[ tokio::test ]
 async fn gemini_stream_keeps_signatures_private_replays_native_parts_and_counts_thinking() {
 	let parts = json!( [ { "text": "private", "thought": true, "thoughtSignature": "signature" }, { "text": "可见" }, { "functionCall": { "id": "native-call", "name": "read", "args": { "path": "a" } }, "thoughtSignature": "tool-signature" } ] );

@@ -46,14 +46,93 @@ async function applyModel( info, choice, onChange ) {
 	if( changed && state.messages.length ) { notice( "已切换至 " + next.endpoint + "。继续发送会附带本会话历史。", true ); }
 }
 
-function effortValues( protocol ) {
-	if( protocol === "anthropic" ) { return [ "low", "medium", "high", "max" ]; }
-	if( protocol === "gemini" ) { return [ "minimal", "low", "medium", "high" ]; }
-	return [ "none", "minimal", "low", "medium", "high", "xhigh", "max" ];
+const effortNames = { none: "关闭", minimal: "极低", low: "低", medium: "中", high: "高", xhigh: "极高", max: "最大" };
+
+// 匹配服务商和完整模型 ID。自建服务即便使用同名模型，也可能有完全不同的接口。
+function reasoningFor( info, service, model ) {
+	const groups = ( info.reasoning_presets || [] ).filter( item => item.provider === service.provider );
+	if( groups.length ) {
+		const id = service.provider === "gemini" ? model.id.replace( /^models\//, "" ) : model.id;
+		const levels = groups.find( item => item.models.includes( id ) )?.levels || [];
+		return { preset: true, levels, enabled: levels.length > 0 && model.reasoning?.enabled !== false };
+	}
+	// 旧档案只保存了上次选中的强度，先保留这一档，切回默认后也能再选。
+	const mapping = model.reasoning?.mapping || ( model.effort ? { [model.effort]: model.effort } : {} );
+	const levels = Object.keys( effortNames ).filter( key => mapping[key] );
+	return { enabled: model.reasoning?.enabled ?? Boolean( model.effort ), levels, mapping, deepseek: Boolean( model.reasoning?.deepseek ) };
+}
+
+function reasoningEditor( info, service, model ) {
+	const rule = reasoningFor( info, service, model );
+	const toggle = byId( "reasoning" ), note = byId( "reasoning-note" ), custom = byId( "reasoning-custom" );
+	const rows = byId( "reasoning-mapping" ), deepseek = byId( "reasoning-deepseek" );
+	toggle.checked = rule.enabled;
+	toggle.disabled = !model.id || Boolean( rule.preset && !rule.levels.length );
+	byId( "deepseek-format" ).hidden = service.protocol !== "chat_completions";
+	deepseek.checked = rule.deepseek || false;
+	const values = { ...rule.mapping };
+	// 仅新建映射时提供示例。已有的勾选和别名在关闭、重新开启入口时保留。
+	const chatLevels = [ "none", "low", "high", "max" ];
+	const regular = new Set( rule.levels.length && !rule.deepseek ? rule.levels : [ "low", "medium", "high" ] );
+	const special = new Set( rule.deepseek ? rule.levels : chatLevels );
+	const selectedLevels = () => deepseek.checked ? special : regular;
+	function render() {
+		custom.hidden = !toggle.checked || Boolean( rule.preset );
+		if( !model.id ) { note.textContent = "选择模型后可检查推理支持。"; }
+		else if( toggle.disabled ) { note.textContent = "该型号暂无已确认的档位，沿用服务默认值。"; }
+		else if( !toggle.checked ) { note.textContent = "不指定强度，沿用服务默认值。"; }
+		else if( rule.preset ) { note.textContent = "内置档位 · " + rule.levels.map( level => effortNames[level] ).join( "、" ); }
+		else { note.textContent = "在聊天时选档。选择默认将省略强度参数。"; }
+		rows.replaceChildren();
+		if( custom.hidden ) { return; }
+		byId( "mapping-help" ).textContent = deepseek.checked
+			? "只勾选服务支持的档位。关闭档会明确请求停止思考，其余档位会开启思考。"
+			: "勾选模型支持的档位，右侧填写接口接受的参数值。";
+		const chosen = selectedLevels();
+		for( const level of deepseek.checked ? chatLevels : Object.keys( effortNames ) ) {
+			if( level === "none" && service.protocol === "anthropic" ) { continue; }
+			const row = document.createElement( "div" ), label = document.createElement( "label" );
+			const check = document.createElement( "input" ), field = document.createElement( "input" );
+			check.type = "checkbox";
+			check.checked = chosen.has( level );
+			label.append( check, effortNames[level] );
+			field.setAttribute( "aria-label", effortNames[level] + "档 API 参数值" );
+			field.autocomplete = "off";
+			field.maxLength = 32;
+			field.value = deepseek.checked ? ( level === "none" ? "thinking · disabled" : level ) : values[level] ?? level;
+			field.disabled = !check.checked || deepseek.checked;
+			check.onchange = () => {
+				if( check.checked ) { chosen.add( level ); } else { chosen.delete( level ); }
+				field.disabled = !check.checked || deepseek.checked;
+			};
+			field.oninput = () => { values[level] = field.value; };
+			row.append( label, field );
+			rows.append( row );
+		}
+	}
+	toggle.onchange = render;
+	deepseek.onchange = render;
+	render();
+	return () => {
+		const enabled = toggle.checked && !toggle.disabled;
+		if( toggle.disabled ) { return { effort: null, reasoning: null }; }
+		const reasoning = { enabled };
+		let levels = rule.levels;
+		if( !rule.preset ) {
+			if( !enabled ) {
+				return { effort: null, reasoning: rule.levels.length ? { enabled, deepseek: rule.deepseek, mapping: rule.mapping } : null };
+			}
+			levels = Array.from( selectedLevels() );
+			if( !levels.length ) { throw Error( "请选择模型支持的推理档位。" ); }
+			reasoning.deepseek = deepseek.checked;
+			reasoning.mapping = Object.fromEntries( levels.map( key => [ key, deepseek.checked ? key : ( values[key] ?? key ).trim() ] ) );
+		}
+		return { effort: enabled && levels.includes( model.effort ) ? model.effort : null, reasoning };
+	};
 }
 
 // 快捷切换完全使用本地目录，不让打开菜单本身产生外部请求。
-function quickModels( info, onChange ) {
+function quickModels( info, onChange, strengthOnly = false ) {
 	const services = info.services || [];
 	if( !services.length ) { openModelPicker( info, onChange ); return; }
 	const dialog = byId( "quick-models" );
@@ -76,15 +155,21 @@ function quickModels( info, onChange ) {
 		list.replaceChildren();
 		const term = search.value.trim().toLowerCase();
 		const current = services[0].models.find( entry => entry.id === info.saved_model );
-		if( current?.effort && !term ) {
-			modelButton( list, "推理等级 · " + current.effort, false, () => {
-				search.hidden = true;
-				list.replaceChildren();
-				modelButton( list, "‹ 返回模型列表", false, back );
-				for( const value of [ null, ...effortValues( services[0].protocol ) ] ) {
-					modelButton( list, value || "默认（不指定）", current.effort === value, () => choose( services[0], { ...current, effort: value } ) );
-				}
-			} );
+		if( strengthOnly && current ) {
+			const rule = reasoningFor( info, services[0], current );
+			if( !rule.enabled ) { return; }
+			for( const value of [ null, ...rule.levels ] ) {
+				const active = ( current.effort ?? null ) === value;
+				const off = value === "none" && ( rule.deepseek || services[0].provider === "deepseek" );
+				const subtitle = off ? "停止思考" : value ? rule.mapping?.[value] || value : "由服务决定";
+				const button = modelButton( list, effortNames[value] || "默认", active, () => {
+					if( active ) { dialog.close(); return; }
+					const reasoning = rule.preset ? { enabled: true } : { enabled: true, mapping: rule.mapping, deepseek: rule.deepseek };
+					choose( services[0], { ...current, effort: value, reasoning } );
+				}, subtitle );
+				button.dataset.level = value || "default";
+			}
+			return;
 		}
 		for( const service of services ) {
 			const title = serviceTitle( service );
@@ -105,10 +190,11 @@ function quickModels( info, onChange ) {
 		}
 		if( !list.childElementCount ) { list.textContent = "没有匹配的模型"; }
 	}
-	function back() { search.hidden = false; render(); search.focus(); }
-	dialog.oncancel = event => {
-		if( pending || search.hidden ) { event.preventDefault(); if( !pending ) { back(); } }
-	};
+	const title = strengthOnly ? "推理强度" : "切换模型";
+	dialog.querySelector( "h2" ).textContent = title;
+	dialog.setAttribute( "aria-label", title );
+	dialog.classList.toggle( "effort-list", strengthOnly );
+	dialog.oncancel = event => { if( pending ) { event.preventDefault(); } };
 	dialog.querySelector( ".close-dialog" ).onclick = () => dialog.close();
 	dialog.onclick = event => { if( event.target === dialog && !pending ) {
 		const rect = dialog.getBoundingClientRect();
@@ -116,15 +202,16 @@ function quickModels( info, onChange ) {
 	} };
 	byId( "quick-manage" ).onclick = () => configure( services[0] );
 	search.value = "";
-	search.hidden = false;
+	search.hidden = byId( "quick-manage" ).hidden = strengthOnly;
 	search.oninput = render;
 	status.textContent = "";
 	render();
 	dialog.showModal();
-	const box = document.querySelector( ".model-pill" ).getBoundingClientRect();
+	const anchor = strengthOnly ? byId( "quick-effort" ) : document.querySelector( ".model-pill" );
+	const box = anchor.getBoundingClientRect();
 	dialog.style.left = Math.max( 8, Math.min( window.innerWidth - dialog.offsetWidth - 8, box.right - dialog.offsetWidth ) ) + "px";
 	dialog.style.bottom = Math.max( 8, Math.min( window.innerHeight - dialog.offsetHeight - 8, window.innerHeight - box.top + 6 ) ) + "px";
-	search.focus();
+	if( strengthOnly ) { list.querySelector( '[aria-pressed="true"]' )?.focus(); } else { search.focus(); }
 }
 
 async function openModelPicker( info, onChange, initial = info.services?.[0] ) {
@@ -134,7 +221,8 @@ async function openModelPicker( info, onChange, initial = info.services?.[0] ) {
 	const filter = byId( "provider-filter" ), models = byId( "model-list" ), search = byId( "model-filter" );
 	const input = byId( "model-id" ), read = byId( "fetch-models" ), save = byId( "use-model" ), close = byId( "picker-close" );
 	const url = byId( "service-url" ), key = byId( "service-key" ), protocol = byId( "service-protocol" ), name = byId( "service-name" );
-	const label = byId( "model-label" ), max = byId( "max-output" ), effort = byId( "reasoning" );
+	const label = byId( "model-label" ), max = byId( "max-output" );
+	let readReasoning;
 	const local = { provider: "local", name: "", protocol: "chat_completions", aliases: [ "localhost", "ollama", "llama.cpp" ] };
 	const custom = { provider: "custom", name: "", protocol: "chat_completions" };
 	const entries = [ local, custom, ...( info.services || [] ) ];
@@ -185,7 +273,10 @@ async function openModelPicker( info, onChange, initial = info.services?.[0] ) {
 		const summary = byId( "model-options" ).querySelector( "summary" );
 		summary.textContent = id ? "模型参数 · " + id : "模型参数";
 		summary.title = id;
-		const model = selected.models?.find( m => m.id === id );
+		// 改过端口、协议或地址后不应把同名模型的参数带给另一个服务。
+		const sameSource = localMode() ? selected.endpoint === "http://127.0.0.1:" + port.value + "/v1"
+			: !customMode() || ( selected.endpoint === url.value.trim().replace( /\/+$/, "" ) && selected.protocol === currentProtocol() );
+		const model = sameSource && selected.models?.find( m => m.id === id );
 		label.value = model?.label || "";
 		max.value = model?.max_output_tokens || "";
 		const policy = model?.compression;
@@ -196,14 +287,7 @@ async function openModelPicker( info, onChange, initial = info.services?.[0] ) {
 		byId( "compression-budget" ).value = policy?.budget || 32000;
 		byId( "compression-trigger" ).value = policy?.trigger || 24000;
 		byId( "compression-keep" ).value = policy?.keep || 2;
-		effort.replaceChildren();
-		for( const value of [ "", ...effortValues( currentProtocol() ) ] ) {
-			const opt = document.createElement( "option" );
-			opt.value = value;
-			opt.textContent = value || "默认（不指定）";
-			opt.selected = ( model?.effort || "" ) === value;
-			effort.append( opt );
-		}
+		readReasoning = reasoningEditor( info, { provider: selected.provider, protocol: currentProtocol() }, model || { id } );
 	}
 	function renderModels() {
 		models.replaceChildren();
@@ -311,7 +395,7 @@ async function openModelPicker( info, onChange, initial = info.services?.[0] ) {
 	filter.value = "";
 	filter.oninput = renderSources;
 	search.oninput = renderModels;
-	input.oninput = () => { options( input.value ); renderModels(); update(); };
+	input.oninput = () => { options( input.value.trim() ); renderModels(); update(); };
 	max.oninput = update;
 	read.onclick = loadModels;
 	save.onclick = async () => {
@@ -323,7 +407,7 @@ async function openModelPicker( info, onChange, initial = info.services?.[0] ) {
 		try {
 			await applyModel( info, {
 				source: source(), model: input.value.trim(), catalog: [ ...checked ],
-				options: { label: label.value.trim(), effort: effort.value || null, max_output_tokens: max.value ? Number( max.value ) : null,
+				options: { label: label.value.trim(), ...readReasoning(), max_output_tokens: max.value ? Number( max.value ) : null,
 					compression: byId( "compression-mode" ).value ? {
 						budget: Number( byId( "compression-budget" ).value ), trigger: Number( byId( "compression-trigger" ).value ),
 						keep: Number( byId( "compression-keep" ).value ), self_review: byId( "compression-mode" ).value === "review"

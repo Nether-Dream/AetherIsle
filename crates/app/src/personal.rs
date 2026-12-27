@@ -8,6 +8,7 @@ use hermes_core::{ AgentError, SessionId };
 use hermes_runtime::RuntimeConfig;
 use serde::{ Deserialize, Serialize };
 pub mod services;
+pub mod reasoning;
 
 // ND-Astralan · 只允许界面修改显示和输入偏好，不让它覆盖连接、档案 ID 或会话位置。
 #[ derive( Default, Clone, Serialize, Deserialize ) ]

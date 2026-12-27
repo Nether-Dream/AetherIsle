@@ -45,6 +45,26 @@ window.addEventListener( "load", async () => {
 		const draft = async key => ( await fetch( path + key, { headers: { "x-aiws-profile": status.personal.agent_id } } ) ).json();
 		if( !location.hash ) {
 			await pause( 150 );
+			check( el( "quick-effort" ).hidden, "本机未知模型不应自动发送强度" );
+			el( "model-library" ).click();
+			el( "model-options" ).open = true;
+			el( "reasoning" ).click();
+			el( "reasoning-deepseek" ).click();
+			el( "reasoning-settings" ).scrollIntoView( { block: "center" } );
+			await preview( "mapping" );
+			el( "use-model" ).click();
+			await until( () => !el( "quick-effort" ).hidden && !el( "quick-effort" ).disabled, "启用推理调节 " + el( "picker-status" ).textContent );
+			const setEffort = async level => {
+				el( "quick-effort" ).click();
+				const item = el( "quick-list" ).querySelector( '[data-level="' + level + '"]' );
+				check( item && el( "quick-models" ).open, "缺少档位 " + level );
+				item.click();
+				await until( () => !el( "quick-models" ).open, "选择强度 " + level );
+				check( !el( "quick-effort" ).hidden, "切换后强度入口消失" );
+			};
+			await setEffort( "high" );
+			await setEffort( "default" );
+			check( el( "quick-effort" ).textContent.includes( "默认" ), "无法切回默认" );
 			input.value = "一起看看这张星空照片，结合观测笔记整理一下报告。";
 			input.dispatchEvent( new Event( "input" ) );
 			// 用 WebView2 本身的输入事件读取磁盘文件，核实宿主没有吞掉文件拖放。
@@ -62,6 +82,11 @@ window.addEventListener( "load", async () => {
 			await until( () => el( "attachment-summary" ).querySelector( "img" )?.naturalWidth, "读取草稿图片" );
 			check( el( "attachment-summary" ).textContent.includes( "观测笔记.md" ) && input.value.startsWith( "一起" ), "草稿被覆盖" );
 			check( el( "attachment-summary" ).textContent.includes( "项目进展.docx" ), "缺少 Word 文件卡片" );
+			await setEffort( "high" );
+			el( "quick-effort" ).click();
+			check( el( "quick-list" ).querySelector( '[aria-pressed="true"]' )?.dataset.level === "high", "选中档位错误" );
+			await preview( "effort" );
+			el( "quick-models" ).querySelector( ".close-dialog" ).click();
 			await preview( "draft" );
 			await until( () => el( "save-state" ).textContent === "草稿已保存", "附件落盘" );
 			check( ( await draft( "new" ) ).attachments.length === 3, "磁盘草稿缺附件" );
@@ -69,6 +94,7 @@ window.addEventListener( "load", async () => {
 			location.reload();
 			return;
 		}
+		check( el( "quick-effort" ).textContent.includes( "高" ), "重载丢失强度" );
 		check( location.hash === "#new" && input.value.startsWith( "一起" ), "重载未恢复文字" );
 		await until( () => el( "attachment-summary" ).querySelector( "img" )?.naturalWidth, "重载草稿图片" );
 		check( el( "attachment-summary" ).querySelectorAll( ".remove-attachment" ).length === 3, "重载丢失附件" );

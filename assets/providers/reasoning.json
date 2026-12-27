@@ -1,0 +1,70 @@
+[
+  {
+    "provider": "deepseek",
+    "models": ["deepseek-flash", "deepseek-v4-pro", "deepseek-v4-flash", "deepseek-v4-flash-vision-exp"],
+    "levels": ["none", "low", "high", "max"]
+  },
+  {
+    "provider": "openai-api",
+    "models": ["gpt-6.3-astra", "gpt-6-astra", "gpt-6.1-sol"],
+    "levels": ["low", "medium", "high", "xhigh"]
+  },
+  {
+    "provider": "openai-api",
+    "models": [
+      "gpt-5.5", "gpt-5.5-2026-04-23", "gpt-5.4", "gpt-5.4-2026-03-05",
+      "gpt-5.4-mini", "gpt-5.4-mini-2026-03-17", "gpt-5.4-nano", "gpt-5.4-nano-2026-03-17",
+      "gpt-5.2", "gpt-5.2-2025-12-11"
+    ],
+    "levels": ["none", "low", "medium", "high", "xhigh"]
+  },
+  {
+    "provider": "openai-api",
+    "models": ["gpt-5.1", "gpt-5.1-2025-11-13"],
+    "levels": ["none", "low", "medium", "high"]
+  },
+  {
+    "provider": "openai-api",
+    "models": ["gpt-5", "gpt-5-2025-08-07"],
+    "levels": ["minimal", "low", "medium", "high"]
+  },
+  {
+    "provider": "anthropic",
+    "models": [
+      "claude-fable-5-2", "claude-fable-5-1", "claude-fable-5", "claude-opus-5-6",
+      "claude-sonnet-5-6", "claude-haiku-5-5", "claude-opus-5-5", "claude-opus-5",
+      "claude-opus-4-8", "claude-opus-4-7"
+    ],
+    "levels": ["low", "medium", "high", "xhigh", "max"]
+  },
+  {
+    "provider": "anthropic",
+    "models": ["claude-opus-4-6", "claude-sonnet-4-6"],
+    "levels": ["low", "medium", "high", "max"]
+  },
+  {
+    "provider": "gemini",
+    "models": ["gemini-4-neon", "gemini-4-hydrogen"],
+    "levels": ["low", "medium", "high", "xhigh"]
+  },
+  {
+    "provider": "gemini",
+    "models": ["gemini-helium"],
+    "levels": ["minimal", "low", "medium", "high", "xhigh"]
+  },
+  {
+    "provider": "gemini",
+    "models": ["gemini-4-carbon", "gemini-3.8-flash", "gemini-3.1-pro-preview"],
+    "levels": ["low", "medium", "high"]
+  },
+  {
+    "provider": "gemini",
+    "models": ["gemini-3.6-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-3-flash-preview"],
+    "levels": ["minimal", "low", "medium", "high"]
+  },
+  {
+    "provider": "gemini",
+    "models": ["gemini-3-pro-preview"],
+    "levels": ["low", "high"]
+  }
+]

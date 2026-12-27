@@ -93,17 +93,19 @@ async function checkDesktop( binary, port ) {
 	}
 	console.log( "通过：隐藏桌面关窗前最后一笔输入落盘，重启服务后找回两个档案的不同草稿" );
 	assert.equal( requests.length, before + 1 );
+	assert.equal( requests.at( -1 ).reasoning_effort, "high" );
+	assert.deepEqual( requests.at( -1 ).thinking, { type: "enabled" } );
 	const files = requests.at( -1 ).messages.at( -1 ).content;
 	assert.match( files[0].text, /桌面拖入的资料/ );
 	assert.match( files[0].text, /星港文档测试 & ABC/ );
 	assert.ok( !files[0].text.includes( docx.data ) );
 	assert.equal( files.length, 2 );
 	assert.equal( files[1].image_url.url, "data:image/jpeg;base64," + fs.readFileSync( path.join( folder, "config/N90-FHD.jpg" ), "base64" ) );
-	for( const name of [ "drop", "draft", "chat", "profiles" ] ) {
+	for( const name of [ "effort", "mapping", "drop", "draft", "chat", "profiles" ] ) {
 		const file = path.join( folder, "preview-" + name );
 		fs.writeFileSync( file + ".png", Buffer.from( fs.readFileSync( file + ".b64", "utf8" ), "base64" ) );
 	}
-	console.log( "通过：隐藏 WebView2 窗口模拟拖放、DOCX 与图片混合、坏文档重试、等待提示、档案菜单和切换" );
+	console.log( "通过：隐藏 WebView2 启用推理、切换并重载强度、模拟拖放、DOCX 与图片混合、坏文档重试、等待提示、档案菜单和切换" );
 }
 async function check() {
 	fixture.listen( 0, "127.0.0.1" );
@@ -283,6 +285,33 @@ async function check() {
 		assert.ok( !continued.includes( docx.data ) && !continued.includes( "排队文字资料" ) );
 		assert.deepEqual( await api( chat + "/messages" ), original );
 		console.log( "通过：完整 JSON 恢复后原件逐字节一致，续聊能读取正文，原会话不变" );
+		// 在回环服务核对最终发出的 JSON，同时确保配置切换本身不会启动推理。
+		const configure = ( options, expected ) => api( "/api/personal/connect", {
+			source: { provider: "local", port }, model: "fixture", revision, options, confirm: true,
+		}, expected );
+		const initialRequests = requests.length;
+		const reasoning = { enabled: true, mapping: { low: "compact", high: "deep" } };
+		const configured = await configure( { effort: "low", reasoning } );
+		assert.ok( configured.reasoning_presets.some( item => item.provider === "deepseek" && item.models.includes( "deepseek-flash" ) ) );
+		assert.equal( configured.services[0].models[0].effort, "low" );
+		await configure( { effort: "max", reasoning }, 400 );
+		await configure( { effort: "low", reasoning: { ...reasoning, enabled: false } }, 400 );
+		await configure( { effort: "low", reasoning: { enabled: true, mapping: { low: "not JSON {}" } } }, 400 );
+		assert.equal( ( await api( "/api/status" ) ).personal.revision, configured.revision );
+		assert.equal( initialRequests, requests.length );
+		await turn( copy.id );
+		assert.equal( requests.at( -1 ).reasoning_effort, "compact" );
+		assert.ok( !( "thinking" in requests.at( -1 ) ) );
+		const relay = { enabled: true, deepseek: true, mapping: { none: "none", high: "high" } };
+		await configure( { effort: "none", reasoning: relay } );
+		await turn( copy.id );
+		assert.deepEqual( requests.at( -1 ).thinking, { type: "disabled" } );
+		assert.ok( !( "reasoning_effort" in requests.at( -1 ) ) );
+		await configure( { effort: null, reasoning: relay } );
+		await turn( copy.id );
+		assert.ok( !( "thinking" in requests.at( -1 ) ) && !( "reasoning_effort" in requests.at( -1 ) ) );
+		await configure( { effort: "high", reasoning } );
+		console.log( "通过：推理自定义值、关闭与默认、拒绝无效档位后原配置仍有效" );
 	} finally {
 		child.stdin.end();
 		const [ code ] = await exited;
@@ -303,6 +332,8 @@ async function check() {
 		[ "--portable", "--home", root, "chat", "--mcp-server", "demo", "--attach", wordFile, "-q", "终端测试" ],
 		{ windowsHide: true, encoding: "utf8", timeout: 15000 } );
 	assert.match( requests.at( -2 ).messages.at( -1 ).content, /星港文档测试 & ABC/ );
+	assert.equal( requests.at( -2 ).reasoning_effort, "deep" );
+	assert.equal( requests.at( -1 ).reasoning_effort, "deep" );
 	assert.deepEqual( methods.slice( count ), [ "server/discover", "tools/list", "tools/call" ] );
 	const packageDir = path.join( root, "source" );
 	fs.mkdirSync( packageDir );

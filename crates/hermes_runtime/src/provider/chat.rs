@@ -34,7 +34,16 @@ pub fn request( provider: &OpenAiProvider, messages: &[ Message ], tools: &[ Too
 	body[ limit_field ] = json!( provider.options.max_output_tokens );
 	if provider.options.stream_usage { body[ "stream_options" ] = json!( { "include_usage": true } ); }
 	if !tools.is_empty() { body[ "tools" ] = Value::Array( tools.iter().map( |tool| json!( { "type": "function", "function": { "name": tool.name, "description": tool.description, "parameters": tool.parameters } } ) ).collect() ); }
-	if let Some( effort ) = &provider.options.reasoning_effort { body[ "reasoning_effort" ] = json!( effort ); }
+	// DeepSeek 的 Chat 接口用 thinking.type 关思考，默认档则两个字段都不指定。
+	if let Some( effort ) = &provider.options.reasoning_effort {
+		let deepseek = provider.options.effort_format == super::EffortFormat::DeepSeek || provider.options.name.as_deref() == Some( "deepseek" );
+		if deepseek && effort == "none" {
+			body[ "thinking" ] = json!( { "type": "disabled" } );
+		} else {
+			if deepseek { body[ "thinking" ] = json!( { "type": "enabled" } ); }
+			body[ "reasoning_effort" ] = json!( effort );
+		}
+	}
 	if let Some( key ) = &provider.options.prompt_cache_key { body[ "prompt_cache_key" ] = json!( key ); }
 	Ok( body )
 }

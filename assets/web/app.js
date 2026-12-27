@@ -48,7 +48,11 @@ function controls() {
 	elements.openSessions.disabled = !state.ready || locked || running;
 	elements.prompt.disabled = locked || !state.ready || Boolean( drafts && ( submitting || queuePosting ) );
 	elements.manage.disabled = !state.ready || locked || running || ( !personal && !state.selected );
-	if( personal ) { byId( "current-actions" ).hidden = !state.selected; byId( "current-actions" ).disabled = locked || running; }
+	if( personal ) {
+		byId( "current-actions" ).hidden = !state.selected;
+		byId( "current-actions" ).disabled = locked || running;
+		byId( "quick-effort" ).disabled = locked || running || !state.ready || queuePosting;
+	}
 	// 服务端确认收件后，模型生成期间也能给下一条消息准备附件。
 	elements.attach.disabled = !state.ready || locked || submitting || queuePosting;
 	for( const button of [ elements.queue, elements.steer ] ) { button.hidden = !running; button.disabled = submitting || queuePosting || locked || !state.selected || ( !elements.prompt.value.trim() && !state.attachments.length ); }
@@ -941,6 +945,9 @@ function connectionSettings( status ) {
 	pill.setAttribute( "aria-haspopup", "dialog" );
 	pill.tabIndex = 0;
 	pill.onclick = () => quickModels( info, changed );
+	const strength = byId( "quick-effort" );
+	pill.after( strength );
+	strength.onclick = () => { if( !strength.hidden && !strength.disabled ) { quickModels( info, changed, true ); } };
 	pill.onkeydown = ( event ) => {
 		if( event.key === "Enter" || event.key === " " ) { event.preventDefault(); pill.click(); }
 	};
@@ -960,11 +967,15 @@ function connectionSettings( status ) {
 		modelRevision = info.revision;
 		const id = info.saved_model || "";
 		const entry = info.services?.[0]?.models.find( model => model.id === id );
-		const label = ( entry?.label || ( info.local_url ? id.split( /[\\/]/ ).pop() || id : id ) ) + ( entry?.effort ? " · " + entry.effort : "" );
+		const label = entry?.label || ( info.local_url ? id.split( /[\\/]/ ).pop() || id : id );
+		const level = effortNames[entry?.effort] || "默认";
+		strength.hidden = !modelSelected || !entry || !reasoningFor( info, info.services[0], entry ).enabled;
+		strength.textContent = "推理 · " + level;
+		strength.title = "调整 " + label + " 的推理强度";
 		byId( "model-name" ).textContent = modelSelected ? label : info.problem ? "检查模型设置" : "选择模型";
 		pill.title = info.problem || ( info.endpoint ? info.endpoint + " · " + id : "添加本机模型或 API" );
 		byId( "model-name" ).title = info.problem || id || "未配置模型，仍可查看和管理会话";
-		byId( "saved-model" ).textContent = label || "尚未配置模型";
+		byId( "saved-model" ).textContent = label ? label + ( strength.hidden ? "" : " · " + strength.textContent ) : "尚未配置模型";
 		byId( "saved-model" ).title = id;
 		byId( "saved-url" ).textContent = info.problem || info.endpoint || "可以先浏览会话，发送前再选择模型。";
 		probe.hidden = !info.local_url || Boolean( info.services?.[0]?.needs_key );
