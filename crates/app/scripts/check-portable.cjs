@@ -61,6 +61,38 @@ async function api( url, body, expected, id = profile ) {
 }
 const extensions = body => api( "/api/personal/integrations", body );
 const profiles = body => api( "/api/personal/profiles", body );
+
+// 仅配置本机目录，不读取远端列表也不发消息。逐个设为最高档，再逆序切回，
+// 可以同时查出内嵌清单过期、协议不匹配、切服务丢设置和密钥意外持久化。
+async function checkPresets( embedded ) {
+	const rules = JSON.parse( fs.readFileSync( path.resolve( __dirname, "../../../assets/providers/reasoning.json" ), "utf8" ) );
+	assert.deepEqual( embedded, rules );
+	const cases = rules.flatMap( group => group.models.map( model => ( {
+		provider: group.provider, model, effort: group.levels.at( -1 ),
+	} ) ) );
+	const secret = "test-only-no-network-aiws14";
+	const seen = new Set();
+	const before = requests.length;
+	for( const write of [ true, false ] ) {
+		for( const { provider, model, effort } of write ? cases : [ ...cases ].reverse() ) {
+			const source = { provider };
+			if( !seen.has( provider ) ) { source.api_key = secret; seen.add( provider ); }
+			const options = write ? { effort, reasoning: { enabled: true } } : undefined;
+			const result = await api( "/api/personal/connect", { source, model, options, revision, confirm: true } );
+			assert.ok( !JSON.stringify( result ).includes( secret ) );
+			const active = result.services[0];
+			assert.equal( active.provider, provider );
+			assert.equal( active.models[0].id, model );
+			assert.equal( active.models[0].effort, effort );
+			assert.equal( active.models[0].reasoning.enabled, true );
+		}
+	}
+	assert.equal( requests.length, before );
+	const saved = fs.readdirSync( root, { recursive: true } ).filter( file => path.basename( file ) === "personal.json" );
+	assert.ok( saved.length && saved.every( file => !fs.readFileSync( path.join( root, file ), "utf8" ).includes( secret ) ) );
+	console.log( "通过：" + seen.size + " 家服务的 " + cases.length + " 个预设逐个保存、逆序读回，测试密钥未落入配置" );
+}
+
 // 可选的第三个参数为 cargo test --no-run 构建的桌面测试程序。使用新目录，保留预览供人工核对。
 async function checkDesktop( binary, port ) {
 	const folder = fs.mkdtempSync( path.join( os.tmpdir(), "aiws-desktop-drop-" ) );
@@ -310,6 +342,7 @@ async function check() {
 		await configure( { effort: null, reasoning: relay } );
 		await turn( copy.id );
 		assert.ok( !( "thinking" in requests.at( -1 ) ) && !( "reasoning_effort" in requests.at( -1 ) ) );
+		await checkPresets( configured.reasoning_presets );
 		await configure( { effort: "high", reasoning } );
 		console.log( "通过：推理自定义值、关闭与默认、拒绝无效档位后原配置仍有效" );
 	} finally {
