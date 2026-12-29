@@ -549,6 +549,70 @@ test( "设置是独立页面，模型只有一份表单，切换页面清空密�
 	assert.equal( document.querySelector( ".shell" ).hidden, false );
 } );
 
+test( "聊天侧栏只在便携模式提供快切，先落盘草稿，重复点击仅切一次", async () => {
+	const single = await startPage();
+	assert.equal( single.id( "profile-switcher" ).hidden, true );
+	const service = draftService(), requests = [];
+	const { id, elements, window, document } = await startPage( { agent_id: "first", drafts: true }, ( url, body, headers ) => {
+		if( url !== "/api/personal/profiles" ) { return service.handler( url, body ); }
+		assert.equal( headers["x-aetherisle-profile"], "first" );
+		if( body ) { requests.push( { body, draft: service.writes.at( -1 )?.text } ); }
+		return json( { current: "first", profiles: [ { name: "default", id: "first" }, { name: "乙", id: "second" } ] } );
+	} );
+	const trigger = id( "profile-switcher" ), popup = id( "quick-profiles" );
+	assert.equal( trigger.hidden, false );
+	elements.prompt.value = "留在原档案";
+	elements.prompt.dispatchEvent( new window.Event( "input" ) );
+	await trigger.onclick();
+	const first = document.querySelector( "#quick-profile-list [aria-current]" );
+	assert.match( first.textContent, /默认档案/ );
+	first.click();
+	assert.equal( popup.open, false );
+	assert.equal( id( "management" ).hidden, true );
+	await trigger.onclick();
+	const next = id( "quick-profile-list" ).querySelectorAll( "button" )[1];
+	const switching = next.onclick();
+	next.click();
+	await switching;
+	assert.deepEqual( requests, [ { body: { action: "use", name: "乙", id: "second" }, draft: "留在原档案" } ] );
+} );
+
+test( "档案列表请求晚到不覆盖新列表，忙碌和保存冲突均留在原档案", async () => {
+	const service = draftService();
+	let answer, count = 0, switched = false;
+	const list = name => json( { current: "one", profiles: [ { name, id: "other" } ] } );
+	const { id, elements, window, state } = await startPage( { agent_id: "one", drafts: true }, ( url, body ) => {
+		if( url.startsWith( "/api/personal/drafts/" ) && body ) { return new Response( "草稿版次不符", { status: 409 } ); }
+		if( url !== "/api/personal/profiles" ) { return service.handler( url, body ); }
+		if( body ) { switched = true; }
+		if( !count++ ) { return new Promise( resolve => { answer = resolve; } ); }
+		return list( "新的名称" );
+	} );
+	const trigger = id( "profile-switcher" ), popup = id( "quick-profiles" );
+	const old = trigger.onclick();
+	popup.querySelector( ".close-dialog" ).click();
+	await trigger.onclick();
+	answer( list( "过时的名称" ) );
+	await old;
+	const next = id( "quick-profile-list" ).querySelector( "button" );
+	assert.equal( next.textContent, "新的名称" );
+	state.remoteRunning = true;
+	next.click();
+	assert.match( id( "quick-profile-note" ).textContent, /任务结束/ );
+	state.remoteRunning = false;
+	elements.prompt.value = "保留这句";
+	elements.prompt.dispatchEvent( new window.Event( "input" ) );
+	await next.onclick();
+	assert.equal( switched, false );
+	assert.equal( popup.open, true );
+	assert.equal( elements.prompt.value, "保留这句" );
+	assert.equal( id( "quick-profile-note" ).hidden, false );
+	id( "quick-profile-manage" ).click();
+	await tick();
+	assert.equal( popup.open, false );
+	assert.equal( id( "profiles" ).hidden, false );
+} );
+
 test( "左键切换档案，右键打开档案菜单，当前档案不会重复切换", async () => {
 	const posts = [];
 	const { id, document, window } = await startPage( { agent_id: "first" }, ( url, body ) => {
@@ -573,6 +637,26 @@ test( "左键切换档案，右键打开档案菜单，当前档案不会重复�
 	second.click();
 	await tick();
 	assert.deepEqual( posts, [ { action: "use", name: "乙", id: "second" } ] );
+} );
+
+test( "未提供草稿服务时快捷入口保护文字和附件，不提供直接丢弃按钮", async () => {
+	const posts = [];
+	const { id, state, elements } = await startPage( { agent_id: "a" }, ( url, body ) => {
+		if( url !== "/api/personal/profiles" ) { return; }
+		if( body ) { posts.push( body ); }
+		return json( { current: "a", profiles: [ { name: "乙", id: "b" } ] } );
+	} );
+	await id( "profile-switcher" ).onclick();
+	const list = id( "quick-profile-list" ), next = list.querySelector( "button" );
+	elements.prompt.value = "未发内容";
+	await next.onclick();
+	assert.match( id( "quick-profile-note" ).textContent, /未发送/ );
+	elements.prompt.value = "";
+	state.attachments = [ { name: "未发文件" } ];
+	await next.onclick();
+	assert.deepEqual( posts, [] );
+	assert.equal( list.querySelector( ".discard-drafts" ), null );
+	assert.equal( state.attachments[0].name, "未发文件" );
 } );
 
 test( "便携请求绑定档案，未发送附件阻止直接切换", async () => {

@@ -141,6 +141,13 @@ window.addEventListener( "load", async () => {
 		check( !next.dispatchEvent( event ) && document.querySelector( ".session-popup" )?.textContent.includes( "切换到此档案" ), "档案右键菜单" );
 		await preview( "profiles" );
 		document.dispatchEvent( new KeyboardEvent( "keydown", { key: "Escape" } ) );
-		next.click();
+		el( "return-chat" ).click();
+		const trigger = el( "profile-switcher" ), popup = el( "quick-profiles" );
+		trigger.click();
+		await until( () => popup.open && el( "quick-profile-list" ).querySelector( "[aria-current]" ), "聊天档案快切" );
+		const card = trigger.getBoundingClientRect(), panel = popup.getBoundingClientRect();
+		check( card.width > 0 && panel.bottom <= card.top + 2 && panel.top >= 0 && panel.right <= innerWidth, "档案浮层位置" );
+		check( input.value === "只留在第一份档案的未发草稿", "打开快切影响草稿" );
+		el( "quick-profile-list" ).querySelector( ".profile-select:not([aria-current])" ).click();
 	} catch( error ) { post( "check:" + error.message ); }
 } );

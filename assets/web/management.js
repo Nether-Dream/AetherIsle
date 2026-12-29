@@ -8,7 +8,7 @@ Created Time  ->  2026-12-20
 // 管理页只切换可见区域。只有更换档案才重新加载整个应用，避免复用另一份档案的内存状态。
 const management = ( () => {
 	const el = id => document.getElementById( id );
-	let info, page = "", pending = false, generation = 0, scroll = 0;
+	let info, page = "", pending = false, generation = 0, scroll = 0, profileLoad = 0;
 	const labels = new Map();
 	const text = ( tag, value ) => {
 		const node = document.createElement( tag );
@@ -23,8 +23,9 @@ const management = ( () => {
 		return node;
 	}
 	function message( value = "" ) {
-		el( "management-note" ).textContent = value;
-		el( "management-note" ).hidden = !value;
+		const note = el( el( "quick-profiles" ).open ? "quick-profile-note" : "management-note" );
+		note.textContent = value;
+		note.hidden = !value;
 	}
 	function locked() {
 		return pending || el( "picker-close" ).disabled || el( "library" ).inert ||
@@ -107,9 +108,13 @@ const management = ( () => {
 	}
 	function useProfile( item, line ) {
 		if( locked() || item.id === currentProfileId ) { return; }
-		if( busy() || state.loading || state.attachmentLoading ) { message( "任务结束后可切换档案。" ); return; }
+		if( busy() || state.loading || state.attachmentLoading || state.managing || state.closing || queuePosting || submitting ) {
+			message( "任务结束后可切换档案。" );
+			return;
+		}
 		const hasDraft = [ ...draftBySession ].some( ( [ id, value ] ) => id !== state.selected && value );
 		if( !drafts && ( hasDraft || elements.prompt.value || state.attachments.length || draftAttachments.size ) ) {
+			if( el( "quick-profiles" ).open ) { message( "请先处理未发送的文字和附件，再切换档案。" ); return; }
 			if( !line.querySelector( ".discard-drafts" ) ) {
 				const confirm = button( "放弃未发内容并切换", () => {
 					if( !busy() && !state.loading && !state.attachmentLoading ) { change( "profiles", { action: "use", ...item } ); }
@@ -122,24 +127,33 @@ const management = ( () => {
 		}
 		return change( "profiles", { action: "use", ...item } );
 	}
-	async function loadProfiles() {
-		const version = generation, list = el( "profile-list" );
+	// 两个入口共用档案 ID 校验、草稿保护和切换请求。旧窗口或上一次展开的结果不能覆盖新列表。
+	async function loadProfiles( quick = false ) {
+		const version = ++profileLoad, list = el( quick ? "quick-profile-list" : "profile-list" );
+		const current = () => version === profileLoad && ( quick ? el( "quick-profiles" ).open : page === "profiles" );
 		list.replaceChildren();
 		if( !currentProfileId ) { list.textContent = "此入口使用独立目录。多档案管理请从便携版打开。"; return; }
 		try {
 			const data = await ( await api( "/api/personal/profiles" ) ).json();
-			if( version !== generation ) { return; }
+			if( !current() ) { return; }
+			if( data.current !== currentProfileId ) { message( "档案已切换，请保留草稿并刷新页面。" ); return; }
+			if( quick ) { message(); }
 			for( const item of data.profiles ) {
 				const active = item.id === data.current;
 				const title = item.name === "default" ? "默认档案" : item.name;
 				const line = text( "div", "" );
-				line.className = "settings-row profile-row";
-				const select = button( title, () => useProfile( item, line ) );
+				line.className = quick ? "profile-row" : "settings-row profile-row";
+				const select = button( title, () => {
+					if( !current() || locked() ) { return; }
+					if( quick && active ) { el( "quick-profiles" ).close(); return; }
+					return useProfile( item, line );
+				} );
 				select.className = "profile-select";
 				if( active ) {
 					select.setAttribute( "aria-current", "true" );
 					select.append( text( "span", "正在使用" ) );
 				}
+				if( quick ) { line.append( select ); list.append( line ); continue; }
 				const more = button( "⋯", () => menu() );
 				more.className = "session-more";
 				more.setAttribute( "aria-label", "操作档案 " + title );
@@ -160,7 +174,37 @@ const management = ( () => {
 				line.append( select, more );
 				list.append( line );
 			}
-		} catch( error ) { if( version === generation ) { message( error.message ); } }
+			if( quick ) { list.querySelector( "[aria-current]" )?.scrollIntoView?.( { block: "nearest" } ); }
+		} catch( error ) { if( current() ) { message( error.message ); } }
+	}
+	function profileSwitcher() {
+		if( !currentProfileId ) { return; }
+		const trigger = el( "profile-switcher" ), dialog = el( "quick-profiles" );
+		trigger.hidden = false;
+		trigger.parentElement.classList.add( "switchable" );
+		trigger.title = "切换档案，当前为" + el( "active-profile" ).textContent;
+		trigger.setAttribute( "aria-label", trigger.title );
+		trigger.onclick = () => {
+			if( locked() || dialog.open || page ) { return; }
+			personalUI.hideMenu();
+			personalUI.hideUsage();
+			el( "quick-profile-list" ).replaceChildren();
+			dialog.showModal();
+			message( "正在读取档案…" );
+			return loadProfiles( true );
+		};
+		dialog.oncancel = event => { if( pending ) { event.preventDefault(); } };
+		dialog.querySelector( ".close-dialog" ).onclick = () => { if( !pending ) { dialog.close(); } };
+		dialog.onclick = event => {
+			if( pending || event.target !== dialog ) { return; }
+			const rect = dialog.getBoundingClientRect();
+			if( event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom ) { dialog.close(); }
+		};
+		el( "quick-profile-manage" ).onclick = () => {
+			if( locked() ) { return; }
+			dialog.close();
+			show( "profiles" );
+		};
 	}
 	const update = body => change( "integrations", body );
 	function renderPlugins( plugins ) {
@@ -259,6 +303,7 @@ const management = ( () => {
 		el( "return-chat" ).onclick = leave;
 		el( "nav-library" ).onclick = personalUI.library;
 		el( "manage-profiles" ).onclick = () => show( "profiles" );
+		profileSwitcher();
 		el( "profile-create" ).hidden = !currentProfileId;
 		el( "profile-create" ).onsubmit = event => {
 			event.preventDefault();

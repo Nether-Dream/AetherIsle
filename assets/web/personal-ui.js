@@ -48,6 +48,7 @@ const personalUI = ( () => {
 	function identity( next, folder ) {
 		profile = next;
 		assistantName = profile.agent || "";
+		avatar( document.querySelector( ".workspace-icon" ), "agent", profile.agent_avatar );
 		document.querySelector( ".welcome h1" ).textContent = assistantName || ( folder === "default" ? "新会话" : folder );
 		for( const article of elements.messages.querySelectorAll( ".user,.assistant" ) ) {
 			const title = article.querySelector( ".message-heading" );
