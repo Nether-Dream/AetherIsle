@@ -1,6 +1,6 @@
-# HermesAgent 项目补充规则
+# AetherIsle 项目补充规则
 
-本文件补充本项目的 Rust 规则，其余修改、格式、文件头及 Workspace 约束继续遵循用户已提供的通用指令。
+本文件约定 AetherIsle（Hermes Agent Rust 重构）的 Rust 编码与模式匹配规则。
 
 ## Rust 显式模式匹配
 
