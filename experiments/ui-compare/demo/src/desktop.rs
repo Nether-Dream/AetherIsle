@@ -74,7 +74,7 @@ pub fn folder() -> PathBuf {
     }
 }
 
-// 普通发送只走现有 AiWS 的 --local 通道，问题通过标准输入传递，避免出现在进程命令行。
+// 普通发送只走现有 AetherIsle 的 --local 通道，问题通过标准输入传递，避免出现在进程命令行。
 // 各窗口、端口分开存档。只在本窗口同一会话中显式续聊，不隐式拿 latest。
 pub enum Action {
     Send(String),
@@ -108,7 +108,7 @@ impl Request {
         if self.port == 0 {
             return Err("端口必须在 1 到 65535 之间".into());
         }
-        let mut cmd = Command::new(dir.join("aiws-chat.exe"));
+        let mut cmd = Command::new(dir.join("aetherisle-chat.exe"));
         cmd.arg("--local")
             .arg("--home")
             .arg(
@@ -120,6 +120,7 @@ impl Request {
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
+            .env_remove("AETHERISLE_API_KEY")
             .env_remove("AIWS_API_KEY")
             .env_remove("OPENAI_API_KEY");
         #[cfg(windows)]
@@ -147,7 +148,7 @@ impl Request {
         }
         let mut child = match cmd.spawn() {
             Ok(v) => v,
-            Err(_) => return Err("无法启动 aiws-chat.exe，请检查程序目录".into()),
+            Err(_) => return Err("无法启动 aetherisle-chat.exe，请检查程序目录".into()),
         };
         let sent = match &self.action {
             Action::Send(text) => match child.stdin.take() {
@@ -158,7 +159,7 @@ impl Request {
         };
         let out = match child.wait_with_output() {
             Ok(o) => o,
-            Err(_) => return Err("读取 AiWS 输出失败".into()),
+            Err(_) => return Err("读取 AetherIsle 输出失败".into()),
         };
         if !sent || !out.status.success() {
             return Err(match self.action {
@@ -171,7 +172,7 @@ impl Request {
             return parse_result(&out.stdout);
         }
         let Ok(v) = serde_json::from_slice::<serde_json::Value>(&out.stdout) else {
-            return Err("AiWS 返回格式错误".into());
+            return Err("AetherIsle 返回格式错误".into());
         };
         if matches!(self.action, Action::Detect) {
             if let Some(name) = v["model"]
@@ -222,7 +223,7 @@ fn parse_result(bytes: &[u8]) -> Result<Reply, String> {
             }
         }
     }
-    Err("AiWS 未返回完整回答，问题已保留".into())
+    Err("AetherIsle 未返回完整回答，问题已保留".into())
 }
 #[cfg(test)]
 mod tests {

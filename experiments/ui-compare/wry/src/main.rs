@@ -18,7 +18,7 @@ use tao::{
 use wry::{WebViewBuilder, http::Response};
 
 const VARIANT: &str = "A";
-const TITLE: &str = "AiWS · A / WebView2";
+const TITLE: &str = "AetherIsle · A / WebView2";
 
 enum UiEvent {
     Page(String),
@@ -100,11 +100,11 @@ fn run(root: std::path::PathBuf) {
         .with_navigation_handler(|url| {
             matches!(
                 url.as_str(),
-                "http://aiws.localhost/" | "aiws://localhost/" | "https://aiws.localhost/"
+                "http://aetherisle.localhost/" | "aetherisle://localhost/" | "https://aetherisle.localhost/"
             )
         })
         .with_background_color((18, 21, 34, 255))
-        .with_custom_protocol("aiws".into(), move |_, req| {
+        .with_custom_protocol("aetherisle".into(), move |_, req| {
             let (mime, bytes): (&str, Vec<u8>) = match req.uri().path() {
                 "/" => ("text/html; charset=utf-8", page.as_bytes().to_vec()),
                 "/N90.jpg" => ("image/jpeg", image.clone()),
@@ -118,7 +118,7 @@ fn run(root: std::path::PathBuf) {
                 Err(_) => Response::new(Cow::Owned(Vec::new())),
             }
         })
-        .with_url("aiws://localhost/")
+        .with_url("aetherisle://localhost/")
         .with_ipc_handler(move |msg| {
             if let Err(_closed) = proxy.send_event(UiEvent::Page(msg.body().to_owned())) {}
         })
@@ -132,7 +132,7 @@ fn run(root: std::path::PathBuf) {
     };
     #[cfg(windows)]
     if !probe.bench && !process::watch(&webview, result_proxy.clone()) {
-        window.set_title("AiWS · 无法监听页面故障");
+        window.set_title("AetherIsle · 无法监听页面故障");
     }
     let mut stop = None;
     let events = |event: Event<'_, UiEvent>,
@@ -158,15 +158,15 @@ fn run(root: std::path::PathBuf) {
             Event::UserEvent(UiEvent::RendererExited) => {
                 recovering = true;
                 if reloads.allow(std::time::Instant::now()) && webview.reload().is_ok() {
-                    window.set_title("AiWS · 正在恢复页面…");
+                    window.set_title("AetherIsle · 正在恢复页面…");
                 } else {
-                    window.set_title("AiWS · 页面恢复失败，请重新打开窗口");
+                    window.set_title("AetherIsle · 页面恢复失败，请重新打开窗口");
                 }
             }
             #[cfg(windows)]
             Event::UserEvent(UiEvent::BrowserExited) => {
                 recovering = true;
-                window.set_title("AiWS · WebView2 已退出，请重新打开窗口");
+                window.set_title("AetherIsle · WebView2 已退出，请重新打开窗口");
             }
             Event::UserEvent(UiEvent::Page(msg)) if probe.bench => {
                 probe.mark(&msg);
@@ -185,7 +185,7 @@ fn run(root: std::path::PathBuf) {
                             recovering = false;
                             window.set_title(TITLE);
                         } else {
-                            window.set_title("AiWS · 无法恢复页面，请重新打开窗口");
+                            window.set_title("AetherIsle · 无法恢复页面，请重新打开窗口");
                         }
                     }
                     loaded = true;
@@ -274,9 +274,9 @@ fn run(root: std::path::PathBuf) {
 
 #[cfg(all(test, windows))]
 #[test]
-#[ignore = "需要隔离的 AIWS_CHECK_DIR 和本机单模型服务"]
+#[ignore = "需要隔离的 AETHERISLE_CHECK_DIR 和本机单模型服务"]
 fn live_controls() {
-    let Some(dir) = std::env::var_os("AIWS_CHECK_DIR") else {
+    let Some(dir) = std::env::var_os("AETHERISLE_CHECK_DIR") else {
         panic!("缺少测试目录");
     };
     let root = std::path::PathBuf::from(dir);

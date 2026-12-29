@@ -527,6 +527,13 @@ dialog input:focus { border-color: #b4ce91; }
 .settings-panel small, #mcp-target { font-size: 13px; line-height: 1.7; color: var(--muted); display: block; margin: 9px 0; overflow-wrap: anywhere; }
 #management-note { color: #cfe0ff; background: #253760; padding: 12px 24px; font-size: 14px; overflow-wrap: anywhere; }
 #preferences-form { max-width: 760px; }
+.prompt-heading { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 24px 0 8px; }
+#preferences .prompt-heading label { margin: 0 auto 0 0; font-size: 16px; font-weight: 600; }
+.prompt-heading button { appearance: none; background: #1d2a46; border: 1px solid #435a85; color: #e0eaff; cursor: pointer; font-size: 13px; padding: 6px 9px; border-radius: 7px; }
+.prompt-heading button:hover, .prompt-heading button:focus-visible { background: #2b3a5c; color: white; }
+#core-prompt { display: block; width: 100%; min-height: 94px; resize: vertical; border: 1px solid #415072; border-radius: 10px; padding: 12px 14px; background: #12192b; color: #ebf0ff; font: inherit; font-size: 14px; line-height: 1.65; }
+#core-prompt:focus { outline: 2px solid #94b6ff; outline-offset: 2px; }
+#core-prompt-help { line-height: 1.65; }
 #identity-settings { border-block: 1px solid var(--border); padding-block: 18px; margin-top: 30px; }
 #identity-settings .message-avatar { background: #273559; color: #c4d6ff; }
 #user-preview:not(.portrait)::before { content: "我"; font-size: 12px; }

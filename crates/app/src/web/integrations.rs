@@ -1,4 +1,4 @@
-//! ::  Project Path  ->  AiWS :: crates/app/src/web/integrations.rs
+//! ::  Project Path  ->  AetherIsle :: crates/app/src/web/integrations.rs
 //! ::  Created User  ->  ND-Astralan
 //! ::  Created Time  ->  2026-12-20
 //! 只返回管理页需要的公开字段。密钥、启动参数、环境变量和请求头留在本地服务端。
@@ -56,7 +56,7 @@ pub(super) async fn change( State( state ): State< Arc< ChatState > >, headers: 
 		},
 		Change::Plugin { name, enabled } => {
 			if let Err( error ) = extensions::set_enabled_for( &saved.root, home, &name, enabled ) { return Err( ApiError( error ) ); }
-			let context = extensions::Hints::load_for( &saved.root, home, &saved.preferences.identity.prompt() );
+			let context = extensions::Hints::load_for( &saved.root, home, &saved.preferences.prompt() );
 			if let Err( error ) = state.engine.replace_context( Arc::new( context ), || Ok( () ) ) { return Err( ApiError( error ) ); }
 		},
 		Change::Import { filename, document } => {

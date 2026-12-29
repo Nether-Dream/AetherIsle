@@ -96,7 +96,7 @@ impl ContextBlock {
 		if self.is_empty() { return String::new(); }
 		let body = self.body();
 		match &self.name {
-			Some( name ) if !name.trim().is_empty() => format!( "[AiWS]{}\n{body}", name.trim() ),
+			Some( name ) if !name.trim().is_empty() => format!( "[来源]{}\n{body}", name.trim() ),
 			_ => body,
 		}
 	}

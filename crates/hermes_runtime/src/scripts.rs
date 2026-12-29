@@ -1,4 +1,4 @@
-//! ::  Project Path  ->  AiWS :: crates/hermes_runtime/src/scripts.rs
+//! ::  Project Path  ->  AetherIsle :: crates/hermes_runtime/src/scripts.rs
 //! ::  Created User  ->  ND-Astralan
 //! ::  Created Time  ->  2026-12-15
 //! 可信脚本只由本地终端显式触发，不注册为模型工具。

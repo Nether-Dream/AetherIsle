@@ -10,8 +10,8 @@ pub struct ModelSettings {
 	pub(crate) store: Arc< SqliteStore >,
 	pub(crate) tools: Arc< dyn ToolExecutor >,
 	pub(crate) interactions: Arc< InteractionHub >,
-	pub(crate) memory: Arc< AiwsMemory >,
-	pub(crate) feedback: Arc< AiwsFeedback >,
+	pub(crate) memory: Arc< AetherIsleMemory >,
+	pub(crate) feedback: Arc< AetherIsleFeedback >,
 	pub(crate) skills: Arc< SkillLibrary >,
 	pub(crate) lifecycle: Arc< lifecycle::RuntimeLifecycle >,
 	pub(crate) update: tokio::sync::Mutex< RuntimeConfig >,
@@ -74,7 +74,7 @@ impl ModelSettings {
 		if matches!( config.provider.auth, AuthConfig::Stored { .. } ) && let Err( error ) = credentials::resolve( config ) { return Err( error ); }
 		if let Err( error ) = engine.reap_models().await { return Err( error ); }
 		let provider = match model_runtime::build_provider( config, self.tools.clone(), self.store.clone(), self.interactions.clone() ) { Ok( value ) => value, Err( error ) => return Err( error ) };
-		let context = match context::AiwsContext::new( self.store.clone(), config, &self.tools.specifications() ) { Ok( value ) => Arc::new( value.with_memory( self.memory.clone() ).with_feedback( self.feedback.clone() ).with_skills( self.skills.clone() ) ), Err( error ) => return Err( error ) };
+		let context = match context::AetherIsleContext::new( self.store.clone(), config, &self.tools.specifications() ) { Ok( value ) => Arc::new( value.with_memory( self.memory.clone() ).with_feedback( self.feedback.clone() ).with_skills( self.skills.clone() ) ), Err( error ) => return Err( error ) };
 		let mut runtime = EngineModel::new( provider.clone(), EngineOptions { system_prompt: config.system_prompt.clone(), max_tool_rounds: config.max_tool_rounds } ).with_context( context ).with_info( info( config ) );
 		if let Some( options ) = &config.compression { runtime = match runtime.with_compression( match ModelContextCompressor::configured( config, provider, self.store.clone(), self.lifecycle.clone() ) { Ok( value ) => value, Err( error ) => return Err( error ) }, self.store.clone(), options.clone() ) { Ok( value ) => value, Err( error ) => return Err( error ) }; }
 		engine.replace_model( runtime, || prepared.commit( save ) )

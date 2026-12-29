@@ -1,4 +1,4 @@
-//! ::  Project Path  ->  AiWS :: crates/hermes_runtime/src/portable_profile.rs
+//! ::  Project Path  ->  AetherIsle :: crates/hermes_runtime/src/portable_profile.rs
 //! ::  Created User  ->  ND-Astralan
 //! ::  Created Time  ->  2026-12-16
 //! 目录名负责显示，agent-id 决定档案身份。旧版配置留给首份档案，新增档案单独保存。

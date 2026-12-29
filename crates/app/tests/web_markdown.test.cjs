@@ -117,7 +117,7 @@ test( "application history renders only assistant Markdown; users and tools stay
 	const elements = { welcome: { hidden: false }, messages: body };
 	const state = { assistant: null, remoteRunning: false, tools: new Map() };
 	const assistantViews = new Set();
-	const renderMessages = vm.runInNewContext( app.slice( start, end ) + "\nrenderMessages;", { document, elements, state, personal: false, assistantName: "Hermes", assistantViews, HermesMarkdown: markdown, scrollToEnd() {} } );
+	const renderMessages = vm.runInNewContext( app.slice( start, end ) + "\nrenderMessages;", { document, elements, state, personal: false, assistantName: "Hermes", assistantViews, AetherIsleMarkdown: markdown, scrollToEnd() {} } );
 	const history = [
 		{ role: "user", content: "**原样** <img src=x>" },
 		{ role: "assistant", content: "**完成**", tool_calls: [ { id: "one", name: "read_file", arguments: { path: "test.txt" } } ] },

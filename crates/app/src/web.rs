@@ -163,20 +163,20 @@ pub async fn serve( engine: Arc< Engine >, store: Arc< SqliteStore >, mode: Mode
 	let _attached = services.as_ref().map( |value| value.interactions.attach() );
 	let tasks = state.tasks.clone();
 	let mut portal = None;
-	let ( application, name ) = match services {
+	let application = match services {
 		Some( services ) => {
 			let accounts = match hermes_runtime::AccountService::new( config.home.clone() ) { Ok( accounts ) => accounts, Err( error ) => return Err( error ) };
 			let full = Arc::new( WebState {
 				chat: state.clone(), interactions: services.interactions.clone(), home: config.home.clone(),
 				profile_root: config.profile_root.clone(), accounts, models: Some( services.models.clone() ),
 			} );
-			( routes( full, policy ), "HermesAgent" )
+			routes( full, policy )
 		},
 		None => {
 			let host = portable::Portal::new( state.clone() ).await;
 			let router = host.routes();
 			portal = Some( host );
-			( protect( router, policy ), "AiWS" )
+			protect( router, policy )
 		},
 	};
 	drop( state );
@@ -192,7 +192,7 @@ pub async fn serve( engine: Arc< Engine >, store: Arc< SqliteStore >, mode: Mode
 		if let Err( error ) = writeln!( output, "{}", address.port() ).and_then( |()| output.flush() ) { return Err( AgentError::Io( error.to_string() ) ); }
 	} else {
 		let model = if config.model.is_empty() { "未连接，可在页面内选择" } else { &config.model };
-		eprintln!( "{name} WebUI：http://{address}\n档案 {} · 模型 {}\n请保留此窗口，按 Ctrl+C 停止服务。", config.profile_name, model );
+		eprintln!( "AetherIsle WebUI：http://{address}\n档案 {} · 模型 {}\n请保留此窗口，按 Ctrl+C 停止服务。", config.profile_name, model );
 	}
 	if args.open { open_browser( address ); }
 	let signal = shutdown.clone();
@@ -303,6 +303,21 @@ fn header_text< 'a >( headers: &'a HeaderMap, name: &str ) -> Option< &'a str > 
 	match headers.get( name ) { Some( value ) => match value.to_str() { Ok( text ) => Some( text ), Err( _ ) => None }, None => None }
 }
 
+// 保留旧页面使用的请求头。互相冲突的档案、版本号一律拒绝，防止错写到另一份档案。
+fn profile_header< 'a >( headers: &'a HeaderMap, current: &str, legacy: &str ) -> Result< Option< &'a str >, ApiError > {
+	let mut found = None;
+	for name in [ current, legacy ] {
+		for value in headers.get_all( name ) {
+			let Ok( raw ) = value.to_str() else { return Err( ApiError( AgentError::InvalidInput( "档案请求头无效".into() ) ) ); };
+			if found.is_some_and( |previous| previous != raw ) {
+				return Err( ApiError( AgentError::InvalidInput( "档案请求头冲突".into() ) ) );
+			}
+			found = Some( raw );
+		}
+	}
+	Ok( found )
+}
+
 fn request_allowed( headers: &HeaderMap, policy: &RequestPolicy ) -> bool {
 	let authority = match header_text( headers, "host" ) { Some( authority ) => authority.to_lowercase(), None => return false };
 	if !policy.authorities.contains( &authority ) { return false; }
@@ -340,24 +355,26 @@ async fn status( State( state ): State< Arc< ChatState > > ) -> Json< serde_json
 	Json( json!( { "profile": state.profile_name, "selected": selected, "personal": personal, "model": model, "workspace": state.workspace, "active_sessions": state.active.lock().await.keys().collect::< Vec< _ > >(), "shutting_down": state.shutdown.is_cancelled() } ) )
 }
 
-async fn save_preferences( State( state ): State< Arc< ChatState > >, headers: HeaderMap, Json( next ): Json< crate::personal::Preferences > ) -> Result< Response, ApiError > {
+async fn save_preferences( State( state ): State< Arc< ChatState > >, headers: HeaderMap, Json( mut next ): Json< crate::personal::Preferences > ) -> Result< Response, ApiError > {
 	let Some( settings ) = &state.personal else { return Err( ApiError( AgentError::NotFound( "个人档案".into() ) ) ); };
-	if let Err( error ) = next.identity.validate() { return Err( ApiError( error ) ); }
+	if let Err( error ) = next.validate() { return Err( ApiError( error ) ); }
 	// 锁顺序和切换模型、发送消息一致。旧页面不能把先前的称呼重新发给新服务。
 	let active = state.active.lock().await;
 	let mut saved = settings.lock().await;
 	if !matches!( client_revision( &headers ), Ok( revision ) if revision == saved.revision ) {
 		return Err( ApiError( AgentError::Busy( "其他窗口已更新配置，请刷新后重试".into() ) ) );
 	}
-	let prompt = next.identity.prompt();
-	if prompt != saved.preferences.identity.prompt() {
-		if !active.is_empty() { return Err( ApiError( AgentError::Busy( "请等当前回复完成后再修改发送给模型的称呼".into() ) ) ); }
+	// 老页面只提交显示偏好时，不能把用户的自定义或清空选择改回默认。
+	if next.core_prompt.is_none() { next.core_prompt.clone_from( &saved.preferences.core_prompt ); }
+	let prompt = next.prompt();
+	if prompt != saved.preferences.prompt() {
+		if !active.is_empty() { return Err( ApiError( AgentError::Busy( "请等当前回复完成后再修改核心提示或共享称呼".into() ) ) ); }
 		let context = hermes_runtime::extensions::Hints::load_for( &saved.root, &saved.profile, &prompt );
 		if let Err( error ) = state.engine.replace_context( Arc::new( context ), || saved.update_preferences( next ) ) { return Err( ApiError( error ) ); }
 		saved.revision = Some( Uuid::new_v4() );
 	} else if let Err( error ) = saved.update_preferences( next ) { return Err( ApiError( error ) ); }
 	let revision = match saved.revision { Some( id ) => id.to_string(), None => String::new() };
-	Ok( ( StatusCode::NO_CONTENT, [ ( "x-aiws-revision", revision ) ] ).into_response() )
+	Ok( ( StatusCode::NO_CONTENT, [ ( "x-aetherisle-revision", revision.clone() ), ( "x-aiws-revision", revision ) ] ).into_response() )
 }
 
 // 只检测已绑定的本机地址。浏览器不传入 URL，探测不生成消息或改变当前模型。
@@ -470,7 +487,7 @@ async fn restore_revision( State( state ): State< Arc< ChatState > >, Path( ( id
 async fn search_sessions( State( state ): State< Arc< ChatState > >, Json( request ): Json< SearchRequest > ) -> Result< Json< serde_json::Value >, ApiError > { match state.store.search_sessions( &request.query, match request.limit { Some( value ) => value, None => 50 } ).await { Ok( value ) => Ok( Json( value ) ), Err( error ) => Err( ApiError( error ) ) } }
 async fn import_session( State( state ): State< Arc< ChatState > >, Json( request ): Json< ImportRequest > ) -> Result< Json< serde_json::Value >, ApiError > {
 	if state.shutdown.is_cancelled() { return Err( ApiError( AgentError::Busy( "服务正在关闭".into() ) ) ); }
-	if request.archive[ "format" ] != "hermes-rust-session-v1" { return Err( ApiError( AgentError::InvalidInput( "不是Hermes Rust会话导出文件".into() ) ) ); }
+	if request.archive[ "format" ] != "hermes-rust-session-v1" { return Err( ApiError( AgentError::InvalidInput( "无法识别会话导出格式".into() ) ) ); }
 	let title = match request.title { Some( title ) => title, None => match request.archive[ "session" ][ "title" ].as_str() { Some( title ) => title.to_owned(), None => "导入会话".into() } };
 	let messages: Vec< hermes_core::Message > = match serde_json::from_value( request.archive[ "messages" ].clone() ) { Ok( value ) => value, Err( _ ) => return Err( ApiError( AgentError::InvalidInput( "会话导出的messages结构无效".into() ) ) ) };
 	// 导入的原文不会取得当前档案的系统提示权限。
@@ -558,7 +575,10 @@ async fn queue_move( State( state ): State< Arc< ChatState > >, Path( ( id, entr
 async fn queue_clear( State( state ): State< Arc< ChatState > >, Path( id ): Path< SessionId > ) -> Result< Json< serde_json::Value >, ApiError > { match state.store.queue_clear( id ).await { Ok( value ) => Ok( Json( value ) ), Err( error ) => Err( ApiError( error ) ) } }
 
 fn client_revision( headers: &HeaderMap ) -> Result< Option< Uuid >, ApiError > {
-	match header_text( headers, "x-aiws-revision" ) {
+	let revision = match profile_header( headers, "x-aetherisle-revision", "x-aiws-revision" ) {
+		Ok( value ) => value, Err( error ) => return Err( error ),
+	};
+	match revision {
 		None => Ok( None ),
 		Some( raw ) => match Uuid::parse_str( raw ) {
 			Ok( value ) => Ok( Some( value ) ),
@@ -659,7 +679,7 @@ struct ExportQuery { #[ serde( default ) ] format: crate::transcript::Format, #[
 async fn export_session( State( state ): State< Arc< ChatState > >, Path( id ): Path< SessionId >, axum::extract::Query( query ): axum::extract::Query< ExportQuery > ) -> Result< impl IntoResponse, ApiError > {
 	let value = match crate::administration::export_value( &state.store, id ).await { Ok( value ) => value, Err( error ) => return Err( ApiError( error ) ) };
 	let bytes = match crate::transcript::render_export( &value, query.format, query.redact ) { Ok( value ) => value, Err( error ) => return Err( ApiError( error ) ) };
-	let headers = [ ( header::CONTENT_DISPOSITION, format!( "attachment; filename=\"hermes-{id}.{}\"", query.format.extension() ) ), ( header::CONTENT_TYPE, query.format.content_type().into() ) ];
+	let headers = [ ( header::CONTENT_DISPOSITION, format!( "attachment; filename=\"AetherIsle-{id}.{}\"", query.format.extension() ) ), ( header::CONTENT_TYPE, query.format.content_type().into() ) ];
 	Ok( ( headers, bytes ) )
 }
 
@@ -977,7 +997,7 @@ mod tests {
 	// ND-Astralan · 本地模拟多模型服务，测试不需要真实权重、外网或用户档案。
 	#[ tokio::test ]
 	async fn offline_profile_and_model_switch() {
-		let folder = std::env::temp_dir().join( format!( "aiws-offline-{}", Uuid::new_v4() ) );
+		let folder = std::env::temp_dir().join( format!( "aetherisle-offline-{}", Uuid::new_v4() ) );
 		let layout = crate::personal::Layout::new( folder.clone(), None );
 		let Ok( ( config, mut saved ) ) = crate::personal::Personal::open( &layout, true, None, false, false, None, None ).await else { panic!( "离线档案" ) };
 		assert!( config.model.is_empty() && config.base_url.is_empty() );
@@ -1034,7 +1054,7 @@ mod tests {
 
 	#[ tokio::test ]
 	async fn personal_web_resume_and_routes() {
-		let folder = std::env::temp_dir().join( format!( "aiws-web-{}", Uuid::new_v4() ) );
+		let folder = std::env::temp_dir().join( format!( "aetherisle-web-{}", Uuid::new_v4() ) );
 		assert!( std::fs::create_dir( &folder ).is_ok() );
 		let layout = crate::personal::Layout::new( folder.clone(), None );
 		let Ok( ( _, settings ) ) = crate::personal::Personal::open( &layout, true, None, true, false, Some( "http://127.0.0.1:8081/v1".into() ), Some( "fixture".into() ) ).await else { panic!( "配置" ) };

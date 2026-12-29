@@ -13,13 +13,13 @@ use tokio::{ io::{ AsyncBufReadExt, AsyncReadExt, BufReader }, sync::mpsc };
 use tokio_util::sync::CancellationToken;
 
 #[ derive( Parser ) ]
-#[ command( name = "hermes", version, about = "HermesAgent Rust：命令行与本地 WebUI" ) ]
+#[ command( name = "AetherIsle", version, about = "AetherIsle：命令行与本地 WebUI" ) ]
 struct Cli {
 	#[ arg( long, global = true, help = "个人模式，交互时记住连接与会话，支持本地提示插件。首次搭配 --local 或 --minimal" ) ]
 	personal: bool,
 	#[ arg( long, global = true, help = "便携个人模式，配置、会话和插件放在程序旁。--home 可另指定便携根目录" ) ]
 	portable: bool,
-	#[ arg( long, global = true, conflicts_with = "local", help = "仅连接指定对话 API 和 SQLite，不加载插件、工具、记忆或档案设置。认证用 AIWS_API_KEY" ) ]
+	#[ arg( long, global = true, conflicts_with = "local", help = "仅连接指定对话 API 和 SQLite，不加载插件、工具、记忆或档案设置。认证用 AETHERISLE_API_KEY" ) ]
 	minimal: bool,
 	#[ arg( long, global = true, help = "本机最小对话，默认 http://127.0.0.1:8080/v1，单个模型可自动识别" ) ]
 	local: bool,
@@ -114,9 +114,10 @@ enum Command {
 	Sessions,
 	Session { #[ command( subcommand ) ] action: crate::administration::SessionAction },
 	Resources { #[ command( subcommand ) ] action: ResourceAction },
-	#[ command( about = "只读导入旧 AiWS 插件数据，原始资料保存在归档中" ) ]
-	ImportAiws { #[ arg( long ) ] source_home: PathBuf, #[ arg( long ) ] dry_run: bool },
-	AiwsArchive { #[ arg( long ) ] source: Option< String >, #[ arg( long ) ] area: Option< String >, #[ arg( long, default_value_t = 0 ) ] offset: usize, #[ arg( long, default_value_t = 20 ) ] limit: usize },
+	#[ command( name = "import-legacy", alias = "import-aiws", about = "只读导入旧版插件数据，原始资料保存在归档中" ) ]
+	ImportLegacy { #[ arg( long ) ] source_home: PathBuf, #[ arg( long ) ] dry_run: bool },
+	#[ command( name = "legacy-archive", alias = "aiws-archive", about = "查看只读导入的旧版插件数据" ) ]
+	LegacyArchive { #[ arg( long ) ] source: Option< String >, #[ arg( long ) ] area: Option< String >, #[ arg( long, default_value_t = 0 ) ] offset: usize, #[ arg( long, default_value_t = 20 ) ] limit: usize },
 	#[ command( about = "启动本机 WebUI，使用 --open 自动打开浏览器" ) ]
 	Web( WebArgs ),
 	#[ command( about = "只读导入 Python state.db 到独立 Rust 数据库" ) ]
@@ -280,12 +281,12 @@ pub async fn run() -> Result< u8, AgentError > {
 			return match store.memory_traces().await { Ok( items ) => print_report( &items ), Err( error ) => Err( error ) };
 		},
 		Some( Command::Context ) => { let value = match hermes_runtime::context_sources( &config.home, &config.workspace ).await { Ok( value ) => value, Err( error ) => return Err( error ) }; return print_report( &value ); },
-		Some( Command::ImportAiws { source_home, dry_run } ) => {
+		Some( Command::ImportLegacy { source_home, dry_run } ) => {
 			let store = match SqliteStore::open( config.home.join( "rust-state-v1.db" ) ) { Ok( store ) => store, Err( error ) => return Err( error ) };
 			let report = match store.import_aiws( source_home, *dry_run ).await { Ok( report ) => report, Err( error ) => return Err( error ) };
 			return print_report( &report );
 		},
-		Some( Command::AiwsArchive { source, area, offset, limit } ) => {
+		Some( Command::LegacyArchive { source, area, offset, limit } ) => {
 			let store = match SqliteStore::open( config.home.join( "rust-state-v1.db" ) ) { Ok( store ) => store, Err( error ) => return Err( error ) };
 			let report = match store.aiws_import_archive( source.clone(), area.clone(), *offset, *limit ).await { Ok( report ) => report, Err( error ) => return Err( error ) };
 			return print_report( &report );
@@ -336,7 +337,7 @@ pub async fn run() -> Result< u8, AgentError > {
 		Some( Command::BuildInfo | Command::Account { .. } | Command::Models { .. } | Command::MemoryTrace | Command::Context | Command::ConvertNeucodec { .. } | Command::Profile { .. } | Command::Scripts { .. } | Command::Plugins { .. } | Command::Mcp { .. } | Command::Snapshot { .. } | Command::Backup { .. } | Command::Worktree { .. } ) => Err( AgentError::InvalidInput( "设置命令路由异常".into() ) ),
 		Some( Command::Tools ) => print_report( &engine.tool_specifications() ),
 		Some( Command::Toolsets ) => print_report( &hermes_runtime::toolsets( &engine.tool_specifications() ) ),
-		Some( Command::ImportHistory( _ ) | Command::ImportConfig( _ ) | Command::HistoryArchive { .. } | Command::Session { .. } | Command::Resources { .. } | Command::ImportAiws { .. } | Command::AiwsArchive { .. } ) => Err( AgentError::InvalidInput( "管理命令路由异常".into() ) ),
+		Some( Command::ImportHistory( _ ) | Command::ImportConfig( _ ) | Command::HistoryArchive { .. } | Command::Session { .. } | Command::Resources { .. } | Command::ImportLegacy { .. } | Command::LegacyArchive { .. } ) => Err( AgentError::InvalidInput( "管理命令路由异常".into() ) ),
 		Some( Command::Sessions ) => { print_sessions( &store ).await },
 		Some( Command::Web( arguments ) ) => {
 			match crate::web::serve( engine, store, crate::web::Mode::Full( services.clone() ), &config, &arguments ).await {
@@ -422,7 +423,21 @@ async fn minimal_chat( cli: Cli ) -> Result< u8, AgentError > {
 	let home = match cli.home {
 		Some( path ) => path,
 		None => match std::env::var_os( if cfg!( windows ) { "USERPROFILE" } else { "HOME" } ) {
-			Some( root ) if !root.is_empty() => PathBuf::from( root ).join( ".aiws" ).join( directory ),
+			Some( root ) if !root.is_empty() => {
+				// 旧版按模式分目录。只在新位置尚未使用时沿用旧目录，不搬动、不合并已有资料。
+				let root = PathBuf::from( root );
+				let current = root.join( ".aetherisle" ).join( directory );
+				let legacy = root.join( ".aiws" ).join( directory );
+				match current.try_exists() {
+					Ok( true ) => current,
+					Ok( false ) => match legacy.try_exists() {
+						Ok( true ) => legacy,
+						Ok( false ) => current,
+						Err( error ) => return Err( AgentError::Io( error.to_string() ) ),
+					},
+					Err( error ) => return Err( AgentError::Io( error.to_string() ) ),
+				}
+			},
 			_ => return Err( AgentError::InvalidInput( "请指定 --home".into() ) ),
 		},
 	};
@@ -479,7 +494,7 @@ async fn minimal_chat( cli: Cli ) -> Result< u8, AgentError > {
 	// 只在无参数双击或直接启动时显示入口。脚本、管道和显式子命令保持原来的行为。
 	let command = if cli.portable && std::env::args_os().len() == 1 && std::io::stdin().is_terminal() {
 		loop {
-			eprintln!( "\n  ✦  AiWS   ·   个人智能体\n\n  1   CLI     终端对话（回车）\n  2   WebUI   在浏览器中打开\n  Q   退出\n" );
+			eprintln!( "\n  ✦  AetherIsle   ·   个人智能体\n\n  1   CLI     终端对话（回车）\n  2   WebUI   在浏览器中打开\n  Q   退出\n" );
 			match crate::personal::ask( "选择入口 > " ) {
 				Ok( answer ) => match answer.to_ascii_lowercase().as_str() {
 					"" | "1" | "cli" => break None,
@@ -568,10 +583,10 @@ async fn chat( engine: Arc< Engine >, store: Arc< SqliteStore >, services: Optio
 	if interactive {
 		if let Some( settings ) = &mut personal {
 			if let Err( error ) = settings.remember( session.id ) { return Err( error ); }
-			eprintln!( "AiWS 个人模式 · {} · {}\n档案 {} · 数据目录 {}\n会话 {} · /history 查看记录  /new 新会话  /sessions 列表  /resume ID 续聊  /exit 退出", config.model, config.base_url, config.profile_name, config.home.display(), session.id );
+			eprintln!( "AetherIsle 个人模式 · {} · {}\n档案 {} · 数据目录 {}\n会话 {} · /history 查看记录  /new 新会话  /sessions 列表  /resume ID 续聊  /exit 退出", config.model, config.base_url, config.profile_name, config.home.display(), session.id );
 		} else if services.is_none() {
-			eprintln!( "AiWS 最小模式 · {} · 会话 {}\n/new 新会话  /sessions 会话列表  /resume ID 续聊  /exit 退出", config.model, session.id );
-		} else { eprintln!( "HermesAgent · {}\n会话 {}\n/exit 退出  /new 新会话  /sessions 会话列表  /config 设置；Ctrl+C 停止当前回答", config.model, session.id ); }
+			eprintln!( "AetherIsle 最小模式 · {} · 会话 {}\n/new 新会话  /sessions 会话列表  /resume ID 续聊  /exit 退出", config.model, session.id );
+		} else { eprintln!( "AetherIsle · {}\n会话 {}\n/exit 退出  /new 新会话  /sessions 会话列表  /config 设置；Ctrl+C 停止当前回答", config.model, session.id ); }
 		if let Some( services ) = &services && config.connection_info()[ "authentication" ][ "needs_setup" ] == true {
 			eprintln!( "尚未找到可用的本地认证配置，进入设置向导。取消后也可输入 /config setup 重新打开。" );
 			let cancel = CancellationToken::new();

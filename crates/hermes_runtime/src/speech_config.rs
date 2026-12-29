@@ -1,4 +1,4 @@
-//! ::  Project Path  ->  AiWS :: crates/hermes_runtime/src/speech_config.rs
+//! ::  Project Path  ->  AetherIsle :: crates/hermes_runtime/src/speech_config.rs
 //! ::  Created User  ->  ND-Astralan
 //! ::  Created Time  ->  2026-12-15
 //! 沿用原 native_speech 的配置定义。精简版也能读懂完整档案，不需要加载任何推理库。

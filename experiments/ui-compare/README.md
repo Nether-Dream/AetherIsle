@@ -1,18 +1,18 @@
-# AiWS 桌面对照实验
+# AetherIsle 桌面对照实验
 
 ND-Astralan · Windows x64 · 本地演示
 
-- A 组运行 `aiws-wry.exe`。WebView2 默认优先使用 GPU，硬件加速不可用时由运行时处理软件回退。核显也可以加速，无需手动选版本。WebView2 可能在程序旁生成用户数据目录。
-- B 组运行 `aiws-slint.exe`，保留 Slint 软件渲染作为实验对照。
-- 保留同目录的 aiws-chat.exe 和 N90-FHD.jpg。照片来自项目已有的 Figma 参考素材，署名 NASA, ESA and the Hubble Heritage Team (STScI/AURA)-ESA/Hubble Collaboration。
+- A 组运行 `aetherisle-wry.exe`。WebView2 默认优先使用 GPU，硬件加速不可用时由运行时处理软件回退。核显也可以加速，无需手动选版本。WebView2 可能在程序旁生成用户数据目录。
+- B 组运行 `aetherisle-slint.exe`，保留 Slint 软件渲染作为实验对照。
+- 保留同目录的 aetherisle-chat.exe 和 N90-FHD.jpg。照片来自项目已有的 Figma 参考素材，署名 NASA, ESA and the Hubble Heritage Team (STScI/AURA)-ESA/Hubble Collaboration。
 
 ## 本机对话
 
 右上角「设置」里填端口，默认 8081。用「检测连接」读取 http://127.0.0.1:端口/v1/models，要求有且只有一个模型。程序不负责启动服务，不提供云端或局域网配置。检测只反映当次请求的结果。
 
-输入问题，按 Enter 或箭头发送。应用通过标准输入交给同目录的 AiWS CLI，等本轮回复完成后显示全文。对话明文保存在 chats/版本-端口/rust-state-v1.db。移动目录前先关闭应用并保留整个目录。关闭窗口不会主动终止已提交的模型请求。请勿向不可信的本地代理发送隐私信息。
+输入问题，按 Enter 或箭头发送。应用通过标准输入交给同目录的 AetherIsle CLI，等本轮回复完成后显示全文。对话明文保存在 chats/版本-端口/rust-state-v1.db。移动目录前先关闭应用并保留整个目录。关闭窗口不会主动终止已提交的模型请求。请勿向不可信的本地代理发送隐私信息。
 
-点击「最近会话」可在服务离线时恢复原文，下一次发送沿用该会话 ID。点击「新对话」或改端口会另起会话，原会话仍在库中。当前窗口只提供最近一条的恢复入口。此前的 AiWS-05 档案不会导入。各版本、各端口使用不同的档案。
+点击「最近会话」可在服务离线时恢复原文，下一次发送沿用该会话 ID。点击「新对话」或改端口会另起会话，原会话仍在库中。当前窗口只提供最近一条的恢复入口。此前的 AetherIsle-05 档案不会导入。各版本、各端口使用不同的档案。
 
 偏好保存在程序旁的 ui-A.json、ui-B.json。A 组切换渲染方式时仍使用同一份设置和同端口的会话库。旧版 A2 的配置和会话留在原目录，新版不会自动合并或覆盖。
 
@@ -20,7 +20,7 @@ ND-Astralan · Windows x64 · 本地演示
 
 ## A 组的窗口恢复
 
-- 单独的 GPU 子进程退出时，[WebView2 会自行重建该进程](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/process-related-events)。窗口可能短暂闪烁。AiWS 不刷新页面，也不会因卡顿或慢响应重发消息。
+- 单独的 GPU 子进程退出时，[WebView2 会自行重建该进程](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/process-related-events)。窗口可能短暂闪烁。AetherIsle 不刷新页面，也不会因卡顿或慢响应重发消息。
 - 如果页面渲染进程也退出，窗口会自动重载页面，从宿主内存恢复已收到的草稿、当前聊天内容、阅读位置和请求状态。等待中的模型请求照常完成，失败时保留草稿。流式样本会暂停。
 - 30 秒内最多自动重载两次。连续失败或整个 WebView2 浏览器进程退出时，标题栏会提示重新打开窗口。关闭窗口后，未发送的草稿不会保留。
 - 窗口恢复不控制系统驱动或模型服务，也不保证驱动恢复后立即切回硬件加速。
@@ -41,4 +41,4 @@ ND-Astralan · Windows x64 · 本地演示
 
 独立工作区位于 `experiments/ui-compare`。在源码目录运行 `./Build.ps1`，使用 Rust stable MSVC 和已锁定的依赖打包到新的测试目录。构建脚本先编译主项目精简版 CLI，也可用 -Engine 指定当前版本的预编译程序。工作区中需有 `测试成品/AiWS-Figma/N90-FHD.jpg`。
 
-开发时可单独验证窗口恢复。将 `AIWS_CHECK_DIR` 指向只放有 aiws-chat.exe 的新测试目录（绝对路径），将 `WEBVIEW2_USER_DATA_FOLDER` 设为其尚未创建的 webview 子目录。仅在测试终端设置 `AIWS_CHECK_RECOVERY=1`，确保 8081 上有可用的单模型服务，再运行 `cargo +stable-x86_64-pc-windows-msvc test --release --locked -p aiws-wry -- --ignored --exact live_controls --nocapture`。测试会模拟该实例的 GPU 和页面进程退出，并发送一条固定的本机测试消息。验收以 GPU 进程号变化、两次页面退出事件、恢复内容和单次发送为准。
+开发时可单独验证窗口恢复。将 `AETHERISLE_CHECK_DIR` 指向只放有 aetherisle-chat.exe 的新测试目录（绝对路径），将 `WEBVIEW2_USER_DATA_FOLDER` 设为其尚未创建的 webview 子目录。仅在测试终端设置 `AETHERISLE_CHECK_RECOVERY=1`，确保 8081 上有可用的单模型服务，再运行 `cargo +stable-x86_64-pc-windows-msvc test --release --locked -p aetherisle-wry -- --ignored --exact live_controls --nocapture`。测试会模拟该实例的 GPU 和页面进程退出，并发送一条固定的本机测试消息。验收以 GPU 进程号变化、两次页面退出事件、恢复内容和单次发送为准。

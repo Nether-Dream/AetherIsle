@@ -99,7 +99,7 @@ impl Driver {
 		let input = match child.stdin.take() { Some( input ) => input, None => return Err( AgentError::Tool( "cua-driver缺少输入管道".into() ) ) };
 		let stdout = match child.stdout.take() { Some( stdout ) => stdout, None => return Err( AgentError::Tool( "cua-driver缺少输出管道".into() ) ) };
 		let mut driver = Self { child, input, reader: BufReader::new( stdout ), id: 1, session: format!( "hermes-{owner}" ), pid: None, window: None, tools: HashMap::new() };
-		if let Err( error ) = driver.rpc( "initialize", json!( { "protocolVersion": "2024-11-05", "capabilities": {}, "clientInfo": { "name": "HermesAgentRust", "version": "0.1.0" } } ), cancel ).await { return Err( error ); }
+		if let Err( error ) = driver.rpc( "initialize", json!( { "protocolVersion": "2024-11-05", "capabilities": {}, "clientInfo": { "name": "AetherIsle", "version": "0.1.0" } } ), cancel ).await { return Err( error ); }
 		if let Err( error ) = driver.input.write_all( b"{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}\n" ).await { return Err( AgentError::Tool( error.to_string() ) ); }
 		let tools = match driver.rpc( "tools/list", json!( {} ), cancel ).await { Ok( tools ) => tools, Err( error ) => return Err( error ) };
 		if let Some( tools ) = tools[ "tools" ].as_array() { for tool in tools { if let Some( name ) = tool[ "name" ].as_str() { driver.tools.insert( name.into(), tool[ "inputSchema" ].clone() ); } } }

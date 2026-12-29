@@ -1,4 +1,4 @@
-//! ND-Astralan · 桌面入口只负责窗口、启动和恢复。所有会话都由同目录的 AiWS 管理。
+//! ND-Astralan · 桌面入口只负责窗口、启动和恢复。所有会话都由同目录的 AetherIsle 管理。
 #![windows_subsystem = "windows"]
 #[cfg(all(test, windows))]
 mod faults;
@@ -33,7 +33,7 @@ enum UiEvent {
 
 // 只读同步管道返回的端口。启动失败时不尝试猜测端口，也不接管外部 Web 服务。
 fn serve(root: &Path, proxy: EventLoopProxy<UiEvent>) {
-    let mut cmd = Command::new(root.join("AiWS.exe"));
+    let mut cmd = Command::new(root.join("AetherIsle.exe"));
     cmd.current_dir(root).arg("--portable");
     #[cfg(windows)]
     {
@@ -91,7 +91,7 @@ fn run(root: PathBuf) {
     let port = Rc::new(Cell::new(0u16));
     let current = port.clone();
     let Ok(window) = WindowBuilder::new()
-        .with_title("AiWS")
+        .with_title("AetherIsle")
         .with_visible(!cfg!(test))
         .with_inner_size(LogicalSize::new(1200.0, 790.0))
         .with_min_inner_size(LogicalSize::new(760.0, 560.0))
@@ -132,7 +132,7 @@ fn run(root: PathBuf) {
             let _sent = pages.send_event(UiEvent::Page(msg.body().to_owned()));
         });
     #[cfg(all(test, windows))]
-    let view = if let Ok(port) = std::env::var("AIWS_ATTACHMENT_TEST_PORT") {
+    let view = if let Ok(port) = std::env::var("AETHERISLE_ATTACHMENT_TEST_PORT") {
         let Ok(port) = port.parse::<u16>() else {
             panic!("无效的本机测试端口")
         };
@@ -150,7 +150,7 @@ fn run(root: PathBuf) {
     let view = match view.build(&window) {
         Ok(view) => view,
         Err(_) => {
-            window.set_title("AiWS · 无法启动 WebView2，请打开同目录的 AiWS.exe");
+            window.set_title("AetherIsle · 无法启动 WebView2，请打开同目录的 AetherIsle.exe");
             use tao::platform::run_return::EventLoopExtRunReturn;
             events.run_return(|event, _, flow| {
                 *flow = if matches!(
@@ -170,7 +170,7 @@ fn run(root: PathBuf) {
     };
     #[cfg(windows)]
     if !process::watch(&view, proxy.clone()) {
-        window.set_title("AiWS · 无法监听页面故障");
+        window.set_title("AetherIsle · 无法监听页面故障");
     }
     let mut retries = limits::Reloads::default();
     let mut pipe = None;
@@ -194,7 +194,7 @@ fn run(root: PathBuf) {
             if std::time::Instant::now() >= until {
                 closing = None;
                 discard_warned = true;
-                window.set_title("AiWS · 等待保存超时，再次关闭将放弃未保存的修改");
+                window.set_title("AetherIsle · 等待保存超时，再次关闭将放弃未保存的修改");
             } else {
                 *flow = ControlFlow::WaitUntil(until);
             }
@@ -208,7 +208,7 @@ fn run(root: PathBuf) {
             }
             if let Event::UserEvent(UiEvent::Page(msg)) = &event {
                 if matches!(msg.as_str(), "dragEnter" | "dragOver" | "drop")
-                    && std::env::var_os("AIWS_ATTACHMENT_TEST_PORT").is_some()
+                    && std::env::var_os("AETHERISLE_ATTACHMENT_TEST_PORT").is_some()
                 {
                     tests::drag_files(&view, &root, msg);
                     return;
@@ -262,10 +262,10 @@ fn run(root: PathBuf) {
                 if closing.is_some() {
                     return;
                 }
-                window.set_title("AiWS · 正在保存草稿…");
-                if view.evaluate_script("window.aiwsBeforeClose()").is_err() {
+                window.set_title("AetherIsle · 正在保存草稿…");
+                if view.evaluate_script("window.aetherisleBeforeClose()").is_err() {
                     discard_warned = true;
-                    window.set_title("AiWS · 无法保存草稿，再次关闭将放弃未保存的修改");
+                    window.set_title("AetherIsle · 无法保存草稿，再次关闭将放弃未保存的修改");
                 } else {
                     let until = std::time::Instant::now() + std::time::Duration::from_secs(8);
                     closing = Some(until);
@@ -290,14 +290,14 @@ fn run(root: PathBuf) {
                     .load_url(&format!("http://127.0.0.1:{address}/"))
                     .is_err()
                 {
-                    window.set_title("AiWS · 无法打开本机页面，请重新打开窗口");
+                    window.set_title("AetherIsle · 无法打开本机页面，请重新打开窗口");
                 }
             }
             Event::UserEvent(UiEvent::Stopped) => {
                 starting = false;
                 failed = true;
                 if pipe.take().is_some() {
-                    window.set_title("AiWS · 服务已停止，请重新打开窗口");
+                    window.set_title("AetherIsle · 服务已停止，请重新打开窗口");
                 } else {
                     let _show = view.evaluate_script("window.ipc.postMessage('setup')");
                 }
@@ -309,7 +309,7 @@ fn run(root: PathBuf) {
                     pending_draft = false;
                     discard_warned = false;
                     if closing.is_none() {
-                        window.set_title("AiWS");
+                        window.set_title("AetherIsle");
                     }
                 } else if (closing.is_some() || discard_warned) && msg == "close-ready" {
                     #[cfg(all(test, windows))]
@@ -320,7 +320,7 @@ fn run(root: PathBuf) {
                 } else if msg == "close-blocked" {
                     closing = None;
                     discard_warned = true;
-                    window.set_title("AiWS · 草稿未保存，再次关闭将放弃未保存的修改");
+                    window.set_title("AetherIsle · 草稿未保存，再次关闭将放弃未保存的修改");
                 } else if let Some(text) = msg.strip_prefix("draft:") {
                     draft = text.to_owned();
                 } else if let Some(text) = msg.strip_prefix("position:") {
@@ -333,18 +333,18 @@ fn run(root: PathBuf) {
                     let position = serde_json::json!(reading.position);
                     let _restored =
                         view.evaluate_script(&format!("window.restoreDraft({text},{position})"));
-                    window.set_title("AiWS");
+                    window.set_title("AetherIsle");
                 }
             }
             Event::UserEvent(UiEvent::RendererExited) => {
                 if retries.allow(std::time::Instant::now()) && view.reload().is_ok() {
-                    window.set_title("AiWS · 恢复页面中…");
+                    window.set_title("AetherIsle · 恢复页面中…");
                 } else {
-                    window.set_title("AiWS · 页面恢复失败，请重新打开窗口");
+                    window.set_title("AetherIsle · 页面恢复失败，请重新打开窗口");
                 }
             }
             Event::UserEvent(UiEvent::BrowserExited) => {
-                window.set_title("AiWS · WebView2 已退出，请重新打开窗口")
+                window.set_title("AetherIsle · WebView2 已退出，请重新打开窗口")
             }
             _ => {}
         }
@@ -436,12 +436,12 @@ mod tests {
     #[test]
     #[ignore = "由 check-portable.cjs 创建空目录及本机模拟模型后运行"]
     fn desktop_attachments() {
-        let Some(path) = std::env::var_os("AIWS_DESKTOP_CHECK_DIR") else {
+        let Some(path) = std::env::var_os("AETHERISLE_DESKTOP_CHECK_DIR") else {
             panic!("缺少隔离测试目录")
         };
         let root = PathBuf::from(path);
-        assert!(std::env::var_os("AIWS_ATTACHMENT_TEST_PORT").is_some());
-        assert!(root.is_absolute() && root.join("AiWS.exe").is_file());
+        assert!(std::env::var_os("AETHERISLE_ATTACHMENT_TEST_PORT").is_some());
+        assert!(root.is_absolute() && root.join("AetherIsle.exe").is_file());
         assert!(!root.join("profiles").exists() && !root.join("webview").exists());
         assert!(!root.join("config/personal.json").exists());
         assert_eq!(
@@ -454,13 +454,13 @@ mod tests {
     #[test]
     #[ignore = "仅使用新建的隔离目录和本机测试模型"]
     fn desktop_live() {
-        let Some(path) = std::env::var_os("AIWS_DESKTOP_CHECK_DIR") else {
+        let Some(path) = std::env::var_os("AETHERISLE_DESKTOP_CHECK_DIR") else {
             panic!("缺少测试目录")
         };
         let root = PathBuf::from(path);
         assert!(
             root.is_absolute()
-                && root.join("AiWS.exe").is_file()
+                && root.join("AetherIsle.exe").is_file()
                 && !root.join("config/personal.json").exists()
         );
         assert!(!root.join("profiles").exists() && !root.join("webview").exists());
@@ -485,7 +485,7 @@ mod tests {
     #[test]
     #[ignore = "仅在同一测试目录的 desktop_live 通过后启动"]
     fn desktop_reopen() {
-        let Some(path) = std::env::var_os("AIWS_DESKTOP_CHECK_DIR") else {
+        let Some(path) = std::env::var_os("AETHERISLE_DESKTOP_CHECK_DIR") else {
             panic!("缺少测试目录")
         };
         let root = PathBuf::from(path);

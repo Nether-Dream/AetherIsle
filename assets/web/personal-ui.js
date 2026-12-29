@@ -1,5 +1,5 @@
 /*
-Project Path  ->  AiWS :: assets/web/personal-ui.js
+Project Path  ->  AetherIsle :: assets/web/personal-ui.js
 Created User  ->  ND-Astralan
 Created Time  ->  2026-12-19
 */
@@ -12,7 +12,7 @@ const personalUI = ( () => {
 	const get = async url => ( await api( url ) ).json();
 	const post = async ( url, data, signal ) => ( await api( url, {
 		method: "POST", body: JSON.stringify( data ), signal,
-		headers: modelRevision ? { "x-aiws-revision": modelRevision } : {},
+		headers: modelRevision ? { "x-aetherisle-revision": modelRevision } : {},
 	} ) ).json();
 	function node( tag, text, css ) {
 		const item = document.createElement( tag );

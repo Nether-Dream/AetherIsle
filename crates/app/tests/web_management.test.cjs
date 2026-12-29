@@ -39,7 +39,7 @@ function application( fetch, FileReader = class {} ) {
 	assert.ok( end > 0 );
 	const app = vm.runInNewContext( source.slice( 0, end ) + "\n({ state, elements, sendMessage, renderMessages, renderSessions, controls });", {
 		document, HTMLElement: window.HTMLElement, fetch, FileReader, AbortController, TextDecoder, Uint8Array, Error, JSON, Intl, Date, URL, setTimeout,
-		HermesMarkdown: createMarkdownRenderer( markdownit ), history: { replaceState() {} }, location: { hash: "" },
+		AetherIsleMarkdown: createMarkdownRenderer( markdownit ), history: { replaceState() {} }, location: { hash: "" },
 	} );
 	app.state.ready = true;
 	app.state.selected = "original";

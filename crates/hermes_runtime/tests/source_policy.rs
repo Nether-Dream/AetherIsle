@@ -178,8 +178,8 @@ fn inspect( source: &str, require_header: bool ) -> Vec< String > {
 	if require_header {
 		let lines: Vec< &str > = source.lines().take( 3 ).collect();
 		// 新文件采用 ND-Astralan 署名，保留迁移源码原有的项目名与署名。
-		let prefixes = if matches!( lines.first(), Some( line ) if line.starts_with( "//! ::  Project Path  ->  AiWS :: " ) ) {
-			[ "//! ::  Project Path  ->  AiWS :: crates/", "//! ::  Created User  ->  ND-Astralan", "//! ::  Created Time  ->  " ]
+		let prefixes = if matches!( lines.first(), Some( line ) if line.starts_with( "//! ::  Project Path  ->  AetherIsle :: " ) ) {
+			[ "//! ::  Project Path  ->  AetherIsle :: crates/", "//! ::  Created User  ->  ND-Astralan", "//! ::  Created Time  ->  " ]
 		} else {
 			[ "//! ::  Project Path  ->  HermesAgent :: ", "//! ::  Created User  ->  Studio :: ", "//! ::  Created Time  ->  " ]
 		};

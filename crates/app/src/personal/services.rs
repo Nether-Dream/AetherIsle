@@ -1,4 +1,4 @@
-//! ::  Project Path  ->  AiWS :: crates/app/src/personal/services.rs
+//! ::  Project Path  ->  AetherIsle :: crates/app/src/personal/services.rs
 //! ::  Created User  ->  ND-Astralan
 //! ::  Created Time  ->  2026-12-18
 //! 连接和模型目录跟随便携档案。手填密钥只在当前进程有效，永远不序列化。

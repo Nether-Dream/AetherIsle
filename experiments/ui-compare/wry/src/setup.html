@@ -1,18 +1,18 @@
 <!doctype html>
 <!-- ND-Astralan · 仅显示档案服务的启动状态，模型服务与启动无关。 -->
-<html lang="zh-CN"><meta charset="utf-8"><title>AiWS</title>
+<html lang="zh-CN"><meta charset="utf-8"><title>AetherIsle</title>
 <style>
 body{margin:0;height:100vh;display:grid;place-content:center;text-align:center;background:#11182b;color:#dce7ff;font:15px "Microsoft YaHei UI",sans-serif}
 strong{font:36px Georgia;color:#b5cbff}
 p{max-width:30em;line-height:1.8;margin:20px}
 button{color:#121b30;border:none;background:#aac4ff;font:inherit;padding:9px 18px;border-radius:9px;cursor:pointer}
 </style>
-<main id="setup"><strong>✦ AiWS</strong><p id="status">正在打开个人档案…</p><button hidden id="retry">重试</button></main>
+<main id="setup"><strong>✦ AetherIsle</strong><p id="status">正在打开个人档案…</p><button hidden id="retry">重试</button></main>
 <script>
 const retry=document.getElementById('retry');
 function showSetup(failed){
  retry.hidden=!failed;
- document.getElementById('status').textContent=failed?'无法打开档案。请确认 AiWS.exe 在同一目录，检查配置文件，或关闭占用档案的其他窗口。':'正在打开个人档案…';
+ document.getElementById('status').textContent=failed?'无法打开档案。请确认 AetherIsle.exe 在同一目录，检查配置文件，或关闭占用档案的其他窗口。':'正在打开个人档案…';
 }
 retry.onclick=()=>window.ipc.postMessage('open');
 window.ipc.postMessage('setup');

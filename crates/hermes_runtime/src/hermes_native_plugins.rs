@@ -1,4 +1,4 @@
-//! ::  Project Path  ->  AiWS :: crates/hermes_runtime/src/hermes_native_plugins.rs
+//! ::  Project Path  ->  AetherIsle :: crates/hermes_runtime/src/hermes_native_plugins.rs
 //! ::  Created User  ->  ND-Astralan
 //! ::  Created Time  ->  2026-12-14
 

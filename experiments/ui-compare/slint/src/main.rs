@@ -381,7 +381,7 @@ mod tests {
             panic!("创建组件失败");
         };
         let root = std::env::temp_dir().join(format!(
-            "aiws-ui-test-{}-{}",
+            "aetherisle-ui-test-{}-{}",
             std::process::id(),
             match std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH) {
                 Ok(t) => t.as_nanos(),
@@ -421,15 +421,15 @@ mod tests {
         }
         assert!(!ui.get_busy());
         assert_eq!(ui.get_input().as_str(), "草稿不能丢");
-        assert!(ui.get_status().contains("aiws-chat.exe"));
+        assert!(ui.get_status().contains("aetherisle-chat.exe"));
         assert!(state.session.borrow().is_none());
     }
 
     #[test]
-    #[ignore = "需要隔离的 AIWS_CHECK_DIR 和本机单模型服务"]
+    #[ignore = "需要隔离的 AETHERISLE_CHECK_DIR 和本机单模型服务"]
     fn live_controls() {
         setup();
-        let Some(dir) = std::env::var_os("AIWS_CHECK_DIR") else {
+        let Some(dir) = std::env::var_os("AETHERISLE_CHECK_DIR") else {
             panic!("缺少测试目录");
         };
         let root = std::path::PathBuf::from(dir);

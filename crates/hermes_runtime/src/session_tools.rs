@@ -1,4 +1,4 @@
-//! ::  Project Path  ->  AiWS :: crates/hermes_runtime/src/session_tools.rs
+//! ::  Project Path  ->  AetherIsle :: crates/hermes_runtime/src/session_tools.rs
 //! ::  Created User  ->  ND-Astralan
 //! ::  Created Time  ->  2026-12-20
 //! 服务配置随档案保存。正在运行的连接仅属于主动接入它的会话，归档或退出时释放。

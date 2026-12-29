@@ -1,5 +1,5 @@
 /*
-Project Path  ->  AiWS :: crates/app/scripts/check-portable.cjs
+Project Path  ->  AetherIsle :: crates/app/scripts/check-portable.cjs
 Created User  ->  ND-Astralan
 Created Time  ->  2026-12-20
 */
@@ -13,7 +13,7 @@ const { once } = require( "node:events" );
 const { spawn, execFile, execFileSync } = require( "node:child_process" );
 const http = require( "node:http" );
 const exe = fs.realpathSync( process.argv[2] );
-const root = fs.mkdtempSync( path.join( os.tmpdir(), "aiws-check-" ) );
+const root = fs.mkdtempSync( path.join( os.tmpdir(), "aetherisle-check-" ) );
 const requests = [], methods = [];
 // 只含 word/document.xml 的最小 ZIP 样本。正文含实体转义，用来区分真实解析和直接转发。
 const docx = { type: "text", name: "项目进展.docx", data: "UEsDBBQAAAAIAAG1mF0QKkSjmgAAAK4AAAARAAAAd29yZC9kb2N1bWVudC54bWyyKbdKyU8uzU3NK1GoyM3JK7Yqt1XKKCkpsNLXL07OSM1NLNbLL0jNq8jNScsvyk0sKdbLL0rXL88vSikoyk9OLS7OzEvPzdE3MjAw089NzMxTsrMpt0rKT6kE0QUgoghElNg9mzH/2Y71z6a1P1u4+NnW7hfrpyqoJeYWWCs4Ojnb6INUgMgiMFkAJiGm6CNcaAcAAAD//wMAUEsBAhQAFAAAAAgAAbWYXRAqRKOaAAAArgAAABEAAAAAAAAAAAAAAAAAAAAAAHdvcmQvZG9jdW1lbnQueG1sUEsFBgAAAAABAAEAPwAAAMkAAAAAAA==" };
@@ -46,13 +46,13 @@ const fixture = http.createServer( async ( req, res ) => {
 let base, profile, revision;
 async function api( url, body, expected, id = profile ) {
 	const headers = { "Content-Type": "application/json" };
-	if( id ) { headers["x-aiws-profile"] = id; }
-	if( revision ) { headers["x-aiws-revision"] = revision; }
+	if( id ) { headers["x-aetherisle-profile"] = id; }
+	if( revision ) { headers["x-aetherisle-revision"] = revision; }
 	const response = await fetch( base + url, { headers, method: body ? "POST" : "GET", body: JSON.stringify( body ), signal: AbortSignal.timeout( 15000 ) } );
 	const raw = await response.text();
 	assert.ok( expected ? response.status === expected : response.ok, url + " " + response.status + " " + raw.slice( 0, 360 ) );
 	if( !response.ok ) { return; }
-	if( response.headers.has( "x-aiws-revision" ) ) { revision = response.headers.get( "x-aiws-revision" ); }
+	if( response.headers.has( "x-aetherisle-revision" ) ) { revision = response.headers.get( "x-aetherisle-revision" ); }
 	if( !raw || !response.headers.get( "content-type" )?.includes( "application/json" ) ) { return raw; }
 	const data = JSON.parse( raw );
 	if( url === "/api/status" ) { profile = data.personal.agent_id; revision = data.personal.revision; }
@@ -70,7 +70,7 @@ async function checkPresets( embedded ) {
 	const cases = rules.flatMap( group => group.models.map( model => ( {
 		provider: group.provider, model, effort: group.levels.at( -1 ),
 	} ) ) );
-	const secret = "test-only-no-network-aiws14";
+	const secret = "test-only-no-network-aetherisle15";
 	const seen = new Set();
 	const before = requests.length;
 	for( const write of [ true, false ] ) {
@@ -95,9 +95,9 @@ async function checkPresets( embedded ) {
 
 // 可选的第三个参数为 cargo test --no-run 构建的桌面测试程序。使用新目录，保留预览供人工核对。
 async function checkDesktop( binary, port ) {
-	const folder = fs.mkdtempSync( path.join( os.tmpdir(), "aiws-desktop-drop-" ) );
+	const folder = fs.mkdtempSync( path.join( os.tmpdir(), "aetherisle-desktop-drop-" ) );
 	console.log( "桌面测试目录", folder );
-	fs.copyFileSync( exe, path.join( folder, "AiWS.exe" ) );
+	fs.copyFileSync( exe, path.join( folder, "AetherIsle.exe" ) );
 	fs.mkdirSync( path.join( folder, "config" ) );
 	fs.copyFileSync( path.resolve( __dirname, "../../../测试成品/AiWS-Figma/N90-FHD.jpg" ), path.join( folder, "config/N90-FHD.jpg" ) );
 	fs.writeFileSync( path.join( folder, docx.name ), Buffer.from( docx.data, "base64" ) );
@@ -105,7 +105,7 @@ async function checkDesktop( binary, port ) {
 	const before = requests.length;
 	await require( "node:util" ).promisify( execFile )( fs.realpathSync( binary ), [ "--ignored", "--exact", "tests::desktop_attachments", "--nocapture" ], {
 		windowsHide: true, encoding: "utf8", timeout: 105000,
-		env: { ...process.env, AIWS_DESKTOP_CHECK_DIR: folder, WEBVIEW2_USER_DATA_FOLDER: path.join( folder, "webview" ), AIWS_ATTACHMENT_TEST_PORT: String( port ) },
+		env: { ...process.env, AETHERISLE_DESKTOP_CHECK_DIR: folder, WEBVIEW2_USER_DATA_FOLDER: path.join( folder, "webview" ), AETHERISLE_ATTACHMENT_TEST_PORT: String( port ) },
 	} );
 	const reopened = spawn( exe, [ "--portable", "--home", folder, "web", "--desktop-stdio", "--port", "0" ],
 		{ windowsHide: true, stdio: [ "pipe", "pipe", "inherit" ] } );
@@ -127,13 +127,14 @@ async function checkDesktop( binary, port ) {
 	assert.equal( requests.length, before + 1 );
 	assert.equal( requests.at( -1 ).reasoning_effort, "high" );
 	assert.deepEqual( requests.at( -1 ).thinking, { type: "enabled" } );
+	assert.equal( requests.at( -1 ).messages[0].content, "桌面验收的自定义提示" );
 	const files = requests.at( -1 ).messages.at( -1 ).content;
 	assert.match( files[0].text, /桌面拖入的资料/ );
 	assert.match( files[0].text, /星港文档测试 & ABC/ );
 	assert.ok( !files[0].text.includes( docx.data ) );
 	assert.equal( files.length, 2 );
 	assert.equal( files[1].image_url.url, "data:image/jpeg;base64," + fs.readFileSync( path.join( folder, "config/N90-FHD.jpg" ), "base64" ) );
-	for( const name of [ "effort", "mapping", "drop", "draft", "chat", "profiles" ] ) {
+	for( const name of [ "settings", "effort", "mapping", "drop", "draft", "chat", "profiles" ] ) {
 		const file = path.join( folder, "preview-" + name );
 		fs.writeFileSync( file + ".png", Buffer.from( fs.readFileSync( file + ".b64", "utf8" ), "base64" ) );
 	}
@@ -174,8 +175,8 @@ async function check() {
 		const manifest = JSON.parse( fs.readFileSync( path.join( __dirname, "../../../docs/examples/star-note/plugin.json" ), "utf8" ) );
 		for( const scope of [ "profile", "global" ] ) {
 			manifest.name = "note-" + scope;
-			manifest.extensions["aiws.scope"] = scope;
-			manifest.extensions["aiws.page"] = scope;
+			manifest.extensions["aetherisle.scope"] = scope;
+			manifest.extensions["aetherisle.page"] = scope;
 			await extensions( { action: "install", document: JSON.stringify( manifest ) } );
 			await extensions( { action: "plugin", name: manifest.name, enabled: true } );
 		}
@@ -282,6 +283,7 @@ async function check() {
 		assert.equal( ( await api( blank ) ).revision, null );
 		assert.equal( status.personal.saved_model, "" );
 		assert.equal( status.personal.preferences.plain, false );
+		assert.equal( status.personal.preferences.core_prompt, undefined );
 		assert.equal( status.personal.preferences.identity.agent, "" );
 		assert.equal( ( await api( "/api/sessions" ) ).sessions.length, 0 );
 		const isolated = await extensions();
@@ -343,7 +345,32 @@ async function check() {
 		await turn( copy.id );
 		assert.ok( !( "thinking" in requests.at( -1 ) ) && !( "reasoning_effort" in requests.at( -1 ) ) );
 		await checkPresets( configured.reasoning_presets );
+		// 以服务端实际收到的消息为准，避免界面看着清空了，发出的请求却还带着旧提示。
+		const defaults = "仅在本轮提供了工具时按需调用。请依据实际收到的内容回答，不虚构操作或结果。";
+		const preferences = "/api/personal/preferences";
+		const current = ( await api( "/api/status" ) ).personal;
+		assert.equal( current.default_core_prompt, defaults );
+		const update = ( core_prompt, expected ) => api( preferences, { ...current.preferences, core_prompt }, expected );
+		const systems = () => requests.at( -1 ).messages.filter( m => m.role === "system" ).map( m => m.content );
+		assert.ok( systems().some( text => text.startsWith( defaults ) ) );
+		const custom = "自选的第一行。\n请保留第二行。";
+		await update( custom );
+		await update( undefined );
+		await update( "x".repeat( 32769 ), 400 );
+		assert.equal( ( await api( "/api/status" ) ).personal.preferences.core_prompt, custom );
 		await configure( { effort: "high", reasoning } );
+		for( const name of [ "note-global", "note-profile" ] ) { await extensions( { action: "plugin", name, enabled: false } ); }
+		await turn( copy.id );
+		assert.deepEqual( systems(), [ custom ] );
+		await update( "" );
+		await turn( copy.id );
+		assert.deepEqual( systems(), [] );
+		await extensions( { action: "plugin", name: "note-global", enabled: true } );
+		await turn( copy.id );
+		assert.equal( systems().length, 1 );
+		assert.ok( systems()[0].includes( "note-global" ) && !systems()[0].includes( defaults ) && !systems()[0].includes( custom ) );
+		await extensions( { action: "plugin", name: "note-profile", enabled: true } );
+		console.log( "通过：默认提示、编辑、多行保留、旧客户端、切模型、清空、插件独立生效" );
 		console.log( "通过：推理自定义值、关闭与默认、拒绝无效档位后原配置仍有效" );
 	} finally {
 		child.stdin.end();
@@ -366,6 +393,7 @@ async function check() {
 		{ windowsHide: true, encoding: "utf8", timeout: 15000 } );
 	assert.match( requests.at( -2 ).messages.at( -1 ).content, /星港文档测试 & ABC/ );
 	assert.equal( requests.at( -2 ).reasoning_effort, "deep" );
+	assert.ok( !JSON.stringify( requests.at( -2 ).messages ).includes( "仅在本轮提供了工具" ) );
 	assert.equal( requests.at( -1 ).reasoning_effort, "deep" );
 	assert.deepEqual( methods.slice( count ), [ "server/discover", "tools/list", "tools/call" ] );
 	const packageDir = path.join( root, "source" );
@@ -379,7 +407,7 @@ async function check() {
 }
 check().catch( error => { console.error( error ); process.exitCode = 1; } ).finally( () => {
 	fixture.close();
-	if( path.dirname( root ) === path.resolve( os.tmpdir() ) && path.basename( root ).startsWith( "aiws-check-" ) ) {
+	if( path.dirname( root ) === path.resolve( os.tmpdir() ) && path.basename( root ).startsWith( "aetherisle-check-" ) ) {
 		fs.rmSync( root, { recursive: true, force: true, maxRetries: 3 } );
 	}
 } );

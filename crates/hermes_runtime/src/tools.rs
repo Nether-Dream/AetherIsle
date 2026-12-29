@@ -28,7 +28,7 @@ use hermes_store::{ FeedbackStatus, SqliteStore, ToolObservationRecord, ToolObse
 use serde::{ Deserialize, Serialize, de::DeserializeOwned };
 use serde_json::{ Value, json };
 use tokio_util::sync::CancellationToken;
-use crate::{ AiwsFeedback, AiwsMemory, LocalModels, SkillLibrary };
+use crate::{ AetherIsleFeedback, AetherIsleMemory, LocalModels, SkillLibrary };
 
 #[ derive( Clone, Default, Deserialize ) ]
 #[ serde( deny_unknown_fields ) ]
@@ -47,8 +47,8 @@ pub struct BuiltinTools {
 	workspace: PathBuf,
 	store: Arc< SqliteStore >,
 	allow_shell: bool,
-	memory: Option< Arc< AiwsMemory > >,
-	feedback: Option< Arc< AiwsFeedback > >,
+	memory: Option< Arc< AetherIsleMemory > >,
+	feedback: Option< Arc< AetherIsleFeedback > >,
 	local_models: Option< Arc< LocalModels > >,
 	extended: Option< extended::ExtendedTools >,
 	skills: Option< Arc< SkillLibrary > >,
@@ -80,8 +80,8 @@ impl BuiltinTools {
 	pub async fn current_browser_origin( &self, session: SessionId, cancel: &CancellationToken ) -> Result< String, AgentError > { match &self.browser { Some( browser ) => browser.current_origin( session, cancel ).await, None => Err( AgentError::Tool( "未配置浏览器CDP".into() ) ) } }
 	pub async fn evaluate_browser_secret( &self, session: SessionId, expected_origin: &str, expression: &str, cancel: &CancellationToken ) -> Result< Value, AgentError > { match &self.browser { Some( browser ) => browser.evaluate_secret( session, expected_origin, expression, cancel ).await, None => Err( AgentError::Tool( "未配置浏览器CDP".into() ) ) } }
 
-	pub fn with_memory( mut self, memory: Arc< AiwsMemory > ) -> Self { self.memory = Some( memory ); self }
-	pub fn with_feedback( mut self, feedback: Arc< AiwsFeedback > ) -> Self { self.feedback = Some( feedback ); self }
+	pub fn with_memory( mut self, memory: Arc< AetherIsleMemory > ) -> Self { self.memory = Some( memory ); self }
+	pub fn with_feedback( mut self, feedback: Arc< AetherIsleFeedback > ) -> Self { self.feedback = Some( feedback ); self }
 	pub fn with_local_models( mut self, models: Arc< LocalModels > ) -> Self { self.local_models = Some( models ); self }
 	pub fn with_extended( mut self, tools: extended::ExtendedTools ) -> Self { self.extended = Some( tools ); self }
 	pub fn with_skills( mut self, skills: Arc< SkillLibrary > ) -> Self { self.skills = Some( skills ); self }
@@ -108,7 +108,7 @@ impl BuiltinTools {
 		if call.name.starts_with( "browser_" ) && let Some( browser ) = &self.browser { return browser.execute( session, call, cancel ).await; }
 		if call.name == "computer_use" && let Some( computer ) = &self.computer { return computer.execute( session, &call.arguments, cancel ).await; }
 		if let Some( media ) = &self.media && media.specifications().iter().any( |tool| tool.name == call.name ) { return media.execute( call, cancel ).await; }
-		if call.name == "memory_aiws_manage" { return AiwsMemory::execute_fact( &self.store, call, cancel ).await; }
+		if call.name == "memory_aiws_manage" { return AetherIsleMemory::execute_fact( &self.store, call, cancel ).await; }
 		if matches!( call.name.as_str(), "skills_list" | "skill_view" ) && let Some( skills ) = &self.skills { return skills.execute( call, cancel ).await; }
 		if let Some( extended ) = &self.extended && extended.specifications().iter().any( |tool| tool.name == call.name ) { return extended.execute( call, cancel ).await; }
 		if call.name.starts_with( "feedback_aiws_" ) && let Some( feedback ) = &self.feedback { return feedback.execute( call, cancel ).await; }
@@ -209,11 +209,11 @@ impl ToolExecutor for BuiltinTools {
 		if self.browser.is_some() { tools.extend( browser::BrowserTools::specifications() ); }
 		if self.computer.is_some() { tools.push( computer::ComputerTools::specification() ); }
 		if let Some( media ) = &self.media { tools.extend( media.specifications() ); }
-		tools.extend( AiwsMemory::fact_specifications() );
-		if self.memory.is_some() { tools.extend( AiwsMemory::specifications() ); }
+		tools.extend( AetherIsleMemory::fact_specifications() );
+		if self.memory.is_some() { tools.extend( AetherIsleMemory::specifications() ); }
 		if self.feedback.is_some() {
 			tools.retain( |tool| !tool.name.starts_with( "feedback_aiws_" ) );
-			tools.extend( AiwsFeedback::specifications() );
+			tools.extend( AetherIsleFeedback::specifications() );
 		}
 		if self.local_models.is_some() { tools.extend( LocalModels::specifications() ); }
 		if let Some( extended ) = &self.extended { tools.extend( extended.specifications() ); }

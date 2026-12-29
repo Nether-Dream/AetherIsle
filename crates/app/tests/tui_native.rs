@@ -89,7 +89,7 @@ fn native_conpty_cli_configures_hidden_key_reloads_and_cancels_without_history_l
 
 #[ test ]
 fn native_conpty_tui_handles_unicode_dialogs_model_switch_resize_and_clean_exit() {
-	let mut terminal = Terminal::start(); terminal.until( |text| text.contains( "HermesAgent" ) && text.contains( "准备就绪" ) );
+	let mut terminal = Terminal::start(); terminal.until( |text| text.contains( "AetherIsle" ) && text.contains( "准备就绪" ) );
 	terminal.send( "\x1bOQ" ); terminal.until( |text| text.contains( "新建会话" ) );
 	terminal.send( "\x1b[200~中文终端验收\x1b[201~\r" ); terminal.until( |text| text.contains( "中文终端验收" ) );
 	terminal.send( "/model tui-switched\r" ); terminal.until( |text| text.contains( "操作结果" ) && text.contains( "restart_required" ) );

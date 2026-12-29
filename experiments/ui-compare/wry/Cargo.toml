@@ -1,5 +1,5 @@
 [package]
-name = "aiws-wry"
+name = "aetherisle-wry"
 version = "0.1.0"
 edition = "2024"
 publish = false
@@ -19,5 +19,5 @@ webview2-com = "0.38"
 windows-core = "0.61"
 
 [[bin]]
-name = "aiws-desktop"
+name = "aetherisle-desktop"
 path = "src/desktop.rs"

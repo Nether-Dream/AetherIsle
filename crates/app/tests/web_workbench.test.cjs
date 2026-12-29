@@ -141,7 +141,7 @@ test( "switching model submits only the model and not unrelated settings", async
 		if( url === "/api/settings" ) { return { settings: { model: "old-model", base_url: "http://localhost/v1", api_key_env: "TEST_KEY" } }; }
 		throw new Error( url );
 	} );
-	let refreshed = 0; instance.document.addEventListener( "hermes-model-changed", () => refreshed++ );
+	let refreshed = 0; instance.document.addEventListener( "aetherisle-model-changed", () => refreshed++ );
 	instance.tab( "settings" ); await until( () => instance.button( "立即切换模型" ) );
 	instance.document.querySelector( ".workbench-body input" ).value = "new-model";
 	instance.button( "立即切换模型" ).click(); await until( () => refreshed === 1 );

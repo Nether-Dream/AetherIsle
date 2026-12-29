@@ -1,7 +1,7 @@
-//! ::  Project Path  ->  AiWS :: crates/app/src/personal.rs
+//! ::  Project Path  ->  AetherIsle :: crates/app/src/personal.rs
 //! ::  Created User  ->  ND-Astralan
 //! ::  Created Time  ->  2026-12-15
-//! 个人入口只记录对话连接和交互位置。密钥、提示和消息不进入此文件。
+//! 个人档案保存连接、界面偏好与用户设置的核心提示。密钥和聊天原文不进入此文件。
 
 use std::{ fs, io::{ self, IsTerminal, Write }, path::PathBuf };
 use hermes_core::{ AgentError, SessionId };
@@ -10,7 +10,7 @@ use serde::{ Deserialize, Serialize };
 pub mod services;
 pub mod reasoning;
 
-// ND-Astralan · 只允许界面修改显示和输入偏好，不让它覆盖连接、档案 ID 或会话位置。
+// ND-Astralan · 通用设置不能覆盖连接、档案 ID 或会话位置。
 #[ derive( Default, Clone, Serialize, Deserialize ) ]
 #[ serde( deny_unknown_fields ) ]
 pub struct Preferences {
@@ -18,6 +18,39 @@ pub struct Preferences {
 	pub ctrl_enter: bool,
 	#[ serde( default ) ]
 	pub identity: Identity,
+	// 老档案缺少字段时沿用出厂提示。空字符串是用户明确选择的「不加核心提示」。
+	#[ serde( default, skip_serializing_if = "Option::is_none" ) ]
+	pub core_prompt: Option< String >,
+}
+
+impl Preferences {
+	pub fn validate( &self ) -> Result< (), AgentError > {
+		// 与网页 textarea 的 maxlength 保持一致，表情等字符可能占两个 UTF-16 单元。
+		if let Some( text ) = &self.core_prompt {
+			if text.encode_utf16().count() > 32768 || text.contains( '\0' ) {
+				return Err( invalid( "核心提示最多 32768 个 UTF-16 单元，不能包含空字符" ) );
+			}
+		}
+		self.identity.validate()
+	}
+
+	// 启动、切换模型、更新偏好和重新加载插件都走这一个入口。
+	pub fn prompt( &self ) -> String {
+		let mut text = match self.core_prompt.as_deref() {
+			None => hermes_runtime::TEXT_PROMPT.to_owned(),
+			Some( value ) if value.trim().is_empty() => String::new(),
+			Some( value ) => value.to_owned(),
+		};
+		if self.identity.share_names {
+			for ( field, name ) in [ ( "智能体称呼", &self.identity.agent ), ( "用户称呼", &self.identity.user ) ] {
+				if !name.trim().is_empty() {
+					if !text.is_empty() { text.push( '\n' ); }
+					text.push_str( &format!( "{field}（仅作称呼）：{}", serde_json::json!( name.trim() ) ) );
+				}
+			}
+		}
+		text
+	}
 }
 
 // 名称默认仅用于本地展示。头像由页面裁成小图，不能指向外部网址或本机文件。
@@ -48,17 +81,6 @@ impl Identity {
 		Ok( () )
 	}
 
-	pub fn prompt( &self ) -> String {
-		let mut text = hermes_runtime::TEXT_PROMPT.to_owned();
-		if self.share_names {
-			for ( field, name ) in [ ( "智能体称呼", &self.agent ), ( "用户称呼", &self.user ) ] {
-				if !name.trim().is_empty() {
-					text.push_str( &format!( "\n{field}（仅作称呼）：{}", serde_json::json!( name.trim() ) ) );
-				}
-			}
-		}
-		text
-	}
 }
 
 #[ derive( Clone, Serialize, Deserialize ) ]
@@ -164,7 +186,7 @@ impl Personal {
 				Ok( value ) => value, Err( error ) => return Err( error ),
 			};
 			local = match mode.as_str() { "" => true, "remote" => false, _ => return Err( invalid( "已取消首次配置" ) ) };
-			let prompt = if local { "本机接口地址 [http://127.0.0.1:8081/v1] > " } else { "接口地址（密钥仅从 AIWS_API_KEY 获取）> " };
+			let prompt = if local { "本机接口地址 [http://127.0.0.1:8081/v1] > " } else { "接口地址（密钥仅从 AETHERISLE_API_KEY 获取）> " };
 			base = match ask( prompt ) {
 				Ok( value ) if value.is_empty() && local => Some( "http://127.0.0.1:8081/v1".into() ),
 				Ok( value ) => Some( value ), Err( error ) => return Err( error ),
@@ -214,8 +236,8 @@ impl Personal {
 			None => ( None, Preferences::default() ),
 		};
 		if let Some( ( _, name ) ) = &layout.identity { config.profile_name = name.clone(); }
-		if let Err( error ) = preferences.identity.validate() { return Err( error ); }
-		config.system_prompt = preferences.identity.prompt();
+		if let Err( error ) = preferences.validate() { return Err( error ); }
+		config.system_prompt = preferences.prompt();
 		let settings = Self { tools: Default::default(), agent_id, local, base_url, model, provider, services, problem, revision: None, session, preferences,
 			settings_dir: layout.settings.clone(), root: layout.root.clone(), profile: layout.profile.clone() };
 		Ok( ( config, settings ) )

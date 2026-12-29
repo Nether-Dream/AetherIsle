@@ -1,5 +1,5 @@
 /*
-Project Path  ->  AiWS :: assets/web/model-picker.js
+Project Path  ->  AetherIsle :: assets/web/model-picker.js
 Created User  ->  ND-Astralan
 Created Time  ->  2026-12-18
 */

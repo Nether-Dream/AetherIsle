@@ -6,9 +6,9 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use hermes_core::{ AgentError, Message, SessionEndReason, SessionId, SessionLifecycle };
 use hermes_store::SqliteStore;
-use crate::AiwsMemory;
+use crate::AetherIsleMemory;
 
-pub(crate) struct RuntimeLifecycle { pub memory: Arc< AiwsMemory >, pub store: Arc< SqliteStore > }
+pub(crate) struct RuntimeLifecycle { pub memory: Arc< AetherIsleMemory >, pub store: Arc< SqliteStore > }
 
 #[ async_trait ]
 impl SessionLifecycle for RuntimeLifecycle {

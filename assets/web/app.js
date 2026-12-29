@@ -12,7 +12,8 @@ let modelRevision = null;
 let currentProfileId = null;
 let drafts = null;
 let desktop = false;
-let assistantName = personal ? "" : "Hermes";
+// 不给智能体预设名字。切换档案或保存本地称呼时，由 personal-ui.js 同步更新。
+let assistantName = "";
 const byId = ( id ) => document.getElementById( id );
 const elements = {
 	list: byId( "session-list" ), count: byId( "session-count" ), search: byId( "search-sessions" ), title: byId( "session-title" ),
@@ -62,7 +63,7 @@ function controls() {
 }
 
 async function api( path, options = {} ) {
-	const response = await fetch( path, { ...options, headers: { "Content-Type": "application/json", ...( currentProfileId ? { "x-aiws-profile": currentProfileId } : {} ), ...options.headers }, credentials: "same-origin" } );
+	const response = await fetch( path, { ...options, headers: { "Content-Type": "application/json", ...( currentProfileId ? { "x-aetherisle-profile": currentProfileId } : {} ), ...options.headers }, credentials: "same-origin" } );
 	if( !response.ok ) {
 		let message = "请求失败（" + response.status + "）";
 		const contentType = response.headers.get( "content-type" ) || "";
@@ -100,7 +101,7 @@ function message( role, text, attachments = [], index = null ) {
 	article.append( heading, body );
 	elements.messages.append( article );
 	if( role === "assistant" ) {
-		const view = HermesMarkdown.createView( body, text, scrollToEnd );
+		const view = AetherIsleMarkdown.createView( body, text, scrollToEnd );
 		assistantViews.add( view );
 		return view;
 	}
@@ -447,7 +448,7 @@ async function sendMessage( event, queued = null ) {
 		controls();
 		scrollToEnd();
 		const endpoint = queued ? "/queue/" + encodeURIComponent( queued.id ) + "/run" : "/turns";
-		const response = await api( "/api/sessions/" + encodeURIComponent( selected ) + endpoint, { method: "POST", headers: personal && modelRevision ? { "x-aiws-revision": modelRevision } : {}, body: JSON.stringify( queued ? {} : { ...input, revision: personal ? modelRevision : undefined } ), signal: controller.signal } );
+		const response = await api( "/api/sessions/" + encodeURIComponent( selected ) + endpoint, { method: "POST", headers: personal && modelRevision ? { "x-aetherisle-revision": modelRevision } : {}, body: JSON.stringify( queued ? {} : { ...input, revision: personal ? modelRevision : undefined } ), signal: controller.signal } );
 		function accepted() {
 			submitting = false;
 			if( !queued ) { clearAccepted( text, attachments ); } else { controls(); }
@@ -574,7 +575,7 @@ async function queueMessage( mode ) {
 	try {
 		const input = drafts ? await drafts.submit() : { text, attachments };
 		const response = await api( "/api/sessions/" + encodeURIComponent( session ) + "/queue", {
-			method: "POST", headers: personal && modelRevision ? { "x-aiws-revision": modelRevision } : {},
+			method: "POST", headers: personal && modelRevision ? { "x-aetherisle-revision": modelRevision } : {},
 			body: JSON.stringify( { ...input, mode } ),
 		} );
 		const entry = await response.json();
@@ -710,7 +711,7 @@ async function exportChat( id, format, redact ) {
 	const url = URL.createObjectURL( await response.blob() );
 	const link = document.createElement( "a" );
 	link.href = url;
-	link.download = ( personal ? "aiws-" : "hermes-" ) + id + "." + format;
+	link.download = "AetherIsle-" + id + "." + format;
 	link.click();
 	setTimeout( () => URL.revokeObjectURL( url ), 1000 );
 }
@@ -870,12 +871,12 @@ async function refreshUsage() {
 }
 
 function personalPage() {
-	document.title = "AiWS · 个人智能体";
+	document.title = "AetherIsle · 个人智能体";
 	const find = selector => document.querySelector( selector );
-	find( ".brand" ).setAttribute( "aria-label", "AiWS · 新会话" );
+	find( ".brand" ).setAttribute( "aria-label", "AetherIsle · 新会话" );
 	find( ".brand" ).onclick = event => { event.preventDefault(); elements.newButton.click(); };
 	find( ".brand-mark" ).textContent = "✦";
-	find( ".brand > :last-child" ).textContent = "AiWS";
+	find( ".brand > :last-child" ).textContent = "AetherIsle";
 	find( ".star-orbit" ).removeAttribute( "hidden" );
 	find( ".welcome-emblem" ).hidden = true;
 	find( ".eyebrow" ).hidden = true;
@@ -1008,6 +1009,15 @@ function connectionSettings( status ) {
 	};
 	const settings = byId( "personal-settings" );
 	settings.hidden = false;
+	const corePrompt = byId( "core-prompt" );
+	const resetCore = byId( "reset-core-prompt" );
+	const clearCore = byId( "clear-core-prompt" );
+	// 默认文案由运行时提供。用户主动清空的 "" 不应回退到默认值。
+	const defaultCore = info.default_core_prompt ?? "";
+	const dirtyCore = () => { byId( "preferences-result" ).textContent = "核心提示有改动，保存后生效"; };
+	corePrompt.oninput = dirtyCore;
+	resetCore.onclick = () => { corePrompt.value = defaultCore; dirtyCore(); corePrompt.focus(); };
+	clearCore.onclick = () => { corePrompt.value = ""; dirtyCore(); corePrompt.focus(); };
 	settings.onclick = byId( "nav-preferences" ).onclick = () => {
 		if( !management.show( "preferences" ) ) { return; }
 		personalUI.editIdentity();
@@ -1015,19 +1025,20 @@ function connectionSettings( status ) {
 		byId( "ctrl-enter" ).checked = ctrlEnter;
 		if( !probe.disabled ) { result.textContent = ""; }
 		byId( "preferences-result" ).textContent = "";
-		byId( "identity-settings" ).open = true;
+		corePrompt.value = info.preferences.core_prompt ?? defaultCore;
+		byId( "identity-settings" ).open = false;
 	};
 	byId( "preferences-form" ).onsubmit = async ( event ) => {
 		event.preventDefault();
-		const next = { plain: !byId( "sky" ).checked, ctrl_enter: byId( "ctrl-enter" ).checked, identity: personalUI.readIdentity() };
-		byId( "save-preferences" ).disabled = true;
+		const next = { plain: !byId( "sky" ).checked, ctrl_enter: byId( "ctrl-enter" ).checked, identity: personalUI.readIdentity(), core_prompt: corePrompt.value };
+		corePrompt.disabled = resetCore.disabled = clearCore.disabled = byId( "save-preferences" ).disabled = true;
 		try {
-			const response = await api( "/api/personal/preferences", { method: "POST", headers: modelRevision ? { "x-aiws-revision": modelRevision } : {}, body: JSON.stringify( next ) } );
-			info.revision = modelRevision = response.headers.get( "x-aiws-revision" ) || null;
+			const response = await api( "/api/personal/preferences", { method: "POST", headers: modelRevision ? { "x-aetherisle-revision": modelRevision } : {}, body: JSON.stringify( next ) } );
+			info.revision = modelRevision = response.headers.get( "x-aetherisle-revision" ) || null;
 			apply( next );
 			byId( "preferences-result" ).textContent = "已保存到当前档案";
 		} catch( error ) { byId( "preferences-result" ).textContent = error.message; }
-		finally { byId( "save-preferences" ).disabled = false; }
+		finally { corePrompt.disabled = resetCore.disabled = clearCore.disabled = byId( "save-preferences" ).disabled = false; }
 	};
 }
 
@@ -1106,7 +1117,7 @@ async function start() {
 		showError( error );
 	}
 }
-document.addEventListener( "hermes-model-changed", async () => {
+document.addEventListener( "aetherisle-model-changed", async () => {
 	try { const response = await api( "/api/status" ); const status = await response.json(); byId( "model-name" ).textContent = status.model; } catch( error ) { showError( error ); }
 } );
 start();

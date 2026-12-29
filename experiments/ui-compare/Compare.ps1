@@ -18,7 +18,7 @@ function Get-UiProcesses([int]$RootId) {
 
 function Measure-UiPrototype([string]$Variant, [int]$Round) {
     $report = Join-Path $folder "run-$Round-$Variant.txt"
-    $exe = Join-Path $PSScriptRoot "aiws-$Variant.exe"
+    $exe = Join-Path $PSScriptRoot "aetherisle-$Variant.exe"
     $samples = [Collections.Generic.List[object]]::new()
     $clock = [Diagnostics.Stopwatch]::StartNew()
     # 观察滚动和闪烁需要让被测窗口正常显示；程序自行结束，脚本不终止进程。

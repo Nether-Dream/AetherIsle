@@ -9,9 +9,9 @@ use serde::{ Deserialize, Serialize, de::DeserializeOwned };
 use serde_json::{ Value, json };
 use tokio_util::sync::CancellationToken;
 
-pub struct AiwsFeedback { home: PathBuf, store: Arc< SqliteStore >, hinted: tokio::sync::Mutex< BTreeSet< String > > }
+pub struct AetherIsleFeedback { home: PathBuf, store: Arc< SqliteStore >, hinted: tokio::sync::Mutex< BTreeSet< String > > }
 
-impl AiwsFeedback {
+impl AetherIsleFeedback {
 	pub fn new( home: PathBuf, store: Arc< SqliteStore > ) -> Self { Self { home, store, hinted: tokio::sync::Mutex::new( BTreeSet::new() ) } }
 
 	pub async fn feedback_hints( &self, session: SessionId ) -> Result< Option< String >, AgentError > {
@@ -37,7 +37,7 @@ impl AiwsFeedback {
 			spec( "feedback_aiws_note", "快速记录反馈；默认 unknown/未归类，不自动推断原因。", json!( { "text": { "type": "string" }, "kind": { "type": "string" }, "side": side, "evidence": { "type": "string" } } ), &[ "text" ] ),
 			spec( "feedback_aiws_list", "查看反馈，默认类别聚合；detail=true 返回明细。统计与观察窗口只陈述已记录信息，不自动判定问题解决。", json!( { "side": side, "kind": { "type": "string" }, "status": status, "detail": { "type": "boolean" }, "limit": { "type": "integer", "minimum": 1, "maximum": 500 }, "window_days": { "type": "integer", "minimum": 0, "maximum": 3650 } } ), &[] ),
 			spec( "feedback_aiws_close", "显式关闭反馈。必须先 fixed 再 verified，fix 记录处置；verified 后仍有默认七天观察窗口。", json!( { "entry_id": { "type": "string" }, "status": { "type": "string", "enum": [ "fixed", "verified" ] }, "fix": { "type": "string" } } ), &[ "entry_id" ] ),
-			spec( "feedback_aiws_export", "把反馈导出为 Markdown，目录固定为数据目录的 feedback；仅接受 .md 文件名，默认 AiWS反馈账.md。", json!( { "filename": { "type": "string" } } ), &[] ),
+			spec( "feedback_aiws_export", "把反馈导出为 Markdown，目录固定为数据目录的 feedback；仅接受 .md 文件名，默认 AetherIsle反馈账.md。", json!( { "filename": { "type": "string" } } ), &[] ),
 			spec( "feedback_aiws_observations", "查看实际工具执行计数及异常/慢调用明细；默认只保留失败、取消或超过30秒的调用，所有调用均计数，不自动归因。", json!( { "tool": { "type": "string" }, "status": { "type": "string", "enum": [ "ok", "error", "cancelled" ] }, "session_id": { "type": "string" }, "summary": { "type": "boolean" }, "limit": { "type": "integer", "minimum": 1, "maximum": 500 } } ), &[] ),
 			spec( "feedback_aiws_occurrences", "查看反馈复发的独立时间记录，支持 entry_id 或 kind 筛选，不据次数自动判定原因。", json!( { "entry_id": { "type": "string" }, "kind": { "type": "string" }, "limit": { "type": "integer", "minimum": 1, "maximum": 500 } } ), &[] ),
 		]
@@ -75,7 +75,7 @@ impl AiwsFeedback {
 			},
 			"feedback_aiws_export" => {
 				let args = match arguments::< ExportArgs >( &call.arguments ) { Ok( args ) => args, Err( error ) => return Err( error ) };
-				let filename = match args.filename { Some( filename ) => filename, None => "AiWS反馈账.md".into() };
+				let filename = match args.filename { Some( filename ) => filename, None => "AetherIsle反馈账.md".into() };
 				self.export( &filename, cancel ).await
 			},
 			"feedback_aiws_observations" => {

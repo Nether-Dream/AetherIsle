@@ -34,7 +34,7 @@ function application( fetch ) {
 	assert.ok( end > 0 );
 	const app = vm.runInNewContext( source.slice( 0, end ) + "\n({ state, elements, sendMessage, selectSession, controls });", {
 		document, HTMLElement: window.HTMLElement, fetch, AbortController, TextDecoder, Uint8Array, Error, JSON, Intl, Date,
-		HermesMarkdown: createMarkdownRenderer( markdownit ), history: { replaceState() {} }, location: { hash: "" },
+		AetherIsleMarkdown: createMarkdownRenderer( markdownit ), history: { replaceState() {} }, location: { hash: "" },
 	} );
 	app.state.ready = true;
 	app.state.selected = "original";

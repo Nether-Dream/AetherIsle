@@ -1,4 +1,4 @@
-//! ::  Project Path  ->  AiWS :: crates/app/tests/scripts_cli.rs
+//! ::  Project Path  ->  AetherIsle :: crates/app/tests/scripts_cli.rs
 //! ::  Created User  ->  ND-Astralan
 //! ::  Created Time  ->  2026-12-15
 
@@ -8,7 +8,7 @@ struct Home( PathBuf );
 
 impl Home {
 	fn new() -> Self {
-		let path = std::env::temp_dir().join( format!( "aiws-script-test-{}", uuid::Uuid::new_v4() ) );
+		let path = std::env::temp_dir().join( format!( "aetherisle-script-test-{}", uuid::Uuid::new_v4() ) );
 		if let Err( error ) = fs::create_dir( &path ) { panic!( "{error}" ); }
 		Self( path )
 	}
@@ -22,7 +22,7 @@ impl Home {
 		let Some( interpreter ) = std::env::split_paths( &path ).map( |dir| dir.join( binary ) ).find( |file| file.is_absolute() && file.is_file() ) else { panic!( "脚本集成测试需要 Python 3" ); };
 		let args = "['-I','-B']";
 		let entry = "main.py";
-		let body = "import os, time\nassert 'AIWS_TEST_SECRET' not in os.environ\nif os.environ['AIWS_EVENT'] == 'slow': time.sleep(10)\nprint(os.environ['AIWS_EVENT'])\nprint(os.environ['AIWS_DATA'])\n";
+		let body = "import os, time\nassert 'AETHERISLE_TEST_SECRET' not in os.environ\nif os.environ['AETHERISLE_EVENT'] == 'slow': time.sleep(10)\nprint(os.environ['AETHERISLE_EVENT'])\nprint(os.environ['AETHERISLE_DATA'])\n";
 		let manifest = format!( "enabled={enabled}\ninterpreter='{}'\ninterpreter_args={args}\nentry='{entry}'\nevents=['demo','slow']\ntimeout_seconds=3\n", interpreter.display() );
 		if let Err( error ) = fs::write( dir.join( entry ), body ) { panic!( "{error}" ); }
 		if let Err( error ) = fs::write( dir.join( "script.toml" ), manifest ) { panic!( "{error}" ); }
@@ -30,7 +30,7 @@ impl Home {
 
 	fn call( &self, args: &[ &str ] ) -> Output {
 		match Command::new( env!( "CARGO_BIN_EXE_app" ) ).arg( "--home" ).arg( &self.0 ).arg( "scripts" )
-			.args( args ).env( "AIWS_TEST_SECRET", "not-for-scripts" ).env_remove( "HERMES_PROFILE" ).output() {
+			.args( args ).env( "AETHERISLE_TEST_SECRET", "not-for-scripts" ).env_remove( "HERMES_PROFILE" ).output() {
 			Ok( output ) => output, Err( error ) => panic!( "{error}" ),
 		}
 	}
@@ -38,7 +38,7 @@ impl Home {
 
 impl Drop for Home {
 	fn drop( &mut self ) {
-		if self.0.parent() == Some( std::env::temp_dir().as_path() ) && self.0.file_name().is_some_and( |name| name.to_string_lossy().starts_with( "aiws-script-test-" ) ) {
+		if self.0.parent() == Some( std::env::temp_dir().as_path() ) && self.0.file_name().is_some_and( |name| name.to_string_lossy().starts_with( "aetherisle-script-test-" ) ) {
 			if let Err( error ) = fs::remove_dir_all( &self.0 ) { eprintln!( "{error}" ); }
 		}
 	}

@@ -125,7 +125,7 @@ async fn pinned_client( url: &Url, allow_private: bool ) -> Result< reqwest::Cli
 	let host = host.trim_matches( [ '[', ']' ] );
 	let addresses: Vec< SocketAddr > = match tokio::net::lookup_host( ( host, port ) ).await { Ok( addresses ) => addresses.collect(), Err( _ ) => return Err( AgentError::Tool( "网页主机解析失败".into() ) ) };
 	if addresses.is_empty() || ( !allow_private && addresses.iter().any( |address| !public_ip( address.ip() ) ) ) { return Err( AgentError::Tool( "网页目标不是公开网络地址；本机、私网与保留地址不允许访问".into() ) ); }
-	match reqwest::Client::builder().no_proxy().redirect( reqwest::redirect::Policy::none() ).connect_timeout( Duration::from_secs( 10 ) ).timeout( Duration::from_secs( 30 ) ).resolve_to_addrs( host, &addresses ).user_agent( "HermesAgent-Rust/0.1 static-reader" ).build() { Ok( client ) => Ok( client ), Err( _ ) => Err( AgentError::Tool( "创建网页客户端失败".into() ) ) }
+	match reqwest::Client::builder().no_proxy().redirect( reqwest::redirect::Policy::none() ).connect_timeout( Duration::from_secs( 10 ) ).timeout( Duration::from_secs( 30 ) ).resolve_to_addrs( host, &addresses ).user_agent( "AetherIsle/0.1 static-reader" ).build() { Ok( client ) => Ok( client ), Err( _ ) => Err( AgentError::Tool( "创建网页客户端失败".into() ) ) }
 }
 
 async fn fetch( url: Url, allow_private: bool, secret_header: Option< ( &str, &str ) >, redirects: bool, cancel: &CancellationToken ) -> Result< Response, AgentError > {

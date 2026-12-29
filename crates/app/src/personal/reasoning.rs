@@ -1,4 +1,4 @@
-//! ::  Project Path  ->  AiWS :: crates/app/src/personal/reasoning.rs
+//! ::  Project Path  ->  AetherIsle :: crates/app/src/personal/reasoning.rs
 //! ::  Created User  ->  ND-Astralan
 //! ::  Created Time  ->  2026-12-28
 //! 预设、是否显示调节入口、当前选择是三件事。选择默认只清空当前选择。

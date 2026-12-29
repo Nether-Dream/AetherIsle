@@ -1,4 +1,4 @@
-//! ::  Project Path  ->  AiWS :: crates/hermes_runtime/src/mcp.rs
+//! ::  Project Path  ->  AetherIsle :: crates/hermes_runtime/src/mcp.rs
 //! ::  Created User  ->  ND-Astralan
 //! ::  Created Time  ->  2026-12-13
 
@@ -222,7 +222,7 @@ async fn discover_stdio_tools(server: &McpServerConfig) -> Result<(Vec<Value>, M
 	if !modern {
 		session.mode = McpProtocolMode::Legacy;
 		session.next_id = 1;
-		let response = match rpc(&mut session, 1, "initialize", json!({"protocolVersion":MCP_LEGACY_VERSION,"capabilities":{},"clientInfo":{"name":"HermesAgent","version":env!("CARGO_PKG_VERSION")}}), &CancellationToken::new()).await { Ok(response) => response, Err(error) => return Err(error) };
+		let response = match rpc(&mut session, 1, "initialize", json!({"protocolVersion":MCP_LEGACY_VERSION,"capabilities":{},"clientInfo":{"name":"AetherIsle","version":env!("CARGO_PKG_VERSION")}}), &CancellationToken::new()).await { Ok(response) => response, Err(error) => return Err(error) };
 		session.next_id = 2;
 		if response.get("error").is_some() || response.pointer("/result/protocolVersion").and_then(Value::as_str) != Some(MCP_LEGACY_VERSION) { return Err(AgentError::Tool(format!("MCP 初始化协商失败：{}", server.name))); }
 		if let Err(error) = send_notification(&mut session, "notifications/initialized").await { return Err(error); }
@@ -248,14 +248,14 @@ async fn discover_http_tools(server: &McpServerConfig) -> Result<(Vec<Value>, Mc
 	let (mut session, mode, mut next_id) = match discovery {
 		Ok((response, session, status)) if status.is_success() && response.pointer("/result/supportedVersions").and_then(Value::as_array).is_some_and(|versions| versions.iter().any(|version| version.as_str() == Some(MCP_MODERN_VERSION))) => (session, McpProtocolMode::Modern, 2u64),
 		Ok((response, _, _)) if supports_protocol_version(&response, MCP_LEGACY_VERSION) => {
-			let init = match http_rpc(server, 1, "initialize", json!({"protocolVersion":MCP_LEGACY_VERSION,"capabilities":{},"clientInfo":{"name":"HermesAgent","version":env!("CARGO_PKG_VERSION")}}), None, McpProtocolMode::Legacy, &[], &CancellationToken::new()).await { Ok(value) => value, Err(error) => return Err(error) };
+			let init = match http_rpc(server, 1, "initialize", json!({"protocolVersion":MCP_LEGACY_VERSION,"capabilities":{},"clientInfo":{"name":"AetherIsle","version":env!("CARGO_PKG_VERSION")}}), None, McpProtocolMode::Legacy, &[], &CancellationToken::new()).await { Ok(value) => value, Err(error) => return Err(error) };
 			if !init.2.is_success() || init.0.get("error").is_some() || init.0.pointer("/result/protocolVersion").and_then(Value::as_str) != Some(MCP_LEGACY_VERSION) { return Err(AgentError::Tool(format!("MCP HTTP 初始化协商失败：{}", server.name))); }
 			if let Err(error) = http_notification(server, "notifications/initialized", init.1.as_deref(), McpProtocolMode::Legacy, &CancellationToken::new()).await { return Err(error); }
 			(init.1, McpProtocolMode::Legacy, 2u64)
 		}
 		Ok((response, _, _)) if response.pointer("/error/code").and_then(Value::as_i64) == Some(-32022) => return Err(AgentError::Tool(format!("MCP server {} 不支持客户端可用的协议版本", server.name))),
 		Ok((response, _, status)) if status == reqwest::StatusCode::BAD_REQUEST && !matches!(response.pointer("/error/code").and_then(Value::as_i64), Some(-32020 | -32021 | -32022)) => {
-			let init = match http_rpc(server, 1, "initialize", json!({"protocolVersion":MCP_LEGACY_VERSION,"capabilities":{},"clientInfo":{"name":"HermesAgent","version":env!("CARGO_PKG_VERSION")}}), None, McpProtocolMode::Legacy, &[], &CancellationToken::new()).await { Ok(value) => value, Err(error) => return Err(error) };
+			let init = match http_rpc(server, 1, "initialize", json!({"protocolVersion":MCP_LEGACY_VERSION,"capabilities":{},"clientInfo":{"name":"AetherIsle","version":env!("CARGO_PKG_VERSION")}}), None, McpProtocolMode::Legacy, &[], &CancellationToken::new()).await { Ok(value) => value, Err(error) => return Err(error) };
 			if !init.2.is_success() || init.0.get("error").is_some() || init.0.pointer("/result/protocolVersion").and_then(Value::as_str) != Some(MCP_LEGACY_VERSION) { return Err(AgentError::Tool(format!("MCP HTTP 初始化协商失败：{}", server.name))); }
 			if let Err(error) = http_notification(server, "notifications/initialized", init.1.as_deref(), McpProtocolMode::Legacy, &CancellationToken::new()).await { return Err(error); }
 			(init.1, McpProtocolMode::Legacy, 2u64)
@@ -625,7 +625,7 @@ fn modern_params(mut params: Value) -> Value {
 	if !params.is_object() { params = json!({}); }
 	params["_meta"] = json!({
 		"io.modelcontextprotocol/protocolVersion": MCP_MODERN_VERSION,
-		"io.modelcontextprotocol/clientInfo": {"name":"HermesAgent","version":env!("CARGO_PKG_VERSION")},
+		"io.modelcontextprotocol/clientInfo": {"name":"AetherIsle","version":env!("CARGO_PKG_VERSION")},
 		"io.modelcontextprotocol/clientCapabilities": {}
 	});
 	params

@@ -13,7 +13,7 @@ fn catalog_order_interleaves_core_and_plugin_blocks() {
 		ContextBlock::new( "会话状态", vec![ ContextRow::text( "session" ) ] ),
 		ContextBlock::new( "记忆提示", vec![ ContextRow::text( "memory" ) ] ),
 	];
-	assert_eq!( render_blocks( &blocks ), "[AiWS]客观事实\nfacts\n\n[AiWS]记忆提示\nmemory\n\n[AiWS]会话状态\nsession\n\n[AiWS]任务列表\ntasks\n\n[AiWS]记忆生命周期状态\nlifecycle" );
+	assert_eq!( render_blocks( &blocks ), "[来源]客观事实\nfacts\n\n[来源]记忆提示\nmemory\n\n[来源]会话状态\nsession\n\n[来源]任务列表\ntasks\n\n[来源]记忆生命周期状态\nlifecycle" );
 }
 
 #[ test ]
@@ -25,7 +25,7 @@ fn chinese_and_combining_labels_use_display_width() {
 #[ test ]
 fn empty_blocks_are_skipped_and_ties_are_deterministic() {
 	let blocks = vec![ ContextBlock::new( "空", vec![ ContextRow::text( " " ) ] ), ContextBlock::new( "甲", vec![ ContextRow::text( "first" ) ] ), ContextBlock::new( "乙", vec![ ContextRow::text( "second" ) ] ) ];
-	assert_eq!( render_blocks( &blocks ), "[AiWS]乙\nsecond\n\n[AiWS]甲\nfirst" );
+	assert_eq!( render_blocks( &blocks ), "[来源]乙\nsecond\n\n[来源]甲\nfirst" );
 }
 
 #[ test ]

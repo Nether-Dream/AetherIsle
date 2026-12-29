@@ -1,4 +1,4 @@
-//! ::  Project Path  ->  AiWS :: crates/hermes_store/src/memory_trace.rs
+//! ::  Project Path  ->  AetherIsle :: crates/hermes_store/src/memory_trace.rs
 //! ::  Created User  ->  ND-Astralan
 //! ::  Created Time  ->  2026-12-15
 

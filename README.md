@@ -1,6 +1,6 @@
-# HermesAgent
+# AetherIsle
 
-**AiWS 个人版** · [项目进度与验收记录](docs/project-status.md) · [便携版使用说明](docs/portable.md) · [最小形态设计](docs/aiws-minimum.md)
+**AetherIsle 个人版** · [项目进度与验收记录](docs/project-status.md) · [便携版使用说明](docs/portable.md) · [最小形态设计](docs/aiws-minimum.md)
 
 基于原 Hermes Agent / AiWS 源码行为契约进行的 Rust 重构。当前已建立独立的 Rust 运行链路：命令行或 WebUI 输入 → 模型流式响应 → 工具执行 → SQLite 持久化 → 会话续接与取消恢复。
 
@@ -8,22 +8,22 @@
 
 运行主体不依赖 Python，不通过 Python 子进程承接未迁移功能。WebUI 使用编译期嵌入的 HTML、CSS、JavaScript；无需 Node.js 才能启动应用。Node.js 仅用于前端测试。
 
-想从空白档案开始培养一个 Agent，可以看 [创建独立 Agent](docs/agent-profiles.md)。后续开发顺序与验收标准见 [AiWS 核心建设计划](docs/core-roadmap.md)。
+想从空白档案开始培养一个 Agent，可以看 [创建独立 Agent](docs/agent-profiles.md)。后续开发顺序与验收标准见 [AetherIsle 核心建设计划](docs/core-roadmap.md)。
 
 ## 编译与启动
 
-希望把程序、配置、会话和插件一起带走时，使用 [AiWS 便携版](docs/portable.md)。桌面版和 WebUI 可直接打开档案，在发送前再选择模型。终端也可用 `AiWS.exe sessions` 离线查看会话列表。运行 `AiWS.exe` 时保留同目录的 `AiWS.portable`。从源码构建后也可显式传入 `--portable`。打包脚本只接收编译好的程序，创建新目录，不打包现有档案。
+希望把程序、配置、会话和插件一起带走时，使用 [AetherIsle 便携版](docs/portable.md)。桌面版和 WebUI 可直接打开档案，在发送前再选择模型。终端也可用 `AiWS.exe sessions` 离线查看会话列表。运行 `AiWS.exe` 时保留同目录的 `AiWS.portable`。从源码构建后也可显式传入 `--portable`。打包脚本只接收编译好的程序，创建新目录，不打包现有档案。
 
 ```powershell
 cargo +stable-x86_64-pc-windows-msvc build --locked --target x86_64-pc-windows-msvc -p app --no-default-features
-.\crates\app\scripts\New-Portable.ps1 -Executable .\target\x86_64-pc-windows-msvc\debug\app.exe -Destination .\outputs\AiWS
+.\crates\app\scripts\New-Portable.ps1 -Executable .\target\x86_64-pc-windows-msvc\debug\app.exe -Destination .\outputs\AetherIsle
 ```
 
 桌面窗口可选，使用同一个便携版 WebUI 和模型服务。下面从仓库根目录构建桌面入口，再传入上一步实际生成的 CLI 路径。将目标目录改成尚未使用的路径，旧档案不会被打包。
 
 ```powershell
-cargo +stable-x86_64-pc-windows-msvc build --manifest-path experiments/ui-compare/Cargo.toml --target-dir target/ui-compare --target x86_64-pc-windows-msvc --release --locked --bin aiws-desktop
-.\crates\app\scripts\New-Portable.ps1 -Executable .\target\x86_64-pc-windows-msvc\debug\app.exe -Desktop .\target\ui-compare\x86_64-pc-windows-msvc\release\aiws-desktop.exe -Destination .\outputs\AiWS-Desktop
+cargo +stable-x86_64-pc-windows-msvc build --manifest-path experiments/ui-compare/Cargo.toml --target-dir target/ui-compare --target x86_64-pc-windows-msvc --release --locked --bin aetherisle-desktop
+.\crates\app\scripts\New-Portable.ps1 -Executable .\target\x86_64-pc-windows-msvc\debug\app.exe -Desktop .\target\ui-compare\x86_64-pc-windows-msvc\release\aetherisle-desktop.exe -Destination .\outputs\AetherIsle-Desktop
 ```
 
 ### 只接一个模型，先跑通终端对话
@@ -35,8 +35,8 @@ cargo run -p app --no-default-features -- --local --base-url http://127.0.0.1:80
 ```
 
 - `--local` 默认访问 `http://127.0.0.1:8080/v1`，仅接受回环地址，不发送 API 密钥。服务的 `/models` 列表只有一个模型时自动选择。多个模型或没有列表接口时，加 `--model 模型名` 跳过查询。
-- `--minimal --base-url 服务地址 --model 模型名` 可连接局域网或云端的兼容接口。需要认证时从环境变量 `AIWS_API_KEY` 读取密钥。
-- 在命令末尾加 `-z "你好"` 可单次提问，加 `--continue latest` 可续聊。默认会话分别保存在用户目录的 `.aiws/local` 和 `.aiws/minimal`，忽略 `HERMES_HOME`。显式指定同一个 `--home` 会共享历史，续聊时历史会发给当前接口。
+- `--minimal --base-url 服务地址 --model 模型名` 可连接局域网或云端的兼容接口。需要认证时从环境变量 `AETHERISLE_API_KEY` 读取密钥。
+- 在命令末尾加 `-z "你好"` 可单次提问，加 `--continue latest` 可续聊。默认会话分别保存在用户目录的 `.aetherisle/local` 和 `.aetherisle/minimal`，忽略 `HERMES_HOME`。显式指定同一个 `--home` 会共享历史，续聊时历史会发给当前接口。
 
 两种模式都只启动文本对话和 SQLite 会话存储，跳过档案设置、插件、MCP、工具、长期记忆检索和自动压缩。长对话接近模型上下文上限时，可用 `/new` 新开会话。运行模式和下面的语音编译开关可独立选择。
 

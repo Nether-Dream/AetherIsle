@@ -41,7 +41,7 @@ fn transcript( messages: &[ Message ] ) -> String {
 
 fn draw( frame: &mut ratatui::Frame< '_ >, view: &mut View ) {
 	let rows = Layout::default().direction( Direction::Vertical ).constraints( [ Constraint::Length( 3 ), Constraint::Min( 3 ), Constraint::Length( 6 ), Constraint::Length( 2 ) ] ).split( frame.area() );
-	frame.render_widget( Paragraph::new( format!( "{}  ·  {}", display_text( &view.session.title ), display_text( &view.model ) ) ).block( Block::default().title( " HermesAgent " ).borders( Borders::ALL ) ).style( Style::default().fg( Color::LightGreen ) ), rows[ 0 ] );
+	frame.render_widget( Paragraph::new( format!( "{}  ·  {}", display_text( &view.session.title ), display_text( &view.model ) ) ).block( Block::default().title( " AetherIsle " ).borders( Borders::ALL ) ).style( Style::default().fg( Color::LightGreen ) ), rows[ 0 ] );
 	let text = format!( "{}{}", view.history, view.streamed );
 	let width = rows[ 1 ].width.saturating_sub( 2 ).max( 1 ) as usize;
 	let lines = text.lines().map( |line| unicode_width::UnicodeWidthStr::width( line ).max( 1 ).div_ceil( width ) ).sum::< usize >();
@@ -279,7 +279,7 @@ mod tests {
 		let mut view = View { session: Session { id: SessionId::new(), title: "中文会话".into(), workspace: "test".into(), created_at: 0, updated_at: 0 }, model: "fixture".into(), history: "你\n测试".into(), streamed: String::new(), input: "输入".into(), cursor: 0, scroll: 0, follow_tail: true, status: "准备就绪".into(), dialog: Dialog::NewSession( "计划".into() ), busy: false };
 		if let Err( error ) = terminal.draw( |frame| draw( frame, &mut view ) ) { panic!( "{error}" ); }
 		let cells = terminal.backend().buffer().content.iter().map( |cell| cell.symbol() ).collect::< String >();
-		assert!( cells.contains( "HermesAgent" ) );
+		assert!( cells.contains( "AetherIsle" ) );
 		assert!( cells.replace( ' ', "" ).contains( "创建" ) );
 		assert_eq!( display_text( "a\u{1b}[2J\u{7}b" ), "a[2Jb" );
 	}

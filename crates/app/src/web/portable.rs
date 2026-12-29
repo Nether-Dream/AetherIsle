@@ -1,4 +1,4 @@
-//! ::  Project Path  ->  AiWS :: crates/app/src/web/portable.rs
+//! ::  Project Path  ->  AetherIsle :: crates/app/src/web/portable.rs
 //! ::  Created User  ->  ND-Astralan
 //! ::  Created Time  ->  2026-12-20
 //! 同一窗口切换整个档案。先准备新引擎，成功后再切换请求入口。
@@ -25,7 +25,10 @@ impl Instance {
 	}
 
 	fn check( &self, headers: &HeaderMap ) -> Result< (), ApiError > {
-		if let Some( id ) = self.id && header_text( headers, "x-aiws-profile" ) != Some( id.to_string().as_str() ) {
+		let selected = match profile_header( headers, "x-aetherisle-profile", "x-aiws-profile" ) {
+			Ok( value ) => value, Err( error ) => return Err( error ),
+		};
+		if let Some( id ) = self.id && selected != Some( id.to_string().as_str() ) {
 			return Err( ApiError( AgentError::Busy( "档案已切换，请先保留草稿并刷新页面".into() ) ) );
 		}
 		Ok( () )

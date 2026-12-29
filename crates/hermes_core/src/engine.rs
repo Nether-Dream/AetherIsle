@@ -24,7 +24,8 @@ pub struct EngineOptions {
 
 impl Default for EngineOptions {
 	fn default() -> Self {
-		Self { system_prompt: "You are HermesAgent. Use tools when needed and report failures accurately.".to_owned(), max_tool_rounds: 32 }
+		// 身份和提示由档案或运行时提供。未指定时引擎本身不追加任何身份。
+		Self { system_prompt: String::new(), max_tool_rounds: 32 }
 	}
 }
 

@@ -340,7 +340,7 @@ impl SqliteStore {
 
 	pub async fn feedback_export_markdown( &self, limit: usize ) -> Result< String, AgentError > {
 		let report = match self.feedback_report( FeedbackFilter { detail: Some( true ), limit: Some( limit ), ..FeedbackFilter::default() } ).await { Ok( report ) => report, Err( error ) => return Err( error ) };
-		let mut output = format!( "# AiWS 反馈账\n\n共 {} 笔；本次导出最多 {limit} 笔。时间为 Unix 毫秒。\n\n", report[ "stats" ][ "total" ] );
+		let mut output = format!( "# AetherIsle 反馈账\n\n共 {} 笔；本次导出最多 {limit} 笔。时间为 Unix 毫秒。\n\n", report[ "stats" ][ "total" ] );
 		if let Some( entries ) = report[ "entries" ].as_array() {
 			for entry in entries {
 				let text = |field: &str| match entry[ field ].as_str() { Some( text ) => markdown_text( text ), None => entry[ field ].to_string() };

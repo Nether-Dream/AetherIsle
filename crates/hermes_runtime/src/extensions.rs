@@ -1,4 +1,4 @@
-//! ::  Project Path  ->  AiWS :: crates/hermes_runtime/src/extensions.rs
+//! ::  Project Path  ->  AetherIsle :: crates/hermes_runtime/src/extensions.rs
 //! ::  Created User  ->  ND-Astralan
 //! ::  Created Time  ->  2026-12-15
 //! 第一个扩展只声明静态提示。它不能启动程序、执行工具或读取会话。
@@ -31,12 +31,26 @@ pub(crate) fn release_channel( raw: &str ) -> &'static str {
 #[ serde( deny_unknown_fields ) ]
 struct Hint { api: u32, hint: String }
 
+// 清单升级不改动已安装的文件。如果同一项新旧声明不一致，拒绝加载，避免串用档案开关。
+fn extension< 'a >( manifest: &'a Value, key: &str ) -> Result< Option< &'a Value >, AgentError > {
+	let Some( fields ) = manifest.get( "extensions" ) else { return Ok( None ); };
+	let current = fields.get( format!( "aetherisle.{key}" ) );
+	let legacy = fields.get( format!( "aiws.{key}" ) );
+	match ( current, legacy ) {
+		( Some( left ), Some( right ) ) if left != right => Err( AgentError::InvalidInput( format!( "插件的新旧 {key} 声明冲突" ) ) ),
+		( Some( value ), _ ) => Ok( Some( value ) ),
+		( None, previous ) => Ok( previous ),
+	}
+}
+
 pub(crate) fn parse_hint( manifest: &Value ) -> Result< Option< String >, AgentError > {
-	let Some( value ) = manifest.pointer( "/extensions/aiws.context" ) else { return Ok( None ); };
-	let Ok( Hint { api, hint } ) = serde_json::from_value( value.clone() ) else {
-		return Err( AgentError::InvalidInput( "aiws.context 需要 api 和 hint".into() ) );
+	let value = match extension( manifest, "context" ) {
+		Ok( Some( value ) ) => value, Ok( None ) => return Ok( None ), Err( error ) => return Err( error ),
 	};
-	if api != 1 { return Err( AgentError::InvalidInput( format!( "aiws.context 接口版本 {api} 不兼容，仅支持 1" ) ) ); }
+	let Ok( Hint { api, hint } ) = serde_json::from_value( value.clone() ) else {
+		return Err( AgentError::InvalidInput( "aetherisle.context 需要 api 和 hint".into() ) );
+	};
+	if api != 1 { return Err( AgentError::InvalidInput( format!( "aetherisle.context 接口版本 {api} 不兼容，仅支持 1" ) ) ); }
 	if hint.trim().is_empty() || hint.len() > 1024 || hint.chars().any( char::is_control ) {
 		return Err( AgentError::InvalidInput( "hint 必须为 1 至 1024 字节的单行文本，不能包含控制字符".into() ) );
 	}
@@ -49,16 +63,18 @@ pub(crate) fn parse_hint( manifest: &Value ) -> Result< Option< String >, AgentE
 pub enum Scope { #[ default ] Global, Profile }
 
 pub(crate) fn metadata( value: &Value ) -> Result< ( Scope, Option< String > ), AgentError > {
-	let scope = match value.pointer( "/extensions/aiws.scope" ) {
+	let scope = match extension( value, "scope" ) { Ok( field ) => field, Err( error ) => return Err( error ) };
+	let scope = match scope {
 		None => Scope::Global,
 		Some( value ) => match serde_json::from_value( value.clone() ) {
-			Ok( scope ) => scope, Err( _ ) => return Err( AgentError::InvalidInput( "aiws.scope 只接受 global 或 profile".into() ) ),
+			Ok( scope ) => scope, Err( _ ) => return Err( AgentError::InvalidInput( "aetherisle.scope 只接受 global 或 profile".into() ) ),
 		},
 	};
-	let page = match value.pointer( "/extensions/aiws.page" ) {
+	let page = match extension( value, "page" ) { Ok( field ) => field, Err( error ) => return Err( error ) };
+	let page = match page {
 		None => None,
 		Some( Value::String( label ) ) if !label.trim().is_empty() && label.chars().count() <= 32 && !label.chars().any( char::is_control ) => Some( label.trim().to_owned() ),
-		Some( _ ) => return Err( AgentError::InvalidInput( "aiws.page 需要 1 至 32 字的页面标题".into() ) ),
+		Some( _ ) => return Err( AgentError::InvalidInput( "aetherisle.page 需要 1 至 32 字的页面标题".into() ) ),
 	};
 	Ok( ( scope, page ) )
 }
@@ -78,7 +94,7 @@ pub fn check_root( home: &Path ) -> Result< (), AgentError > {
 pub fn install_document( home: &Path, raw: &[ u8 ] ) -> Result< mcp::InstalledPlugin, AgentError > {
 	if let Err( error ) = check_root( home ) { return Err( error ); }
 	let manifest = match mcp::parse_manifest( raw ) { Ok( value ) => value, Err( error ) => return Err( error ) };
-	if manifest.context_hint.is_none() { return Err( AgentError::InvalidInput( "此入口只接受 aiws.context 提示插件".into() ) ); }
+	if manifest.context_hint.is_none() { return Err( AgentError::InvalidInput( "此入口只接受 aetherisle.context 提示插件".into() ) ); }
 	let directory = match mcp::plugin_directory( home, &manifest.name ) { Ok( path ) => path, Err( error ) => return Err( error ) };
 	if let Err( error ) = std::fs::create_dir_all( home.join( "plugins" ) ) { return Err( AgentError::Io( error.to_string() ) ); }
 	if let Err( error ) = std::fs::create_dir( &directory ) {
@@ -165,7 +181,7 @@ pub fn set_enabled_for( home: &Path, profile: &Path, name: &str, value: bool ) -
 			let file = path.join( "plugin.json" );
 			let scoped = matches!( std::fs::symlink_metadata( &path ), Ok( meta ) if meta.is_dir() && !mcp::is_link_or_reparse( &meta ) )
 				&& matches!( std::fs::symlink_metadata( &file ), Ok( meta ) if meta.is_file() && !mcp::is_link_or_reparse( &meta ) && meta.len() <= 65536 )
-				&& matches!( std::fs::read( file ), Ok( raw ) if matches!( serde_json::from_slice::< Value >( &raw ), Ok( data ) if data[ "extensions" ][ "aiws.scope" ] == "profile" ) );
+				&& matches!( std::fs::read( file ), Ok( raw ) if matches!( serde_json::from_slice::< Value >( &raw ), Ok( data ) if data[ "extensions" ][ "aetherisle.scope" ] == "profile" || data[ "extensions" ][ "aiws.scope" ] == "profile" ) );
 			if scoped { Scope::Profile } else { Scope::Global }
 		},
 	};
@@ -195,7 +211,10 @@ impl Hints {
 			}
 		}
 		// 部分本地模型的对话模板只读取第一条 system 消息。基础说明与各来源共用一次渲染。
-		let mut blocks = vec![ ContextBlock::anonymous( vec![ ContextRow::text( system_prompt ) ] ).with_order( 0 ) ];
+		let mut blocks = Vec::new();
+		if !system_prompt.trim().is_empty() {
+			blocks.push( ContextBlock::anonymous( vec![ ContextRow::text( system_prompt ) ] ).with_order( 0 ) );
+		}
 		// 固定来源顺序和总预算。空间不足时跳过整条，避免截断改变语义。
 		let mut remaining = 4096;
 		for ( name, text ) in hints {

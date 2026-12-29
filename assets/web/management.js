@@ -1,5 +1,5 @@
 /*
-Project Path  ->  AiWS :: assets/web/management.js
+Project Path  ->  AetherIsle :: assets/web/management.js
 Created User  ->  ND-Astralan
 Created Time  ->  2026-12-20
 */
@@ -85,7 +85,7 @@ const management = ( () => {
 		try {
 			if( body.action === "use" && drafts ) { await drafts.flush(); }
 			const result = await ( await api( "/api/personal/" + path, { method: "POST",
-				headers: modelRevision ? { "x-aiws-revision": modelRevision } : {}, body: JSON.stringify( body ) } ) ).json();
+				headers: modelRevision ? { "x-aetherisle-revision": modelRevision } : {}, body: JSON.stringify( body ) } ) ).json();
 			if( body.action === "use" ) {
 				if( desktop ) { window.ipc.postMessage( "draft:" ); }
 				history.replaceState( null, "", "/" );

@@ -26,7 +26,7 @@ CMML v2 将压缩放在独立于检索反馈的支线上。沿用这个分工，
 model = "summary-model"
 base_url = "http://127.0.0.1:8080/v1"
 # 服务需要认证时填写环境变量名。不要在这里填写密钥。
-# api_key_env = "AIWS_SUMMARY_API_KEY"
+# api_key_env = "AETHERISLE_SUMMARY_API_KEY"
 ```
 
 摘要端使用 OpenAI 兼容的 Chat Completions。单独配置认证，主模型的密钥不会自动带过去。主模型须直接连接，首版不启用 Bridge 和 MoA 审核。两端均会收到上一份摘要和本段历史投影，含工具调用及结果，省略附件二进制和隐藏推理。主模型还会收到候选。使用远程服务前请核对允许发送的数据。

@@ -1,9 +1,9 @@
 //! ND-Astralan · 显式指定目录才连接本机测试服务。无真实用户数据。
 use demo::{Action, Reply, Request, Settings};
 #[test]
-#[ignore = "手动测试，需在 AIWS_CHECK_DIR 下放置 aiws-chat.exe，且 8081 有本机单模型服务"]
+#[ignore = "手动测试，需在 AETHERISLE_CHECK_DIR 下放置 aetherisle-chat.exe，且 8081 有本机单模型服务"]
 fn local_roundtrip() {
-    let Some(dir) = std::env::var_os("AIWS_CHECK_DIR") else {
+    let Some(dir) = std::env::var_os("AETHERISLE_CHECK_DIR") else {
         panic!("缺少测试目录");
     };
     let path = std::path::PathBuf::from(dir);

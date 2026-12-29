@@ -44,7 +44,7 @@ pub async fn run( store: &SqliteStore, action: &SessionAction ) -> Result< Value
 			if let Err( error ) = file.take( 64 * 1024 * 1024 + 1 ).read_to_end( &mut bytes ).await { return Err( AgentError::Io( error.to_string() ) ); }
 			if bytes.len() > 64 * 1024 * 1024 { return Err( AgentError::LimitExceeded( "导入文件最多64MiB".into() ) ); }
 			let value: Value = match serde_json::from_slice( &bytes ) { Ok( value ) => value, Err( error ) => return Err( AgentError::InvalidInput( error.to_string() ) ) };
-			if value.get( "format" ).and_then( Value::as_str ) != Some( "hermes-rust-session-v1" ) { return Err( AgentError::InvalidInput( "不是Hermes Rust会话导出文件".into() ) ); }
+			if value.get( "format" ).and_then( Value::as_str ) != Some( "hermes-rust-session-v1" ) { return Err( AgentError::InvalidInput( "无法识别会话导出格式".into() ) ); }
 			let messages = match serde_json::from_value( value[ "messages" ].clone() ) { Ok( messages ) => messages, Err( error ) => return Err( AgentError::InvalidInput( error.to_string() ) ) };
 			match store.import_session( workspace, title, messages ).await { Ok( session ) => Ok( json!( session ) ), Err( error ) => Err( error ) }
 		},

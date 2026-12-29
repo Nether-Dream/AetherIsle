@@ -1,17 +1,17 @@
 # 从一个名字开始
 
-ND-Astralan · AiWS
+ND-Astralan · AetherIsle
 
 一个 Agent 用一份档案。名字和经历存在本地，换模型时仍可沿用。模型对同一份资料的理解和表达可能不同。
 
 ## 第一次创建
 
-按 README 编译后，在项目根目录打开 PowerShell。示例把数据放在当前用户的 AiWS 目录，给星澜单独准备一个工作区。已有 Hermes 实例请继续使用原来的数据目录，两个程序各用各的。
+按 README 编译后，在项目根目录打开 PowerShell。示例把数据放在当前用户的 AetherIsle 目录，给星澜单独准备一个工作区。已有 Hermes 实例请继续使用原来的数据目录，两个程序各用各的。
 
 ```powershell
 $app = '.\target\debug\app.exe'
-$data = Join-Path $HOME 'AiWS-data'
-$work = Join-Path $HOME 'AiWS-work\astralan'
+$data = Join-Path $HOME 'AetherIsle-data'
+$work = Join-Path $HOME 'AetherIsle-work\astralan'
 New-Item -ItemType Directory -Force -Path $work
 & $app --home $data profile create-agent astralan --display-name '星澜' --directory $work
 & $app --home $data --profile astralan context
@@ -31,7 +31,7 @@ New-Item -ItemType Directory -Force -Path $work
 | --- | --- | --- |
 | `SOUL.md` | 稳定的身份与交流习惯 | 你的名字是「星澜」。解释代码时，先给一个小例子。 |
 | `memories/USER.md` | 用户亲口确认的称呼与偏好 | 叫我 ND。 |
-| `memories/MEMORY.md` | 有日期、可核实的共同经历 | 2026-12-15，项目暂称 AiWS，正式名字待定。 |
+| `memories/MEMORY.md` | 有日期、可核实的共同经历 | 2026-12-29，项目定名为 AetherIsle。 |
 
 初始只写入名字。两份记忆留空时不会加入上下文。上表仅供参考，建议只挑下次对话仍然有用的几句话，完整聊天保留在会话记录里。
 
@@ -54,7 +54,7 @@ ND-Astralan · 2026-12-15
 
 ```powershell
 $archive = Join-Path $HOME 'astralan-backup.zip'
-$recovered = Join-Path $HOME 'AiWS-recovered'
+$recovered = Join-Path $HOME 'AetherIsle-recovered'
 & $app --home $data --profile astralan backup create --output $archive
 & $app backup inspect --source $archive
 & $app backup restore --source $archive --output $recovered
@@ -94,7 +94,7 @@ $recovered = Join-Path $HOME 'AiWS-recovered'
 
 ## 后续方向
 
-开发顺序与验收标准以 [AiWS 核心建设计划](core-roadmap.md) 为准，先验证档案在换模型和恢复备份后能否延续。
+开发顺序与验收标准以 [AetherIsle 核心建设计划](core-roadmap.md) 为准，先验证档案在换模型和恢复备份后能否延续。
 
 1. **让记忆可以纠正。** 先让 Agent 提出一条待确认的记忆，附上原话、时间和来源。确认后再保存，并能撤销。身份文件由用户单独维护。
 2. **给记忆设预算。** 留一小段常用偏好，按当前任务选取历史片段。能查看每轮选了什么、占多少上下文，再比较不同模型的表现。

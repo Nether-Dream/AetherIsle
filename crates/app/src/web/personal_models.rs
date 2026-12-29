@@ -1,4 +1,4 @@
-//! ::  Project Path  ->  AiWS :: crates/app/src/web/personal_models.rs
+//! ::  Project Path  ->  AetherIsle :: crates/app/src/web/personal_models.rs
 //! ::  Created User  ->  ND-Astralan
 //! ::  Created Time  ->  2026-12-17
 //! 快捷菜单只读本机目录。配置服务时允许按选中的协议拉取目录，密钥不返回浏览器。
@@ -16,7 +16,8 @@ pub(super) fn info( saved: &Personal, desktop: bool ) -> Value {
 		item[ "key_ready" ] = json!( service.key.is_some() );
 		item
 	} ).collect();
-	json!( { "agent_id": saved.agent_id, "drafts": true, "reasoning_presets": crate::personal::reasoning::presets(), "services": services, "desktop": desktop, "local_url": saved.local_url(), "preferences": saved.preferences,
+	json!( { "agent_id": saved.agent_id, "drafts": true, "default_core_prompt": hermes_runtime::TEXT_PROMPT,
+		"reasoning_presets": crate::personal::reasoning::presets(), "services": services, "desktop": desktop, "local_url": saved.local_url(), "preferences": saved.preferences,
 		"photo": saved.background().is_file(), "provider": saved.provider, "endpoint": saved.endpoint(),
 		"saved_model": saved.model, "problem": saved.problem, "revision": saved.revision } )
 }
@@ -135,7 +136,7 @@ pub(super) async fn connect( State( state ): State< Arc< ChatState > >, Json( ch
 	service.models.insert( 0, selected.clone() );
 	if service.models.len() > 1024 { return Err( invalid( "每个服务最多保留 1024 个模型" ) ); }
 	let mut config = match service.config( saved.profile.clone(), workspace, &selected ) { Ok( value ) => value, Err( error ) => return Err( ApiError( error ) ) };
-	config.system_prompt = saved.preferences.identity.prompt();
+	config.system_prompt = saved.preferences.prompt();
 	if !choice.confirm && ( !local || !saved.endpoint().is_empty() ) && ( saved.endpoint() != config.base_url || saved.provider != config.launch.provider ) {
 		return Err( invalid( "请确认服务变更，后续发送会携带当前会话上下文" ) );
 	}
@@ -206,7 +207,7 @@ mod tests {
 		let Ok( tag ) = raw.parse() else { panic!( "版本格式" ) };
 		headers.insert( "x-aiws-revision", tag );
 		let mut identity = json!( { "agent": "星舟", "user": "小舟", "agent_avatar": "data:image/jpeg;base64,/9j/AA==" } );
-		let Ok( local ) = serde_json::from_value::< crate::personal::Identity >( identity.clone() ) else { panic!( "本地称呼" ) };
+		let Ok( local ) = serde_json::from_value::< crate::personal::Preferences >( json!( { "identity": identity, "plain": false, "ctrl_enter": false } ) ) else { panic!( "本地称呼" ) };
 		assert!( !local.prompt().contains( "星舟" ) && !local.prompt().contains( "小舟" ) );
 		identity[ "share_names" ] = json!( true );
 		let Ok( prefs ) = serde_json::from_value( json!( { "plain": false, "ctrl_enter": false, "identity": identity } ) ) else { panic!( "配置称呼" ) };

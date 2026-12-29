@@ -1,4 +1,4 @@
-//! ::  Project Path  ->  AiWS :: crates/app/tests/minimal_chat.rs
+//! ::  Project Path  ->  AetherIsle :: crates/app/tests/minimal_chat.rs
 //! ::  Created User  ->  ND-Astralan
 //! ::  Created Time  ->  2026-12-15
 //! 以回环服务捕获真实 CLI 请求，不需要下载模型或配置密钥。
@@ -23,13 +23,13 @@ async fn minimal_chat_isolated_and_resumable() {
 			( [ ( "content-type", "text/event-stream" ) ], "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"ack\"},\"finish_reason\":null}]}\n\ndata: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n" )
 		} ) );
 	let server = tokio::spawn( async move { assert!( axum::serve( listener, app ).await.is_ok() ); } );
-	let root = std::env::temp_dir().join( format!( "aiws-test-{}", uuid::Uuid::new_v4() ) );
+	let root = std::env::temp_dir().join( format!( "aetherisle-test-{}", uuid::Uuid::new_v4() ) );
 	assert!( fs::create_dir( &root ).is_ok() );
 	assert!( fs::write( root.join( "rust-config.toml" ), "[invalid" ).is_ok() );
 	assert!( fs::write( root.join( "SOUL.md" ), "private-marker" ).is_ok() );
 	let run = |args: &[ &str ]| {
 		let Ok( output ) = Command::new( env!( "CARGO_BIN_EXE_app" ) )
-			.env( "AIWS_API_KEY", "test-key" ).env( "OPENAI_API_KEY", "unrelated" )
+			.env( "AETHERISLE_API_KEY", "test-key" ).env( "OPENAI_API_KEY", "unrelated" )
 			.env( "HERMES_HOME", root.join( "unused" ) ).arg( "--home" ).arg( &root ).args( args ).output()
 			else { panic!( "无法启动 CLI" ) };
 		output

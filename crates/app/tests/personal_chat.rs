@@ -1,4 +1,4 @@
-//! ::  Project Path  ->  AiWS :: crates/app/tests/personal_chat.rs
+//! ::  Project Path  ->  AetherIsle :: crates/app/tests/personal_chat.rs
 //! ::  Created User  ->  ND-Astralan
 //! ::  Created Time  ->  2026-12-15
 //! 真实终端跨进程验收，回环模型仅记录合成请求，不需要在线 API。
@@ -9,7 +9,7 @@ use portable_pty::{ CommandBuilder, PtySize };
 use serde_json::Value;
 
 fn executable() -> std::path::PathBuf {
-	match std::env::var_os( "AIWS_TEST_EXE" ) {
+	match std::env::var_os( "AETHERISLE_TEST_EXE" ) {
 		Some( path ) => path.into(),
 		None => env!( "CARGO_BIN_EXE_app" ).into(),
 	}
@@ -23,7 +23,7 @@ fn terminal( exe: &Path, root: &Path, args: &[ &str ], message: &str, setup: Opt
 	cmd.env( "USERPROFILE", profile );
 	cmd.env( "HOME", profile );
 	cmd.env( "HERMES_HOME", root.join( "unused" ) );
-	cmd.env( "AIWS_API_KEY", "private-test-key" );
+	cmd.env( "AETHERISLE_API_KEY", "private-test-key" );
 	for arg in args { cmd.arg( arg ); }
 	let Ok( mut child ) = pair.slave.spawn_command( cmd ) else { panic!( "spawn" ) };
 	drop( pair.slave );
@@ -86,8 +86,8 @@ async fn personal_round_trip() { exercise( false ).await; }
 async fn portable_round_trip() { exercise( true ).await; }
 
 async fn exercise( portable: bool ) {
-	let root = std::env::temp_dir().join( format!( "aiws-personal-{}", uuid::Uuid::new_v4() ) );
-	let home = if portable { root.join( "便携版 AiWS" ) } else { root.join( ".aiws/personal" ) };
+	let root = std::env::temp_dir().join( format!( "aetherisle-personal-{}", uuid::Uuid::new_v4() ) );
+	let home = if portable { root.join( "便携版 AetherIsle" ) } else { root.join( ".aetherisle/personal" ) };
 	let settings = if portable { home.join( "config/personal.json" ) } else { home.join( "personal.json" ) };
 	let package = root.join( "star-note" );
 	for dir in [ &package, &root.join( "first" ), &root.join( "second" ) ] { assert!( fs::create_dir_all( dir ).is_ok() ); }
@@ -96,7 +96,7 @@ async fn exercise( portable: bool ) {
 	// 始终使用测试副本，不向成品目录写入合成会话或改动用户安装的插件。
 	let bin = if portable { home.clone() } else { root.join( "bin" ) };
 	assert!( fs::create_dir( &bin ).is_ok() );
-	let exe = bin.join( format!( "AiWS{}", std::env::consts::EXE_SUFFIX ) );
+	let exe = bin.join( format!( "AetherIsle{}", std::env::consts::EXE_SUFFIX ) );
 	assert!( fs::copy( executable(), &exe ).is_ok() );
 	if portable { assert!( fs::write( exe.with_extension( "portable" ), "portable" ).is_ok() ); }
 	let cli = |args: &[ &str ]| {
@@ -104,7 +104,7 @@ async fn exercise( portable: bool ) {
 		if !portable { cmd.arg( "--personal" ); }
 		let Ok( out ) = cmd.args( args ).current_dir( &root )
 			.env( "USERPROFILE", &root ).env( "HOME", &root ).env( "HERMES_HOME", root.join( "unused" ) )
-			.env( "AIWS_API_KEY", "private-test-key" ).output() else { panic!( "CLI" ) };
+			.env( "AETHERISLE_API_KEY", "private-test-key" ).output() else { panic!( "CLI" ) };
 		assert!( out.status.success(), "{}", String::from_utf8_lossy( &out.stderr ) );
 		String::from_utf8_lossy( &out.stdout ).into_owned()
 	};
@@ -147,7 +147,7 @@ async fn exercise( portable: bool ) {
 		let Some( messages ) = body[ "messages" ].as_array() else { panic!( "缺少消息" ) };
 		assert_eq!( messages.iter().filter( |item| item[ "role" ] == "system" ).count(), 1 );
 		let Some( system ) = messages[ 0 ][ "content" ].as_str() else { panic!( "缺少系统提示" ) };
-		assert!( system.contains( "仅在本轮提供了工具时按需调用" ) && !system.contains( "AiWS 文本助手" ) );
+		assert!( system.contains( "仅在本轮提供了工具时按需调用" ) && !system.contains( "AetherIsle" ) && !system.contains( "AiWS" ) && !system.contains( "Hermes" ) );
 		assert_eq!( system.contains( "星海472" ), enabled );
 		let text = body.to_string();
 		assert_eq!( text.matches( "星海472" ).count(), usize::from( enabled ) );
@@ -220,7 +220,7 @@ async fn exercise( portable: bool ) {
 		terminal( &moved.join( name ), &root.join( "second" ), &[], "after-move", None );
 		let text = request( true );
 		assert!( text.contains( "previous-turn" ) && text.contains( "after-uninstall" ) && text.contains( "after-move" ) );
-		assert!( !home.exists() && !root.join( ".aiws" ).exists() );
+		assert!( !home.exists() && !root.join( ".aetherisle" ).exists() );
 	}
 	assert!( !root.join( "unused" ).exists() );
 	server.abort();

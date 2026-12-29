@@ -154,4 +154,4 @@ function createMarkdownRenderer( markdownit ) {
 }
 
 if( typeof module === "object" && module.exports ) { module.exports = createMarkdownRenderer; }
-else { globalThis.HermesMarkdown = createMarkdownRenderer( globalThis.markdownit ); }
+else { globalThis.AetherIsleMarkdown = createMarkdownRenderer( globalThis.markdownit ); }

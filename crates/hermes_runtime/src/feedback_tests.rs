@@ -28,7 +28,7 @@ fn call( name: &str, arguments: Value ) -> ToolCall { ToolCall { id: Uuid::new_v
 async fn feedback_hints_wait_for_evidence_then_emit_once_per_session() {
 	let fixture = match Fixture::new() { Ok( value ) => value, Err( error ) => panic!( "{error}" ) };
 	let store = match SqliteStore::open( fixture.home.join( "state.db" ) ) { Ok( value ) => Arc::new( value ), Err( error ) => panic!( "{error}" ) };
-	let tools = AiwsFeedback::new( fixture.home.clone(), store.clone() );
+	let tools = AetherIsleFeedback::new( fixture.home.clone(), store.clone() );
 	let session = SessionId::new();
 	assert!( matches!( tools.feedback_hints( session ).await, Ok( None ) ) );
 	for index in 0..3 {
@@ -46,7 +46,7 @@ async fn feedback_hints_wait_for_evidence_then_emit_once_per_session() {
 async fn feedback_tools_record_list_close_and_export_through_real_storage() -> Result< (), AgentError > {
 	let fixture = match Fixture::new() { Ok( fixture ) => fixture, Err( error ) => return Err( error ) };
 	let store = match SqliteStore::open( fixture.home.join( "state.db" ) ) { Ok( store ) => Arc::new( store ), Err( error ) => return Err( error ) };
-	let tools = AiwsFeedback::new( fixture.home.clone(), store );
+	let tools = AetherIsleFeedback::new( fixture.home.clone(), store );
 	let cancel = CancellationToken::new();
 	let noted = match tools.execute( &call( "feedback_aiws_note", json!( { "text": "快速记一笔" } ) ), &cancel ).await { Ok( output ) => output, Err( error ) => return Err( error ) };
 	let noted: Value = match serde_json::from_str( &noted.content ) { Ok( value ) => value, Err( error ) => return Err( AgentError::Tool( error.to_string() ) ) };
@@ -55,7 +55,7 @@ async fn feedback_tools_record_list_close_and_export_through_real_storage() -> R
 	let id = noted[ "entry" ][ "entry_id" ].clone();
 	if let Err( error ) = tools.execute( &call( "feedback_aiws_close", json!( { "entry_id": id, "fix": "已修改" } ) ), &cancel ).await { return Err( error ); }
 	if let Err( error ) = tools.execute( &call( "feedback_aiws_export", json!( {} ) ), &cancel ).await { return Err( error ); }
-	let content = match tokio::fs::read_to_string( fixture.home.join( "feedback/AiWS反馈账.md" ) ).await { Ok( content ) => content, Err( error ) => return Err( AgentError::Io( error.to_string() ) ) };
+	let content = match tokio::fs::read_to_string( fixture.home.join( "feedback/AetherIsle反馈账.md" ) ).await { Ok( content ) => content, Err( error ) => return Err( AgentError::Io( error.to_string() ) ) };
 	assert!( content.contains( "快速记一笔" ) && content.contains( "已修改" ) );
 	let list = match tools.execute( &call( "feedback_aiws_list", json!( { "detail": true } ) ), &cancel ).await { Ok( output ) => output, Err( error ) => return Err( error ) };
 	let list: Value = match serde_json::from_str( &list.content ) { Ok( value ) => value, Err( error ) => return Err( AgentError::Tool( error.to_string() ) ) };
@@ -67,7 +67,7 @@ async fn feedback_tools_record_list_close_and_export_through_real_storage() -> R
 async fn feedback_export_rejects_paths_devices_invalid_arguments_and_cancellation() -> Result< (), AgentError > {
 	let fixture = match Fixture::new() { Ok( fixture ) => fixture, Err( error ) => return Err( error ) };
 	let store = match SqliteStore::open( fixture.home.join( "state.db" ) ) { Ok( store ) => Arc::new( store ), Err( error ) => return Err( error ) };
-	let tools = AiwsFeedback::new( fixture.home.clone(), store );
+	let tools = AetherIsleFeedback::new( fixture.home.clone(), store );
 	let cancel = CancellationToken::new();
 	for filename in [ "../outside.md", "D:/outside.md", "a\\b.md", "report.txt", "CON.md", "file.md:stream", " report.md", ".md", "a?.md" ] {
 		assert!( tools.execute( &call( "feedback_aiws_export", json!( { "filename": filename } ) ), &cancel ).await.is_err() );

@@ -47,8 +47,11 @@ pub use config::{ RuntimeConfig, LaunchOptions, CompressionReview };
 pub use mcp::{ check_mcp_root, import_mcp_document, McpServerConfig, McpTransport, PluginManifest, InstalledPlugin, McpTools, install_plugin, install_plugin_source, import_mcp_config, list_plugins, list_mcp_servers, remove_plugin, set_mcp_server_enabled, set_plugin_enabled };
 pub use tool_selection::toolsets;
 pub use config_import::{ ConfigImportReport, import_legacy_config };
-pub use memory::AiwsMemory;
-pub use feedback::AiwsFeedback;
+pub use memory::AetherIsleMemory;
+// 旧调用方可以逐步迁移，这两个名称仍指向相同的类型。
+pub use memory::AetherIsleMemory as AiwsMemory;
+pub use feedback::AetherIsleFeedback as AiwsFeedback;
+pub use feedback::AetherIsleFeedback;
 pub use local_models::{ LocalModels, LocalModelsConfig, LeaseOptions };
 pub use provider::{ OpenAiProvider, ProviderOptions, ProviderProtocol, CacheTtl, EffortFormat };
 pub use provider::{ AuthConfig, OAuthClient, OAuthFlow, TokenSet, DeviceAuthorization, DevicePoll, PkceAuthorization, read_token_file, write_token_file, RoutingConfig, ProviderPreset, provider_preset, PROVIDERS, PricingRates, CatalogConfig, ModelCapabilities, ModelRecord };
@@ -106,10 +109,10 @@ async fn open_session_store( config: &RuntimeConfig ) -> Result< Arc< SqliteStor
 
 pub async fn build_engine_with_services( config: &RuntimeConfig ) -> Result< ( Arc< Engine >, Arc< SqliteStore >, Arc< RuntimeServices > ), AgentError > {
 	let store = match open_session_store( config ).await { Ok( value ) => value, Err( error ) => return Err( error ) };
-	let memory = match AiwsMemory::new( config.home.clone() ) { Ok( memory ) => Arc::new( memory.with_store( store.clone() ) ), Err( error ) => return Err( error ) };
+	let memory = match AetherIsleMemory::new( config.home.clone() ) { Ok( memory ) => Arc::new( memory.with_store( store.clone() ) ), Err( error ) => return Err( error ) };
 	let lifecycle = Arc::new( lifecycle::RuntimeLifecycle { memory: memory.clone(), store: store.clone() } );
 	let models = match LocalModels::new( store.clone(), config.local_models.clone(), config.workspace.clone() ).await { Ok( models ) => Arc::new( models ), Err( error ) => return Err( error ) };
-	let feedback = Arc::new( AiwsFeedback::new( config.home.clone(), store.clone() ) );
+	let feedback = Arc::new( AetherIsleFeedback::new( config.home.clone(), store.clone() ) );
 	let extended = match tools::extended::ExtendedTools::new( config.workspace.clone(), config.web_tools.clone() ) { Ok( tools ) => tools, Err( error ) => return Err( error ) };
 	let mcp = match McpTools::load( &config.home ).await { Ok( mcp ) => Arc::new( mcp ), Err( error ) => return Err( error ) };
 	let native_plugins = Arc::new( hermes_native_plugins::HermesNativePlugins::load( &config.home ).await );
@@ -128,7 +131,7 @@ pub async fn build_engine_with_services( config: &RuntimeConfig ) -> Result< ( A
 	let provider = match model_runtime::build_provider( config, tools.clone(), store.clone(), interactions.clone() ) { Ok( provider ) => provider, Err( error ) => return Err( error ) };
 	let models = Arc::new( ModelSettings { store: store.clone(), tools: tools.clone(), interactions: interactions.clone(), memory: memory.clone(), feedback: feedback.clone(), skills: skills.clone(), lifecycle: lifecycle.clone(), update: tokio::sync::Mutex::new( config.clone() ) } );
 	let services = Arc::new( RuntimeServices { interactions, tools: builtin, models } );
-	let context = match context::AiwsContext::new( store.clone(), config, &tools.specifications() ) {
+	let context = match context::AetherIsleContext::new( store.clone(), config, &tools.specifications() ) {
 		Ok( context ) => Arc::new( context.with_memory( memory ).with_feedback( feedback ).with_skills( skills ) ),
 		Err( error ) => return Err( error ),
 	};

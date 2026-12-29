@@ -1,4 +1,4 @@
-//! ::  Project Path  ->  AiWS :: crates/hermes_store/src/drafts.rs
+//! ::  Project Path  ->  AetherIsle :: crates/hermes_store/src/drafts.rs
 //! ::  Created User  ->  ND-Astralan
 //! ::  Created Time  ->  2026-12-27
 

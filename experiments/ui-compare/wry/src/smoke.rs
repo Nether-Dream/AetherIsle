@@ -15,7 +15,7 @@ pub struct Smoke {
 
 impl Smoke {
     pub fn new(root: &std::path::Path) -> Self {
-        let faults = matches!(std::env::var("AIWS_CHECK_RECOVERY"),Ok(flag) if flag=="1");
+        let faults = matches!(std::env::var("AETHERISLE_CHECK_RECOVERY"),Ok(flag) if flag=="1");
         if faults {
             let profile = root.join("webview");
             assert_eq!(

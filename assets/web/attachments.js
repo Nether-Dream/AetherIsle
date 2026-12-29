@@ -1,5 +1,5 @@
 /*
-Project Path  ->  AiWS :: assets/web/attachments.js
+Project Path  ->  AetherIsle :: assets/web/attachments.js
 Created User  ->  ND-Astralan
 Created Time  ->  2026-12-24
 */

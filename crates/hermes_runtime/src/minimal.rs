@@ -1,4 +1,4 @@
-//! ::  Project Path  ->  AiWS :: crates/hermes_runtime/src/minimal.rs
+//! ::  Project Path  ->  AetherIsle :: crates/hermes_runtime/src/minimal.rs
 //! ::  Created User  ->  ND-Astralan
 //! ::  Created Time  ->  2026-12-15
 //! 最小装配只依赖一个对话接口和会话存储。这里不扫描任何扩展目录。
@@ -78,8 +78,9 @@ pub async fn minimal_config( home: PathBuf, workspace: Option< PathBuf >, local:
 	let mut config = match text_config( home, workspace, model, base, None ) {
 		Ok( value ) => value, Err( error ) => return Err( error ),
 	};
-	if !local && let Some( key ) = std::env::var_os( "AIWS_API_KEY" ) {
-		let Ok( value ) = key.into_string() else { return Err( invalid( "AIWS_API_KEY 编码无效" ) ); };
+	// 本机模式不取任何云端密钥。新环境变量优先，旧配置仍能直接使用。
+	if !local && let Some( key ) = std::env::var_os( "AETHERISLE_API_KEY" ).or_else( || std::env::var_os( "AIWS_API_KEY" ) ) {
+		let Ok( value ) = key.into_string() else { return Err( invalid( "API 密钥环境变量编码无效" ) ); };
 		if let Err( error ) = config.use_api_key( value ) { return Err( error ); }
 	}
 	Ok( config )

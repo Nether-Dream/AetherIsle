@@ -1,4 +1,4 @@
-//! ::  Project Path  ->  AiWS :: crates/app/src/plugins.rs
+//! ::  Project Path  ->  AetherIsle :: crates/app/src/plugins.rs
 //! ::  Created User  ->  ND-Astralan
 //! ::  Created Time  ->  2026-12-13
 

@@ -1,5 +1,5 @@
 /*
-Project Path  ->  AiWS :: assets/web/drafts.js
+Project Path  ->  AetherIsle :: assets/web/drafts.js
 Created User  ->  ND-Astralan
 Created Time  ->  2026-12-27
 */
@@ -176,7 +176,7 @@ function createDrafts() {
 	field.addEventListener( "input", () => changed() );
 	if( desktop ) {
 		// 宿主在有待写内容时才询问页面。先等附件读取完，再让本机服务退出。
-		window.aiwsBeforeClose = async () => {
+		window.aetherisleBeforeClose = async () => {
 			state.closing = true;
 			controls();
 			try {

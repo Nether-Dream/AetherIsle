@@ -4,7 +4,7 @@
 
 use super::*;
 
-struct Fixture { root: PathBuf, parent: PathBuf, memory: AiwsMemory }
+struct Fixture { root: PathBuf, parent: PathBuf, memory: AetherIsleMemory }
 
 impl Drop for Fixture {
 	fn drop( &mut self ) {
@@ -21,7 +21,7 @@ fn fixture() -> Fixture {
 	let parent = match std::fs::canonicalize( std::env::temp_dir() ) { Ok( parent ) => parent, Err( error ) => panic!( "{error}" ) };
 	let root = parent.join( format!( "hermes-memory-test-{}", Uuid::new_v4() ) );
 	if let Err( error ) = std::fs::create_dir( &root ) { panic!( "{error}" ); }
-	let memory = match AiwsMemory::new( root.clone() ) { Ok( memory ) => memory, Err( error ) => panic!( "{error}" ) };
+	let memory = match AetherIsleMemory::new( root.clone() ) { Ok( memory ) => memory, Err( error ) => panic!( "{error}" ) };
 	Fixture { root, parent, memory }
 }
 
@@ -32,13 +32,13 @@ fn write( fixture: &Fixture, relative: &str, content: impl AsRef< [ u8 ] > ) {
 	if let Err( error ) = std::fs::write( path, content ) { panic!( "{error}" ); }
 }
 
-async fn call( memory: &AiwsMemory, session: SessionId, name: &str, args: Value ) -> Result< Value, AgentError > {
+async fn call( memory: &AetherIsleMemory, session: SessionId, name: &str, args: Value ) -> Result< Value, AgentError > {
 	let call = ToolCall { id: Uuid::new_v4().to_string(), name: name.into(), arguments: args };
 	let output = match memory.execute( session, &call, &CancellationToken::new() ).await { Ok( output ) => output, Err( error ) => return Err( error ) };
 	match serde_json::from_str( &output.content ) { Ok( value ) => Ok( value ), Err( error ) => Err( AgentError::Tool( error.to_string() ) ) }
 }
 
-async fn run( memory: &AiwsMemory, session: SessionId, name: &str, args: Value ) -> Value {
+async fn run( memory: &AetherIsleMemory, session: SessionId, name: &str, args: Value ) -> Value {
 	match call( memory, session, name, args ).await { Ok( value ) => value, Err( error ) => panic!( "{error}" ) }
 }
 
@@ -158,7 +158,7 @@ async fn lifecycle_separates_organization_and_review_persists_and_never_inserts_
 	let uncertain = run( &fixture.memory, session, "memory_aiws_lifecycle", json!( { "action": "review", "decisions": [ { "id": record_id, "verdict": "uncertain", "reason": "缺少来源" } ] } ) ).await;
 	assert_eq!( uncertain[ "counts" ][ "formed" ], 1 );
 	assert_eq!( uncertain[ "last_result" ], "Warn" );
-	let reopened = match AiwsMemory::new( fixture.root.clone() ) { Ok( memory ) => memory, Err( error ) => panic!( "{error}" ) };
+	let reopened = match AetherIsleMemory::new( fixture.root.clone() ) { Ok( memory ) => memory, Err( error ) => panic!( "{error}" ) };
 	let accepted = run( &reopened, session, "memory_aiws_lifecycle", json!( { "action": "review", "decisions": [ { "id": record_id, "verdict": "accept", "reason": "已核对用户明确陈述" } ] } ) ).await;
 	assert_eq!( accepted[ "counts" ][ "formed" ], 0 );
 	assert_eq!( accepted[ "counts" ][ "committed" ], 1 );
@@ -189,7 +189,7 @@ async fn failed_batch_and_cancel_leave_ledger_unchanged_and_corruption_is_not_ov
 	assert_eq!( ledger_bytes( &fixture ), b"{broken" );
 }
 
-async fn run_corrupt( memory: &AiwsMemory, session: SessionId ) -> Result< Value, AgentError > {
+async fn run_corrupt( memory: &AetherIsleMemory, session: SessionId ) -> Result< Value, AgentError > {
 	call( memory, session, "memory_aiws_lifecycle", json!( { "action": "enqueue", "first_line": "不能覆盖损坏旧记录", "message_count": 1 } ) ).await
 }
 

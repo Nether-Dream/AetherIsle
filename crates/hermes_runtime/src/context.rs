@@ -11,10 +11,10 @@ use async_trait::async_trait;
 use hermes_core::{ AgentError, ContextBlock, ContextProvider, ContextRow, Message, SessionId, ToolSpec };
 use hermes_store::SqliteStore;
 use serde_json::json;
-use crate::{ AiwsFeedback, AiwsMemory, ProviderProtocol, RuntimeConfig, SkillLibrary };
+use crate::{ AetherIsleFeedback, AetherIsleMemory, ProviderProtocol, RuntimeConfig, SkillLibrary };
 
 
-pub struct AiwsContext {
+pub struct AetherIsleContext {
 	store: Arc< SqliteStore >,
 	home: PathBuf,
 	workspace: PathBuf,
@@ -23,13 +23,13 @@ pub struct AiwsContext {
 	protocol: ProviderProtocol,
 	allow_shell: bool,
 	tool_names: Vec< String >,
-	memory: Option< Arc< AiwsMemory > >,
-	feedback: Option< Arc< AiwsFeedback > >,
+	memory: Option< Arc< AetherIsleMemory > >,
+	feedback: Option< Arc< AetherIsleFeedback > >,
 	skills: Option< Arc< SkillLibrary > >,
 	launch: crate::LaunchOptions,
 }
 
-impl AiwsContext {
+impl AetherIsleContext {
 	pub fn new( store: Arc< SqliteStore >, config: &RuntimeConfig, tools: &[ ToolSpec ] ) -> Result< Self, AgentError > {
 		let service_url = match reqwest::Url::parse( &config.base_url ) {
 			Ok( url ) => url,
@@ -42,8 +42,8 @@ impl AiwsContext {
 		Ok( Self { store, home: config.home.clone(), workspace: config.workspace.clone(), model: config.model.clone(), service_host, protocol: config.provider.protocol, allow_shell: config.allow_shell, tool_names: tools.iter().map( |tool| tool.name.clone() ).collect(), memory: None, feedback: None, skills: None, launch: config.launch.clone() } )
 	}
 
-	pub fn with_memory( mut self, memory: Arc< AiwsMemory > ) -> Self { self.memory = Some( memory ); self }
-	pub fn with_feedback( mut self, feedback: Arc< AiwsFeedback > ) -> Self { self.feedback = Some( feedback ); self }
+	pub fn with_memory( mut self, memory: Arc< AetherIsleMemory > ) -> Self { self.memory = Some( memory ); self }
+	pub fn with_feedback( mut self, feedback: Arc< AetherIsleFeedback > ) -> Self { self.feedback = Some( feedback ); self }
 	pub fn with_skills( mut self, skills: Arc< SkillLibrary > ) -> Self { self.skills = Some( skills ); self }
 
 	async fn instructions( &self ) -> Result< Vec< ContextRow >, AgentError > {
@@ -91,7 +91,7 @@ impl hermes_core::RequestObserver for FactTrace {
 }
 
 #[ async_trait ]
-impl ContextProvider for AiwsContext {
+impl ContextProvider for AetherIsleContext {
 	async fn context( &self, session: SessionId, messages: &[ Message ] ) -> Result< Vec< ContextBlock >, AgentError > {
 		match self.prepare_context( session, messages ).await {
 			Ok( prepared ) => Ok( prepared.blocks ),

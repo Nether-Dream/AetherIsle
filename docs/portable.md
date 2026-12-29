@@ -1,12 +1,24 @@
-# AiWS 便携版 · 14
+# AetherIsle 便携版 · 15
 
 ND-Astralan · Windows x64 测试版
 
-把整个目录放在可写的位置，保留程序旁的 `AiWS.portable`。程序从自身所在位置寻找档案。换一个终端目录、用快捷方式打开或移动整个文件夹，都能找到同一份记录。
+把整个目录放在可写的位置，保留程序旁的 `AetherIsle.portable`。程序从自身所在位置寻找档案。换一个终端目录、用快捷方式打开或移动整个文件夹，都能找到同一份记录。
+
+## 设置档案的核心提示
+
+打开「设置 → 通用设置 → 核心提示」。初始内容是下列两句。
+
+> 仅在本轮提供了工具时按需调用。请依据实际收到的内容回答，不虚构操作或结果。
+
+修改、清空或恢复默认后，点「保存到当前档案」。下一次发送生效。清空后不会再添加这段提示，重启和切换模型也会保留选择。核心提示以明文保存在档案配置里，随请求发给所选服务，请勿填入密码或密钥。
+
+称呼默认只在本地显示。主动共享的称呼、已启用插件的提示会独立加入请求。可从会话的「⋯ → 上下文」核对。更改提示不会重写历史消息。
+
+本版独立使用新目录。旧版插件的 aiws.context、aiws.scope 和 aiws.page 仍可读取，同一项若新旧声明冲突会拒绝加载。非便携入口优先使用用户目录下的 .aetherisle，找不到对应模式目录时可沿用 .aiws 中的同名目录。环境变量 AETHERISLE_API_KEY 优先，未设置时兼容 AIWS_API_KEY。
 
 ## 先用桌面窗口
 
-双击 **AiWS-Desktop.exe** 直接进入档案。暂时没有模型时，也能搜索和查看历史、写草稿、在「会话管理」里搜索正文、导入、分支、归档、导出，或打开「设置」调整背景和发送快捷键。还没选模型时，发送键保持灰色。首次打开不会自动创建聊天，也不会自动请求模型服务。
+双击 **AetherIsle-Desktop.exe** 直接进入档案。暂时没有模型时，也能搜索和查看历史、写草稿、在「会话管理」里搜索正文、导入、分支、归档、导出，或打开「设置」调整背景和发送快捷键。还没选模型时，发送键保持灰色。首次打开不会自动创建聊天，也不会自动请求模型服务。
 
 ### 设置服务和模型
 
@@ -40,7 +52,7 @@ ND-Astralan · Windows x64 测试版
 - 草稿以明文保存在本机档案的 SQLite 数据库，整库快照也会包含它。会话导出和模型上下文不含草稿。要清空一份草稿，删去输入框里的文字并移除全部附件即可。
 - 按 Ctrl + K 搜索会话，Esc 清除过滤并回到输入框。输入框会随内容增高，到达上限后内部滚动。
 - 右键会话或点行尾 `⋯`，可重命名、分支、导出、归档或恢复。分支复制所选位置之前的历史。左侧「会话管理」可按标题、正文或 ID 搜索，筛选归档和分支，勾选多条批量归档或恢复。
-- 「历史版本」里回退一轮需要再次确认，回退前会保存原版本。恢复版本生成独立会话。导入同样生成新会话，只接受 AiWS JSON 会话格式（`hermes-rust-session-v1`），不接受含系统消息的记录。导入不会恢复原档案的设置、计费或分支关系。默认脱敏导出会省略附件原文，不能代替完整备份。
+- 「历史版本」里回退一轮需要再次确认，回退前会保存原版本。恢复版本生成独立会话。导入同样生成新会话，只接受 AetherIsle JSON 会话格式（`hermes-rust-session-v1`），不接受含系统消息的记录。导入不会恢复原档案的设置、计费或分支关系。默认脱敏导出会省略附件原文，不能代替完整备份。
 - 在聊天页拖入文件，看到「松开即可添加到草稿」后松手。也可以点输入框左下角的「＋」、按 Ctrl + U 多选文件，或在输入框粘贴截图。添加时不会联系模型。点击图片可放大，用卡片上的 × 移除单个附件。打开历史时，滚动到图片附近才会从对应档案读取图片。
 - 发送后，消息下方会提示正在等待模型响应。首次加载模型可能较慢。生成中可点「稍后发送」或「追加要求」。取消或失败后从 `⋯ → 待发队列` 查看、编辑、上移、移除或手动发送。手动发送使用当前模型。
 - 底栏点会话用量就地展开已有的输入、输出、缓存、推理和费用数据。累计用量包括服务上报的摘要请求，不能当作当前上下文占用。
@@ -74,13 +86,13 @@ ND-Astralan · Windows x64 测试版
 | 导出数据库快照 | 交互式 CLI 里用 `/snapshot 新文件.db`，快照仅含数据库 |
 | 导入和启停 MCP 服务器 | 「设置 → MCP 服务器」或 CLI。输入框旁的「工具」可接入当前会话 |
 
-双击 AiWS.exe 后按回车进入 CLI，或输入 2 回车打开 WebUI。CLI 第一次聊天会提示配置模型，WebUI 可以先进入档案。浏览器由本机程序提供页面，自动选择空闲端口。未自动打开时复制终端显示的网址。请保留终端，退出网页服务用 Ctrl+C。仅关闭网页标签不会停止服务。
+双击 AetherIsle.exe 后按回车进入 CLI，或输入 2 回车打开 WebUI。CLI 第一次聊天会提示配置模型，WebUI 可以先进入档案。浏览器由本机程序提供页面，自动选择空闲端口。未自动打开时复制终端显示的网址。请保留终端，退出网页服务用 Ctrl+C。仅关闭网页标签不会停止服务。
 
 在 PowerShell 中也能跳过菜单。
 
 ```powershell
-.\AiWS.exe chat
-.\AiWS.exe web --open --port 0
+.\AetherIsle.exe chat
+.\AetherIsle.exe web --open --port 0
 ```
 
 交互式 CLI 输入 `/help` 查看命令。可用 `/context`、`/compact preview` 预览，`/compact` 压缩，`/fork 标题` 建分支，`/save 路径.json` 导出，`/revisions` 查看版本列表。`/undo` 回退历史，`/retry` 还会重新请求模型。两者都保留回退前版本。
@@ -92,25 +104,25 @@ ND-Astralan · Windows x64 测试版
 先退出占用该档案的窗口，在程序目录打开 PowerShell。第一条命令列出会话，第二条读取最近一条会话的原文。也可以把 latest 换成指定会话的 ID。
 
 ~~~powershell
-.\AiWS.exe sessions
-.\AiWS.exe sessions --continue latest
+.\AetherIsle.exe sessions
+.\AetherIsle.exe sessions --continue latest
 ~~~
 
 ## 终端第一次聊天
 
 如果本机已有一个兼容 OpenAI Chat Completions 流式接口的模型服务，地址为 `http://127.0.0.1:8081/v1`，且只提供一个模型，选好终端入口后按三次回车即可。端口不同就填实际地址。没有模型列表或列表含多个模型时，手填模型名。
 
-首次用终端绑定自定义局域网或云端服务时选择 `remote`，填写接口地址和模型名。需要密钥时在启动环境提供 `AIWS_API_KEY`。密钥不写入配置，换机后需要重新提供。本机模式不发送这个密钥。模型服务、模型权重及其运行环境需要单独准备。
+首次用终端绑定自定义局域网或云端服务时选择 `remote`，填写接口地址和模型名。需要密钥时在启动环境提供 `AETHERISLE_API_KEY`。密钥不写入配置，换机后需要重新提供。本机模式不发送这个密钥。模型服务、模型权重及其运行环境需要单独准备。
 
 终端输入 `/history` 看原文，`/new` 新建会话，`/sessions` 看列表，`/resume ID` 切换，`/exit` 退出。下次启动自动接续上次交互会话。`-z` 单次提问独立保存，不抢占交互位置。
 
 ## 哪些文件跟着你走
 
 ```text
-AiWS-12/
-├── AiWS-Desktop.exe               桌面窗口，可选
-├── AiWS.exe
-├── AiWS.portable                   便携启动标记，保留在程序旁
+AetherIsle-15/
+├── AetherIsle-Desktop.exe         桌面窗口，可选
+├── AetherIsle.exe
+├── AetherIsle.portable             便携启动标记，保留在程序旁
 ├── README.md                       这份说明
 ├── config/
 │   ├── N90-FHD.jpg                 可选的主视图背景
@@ -144,11 +156,11 @@ AiWS-12/
 先退出使用此便携目录的窗口，再在程序目录打开 PowerShell。下面的命令无需模型。
 
 ```powershell
-.\AiWS.exe profile list
-.\AiWS.exe profile rename default "星澜"
-.\AiWS.exe profile create "第二份档案"
-.\AiWS.exe profile use "第二份档案"
-.\AiWS.exe profile list
+.\AetherIsle.exe profile list
+.\AetherIsle.exe profile rename default "星澜"
+.\AetherIsle.exe profile create "第二份档案"
+.\AetherIsle.exe profile use "第二份档案"
+.\AetherIsle.exe profile list
 ```
 
 目录会从 `profiles/default` 变成 `profiles/星澜`，再次改名请使用当前名称。名称可含中文、英文字母、数字、短横线、下划线和内部空格。目标已存在或档案正在使用时会拒绝改名。Windows 上仅调整字母大小写时可先改为另一个未使用的名称。
@@ -159,22 +171,22 @@ AiWS-12/
 
 在程序目录打开 PowerShell。示例已安装，默认停用。可以先阅读 `plugins/star-note/plugin.json`。检查或启停插件无需模型在线。桌面或网页打开「设置 → 插件管理」，先查看提示内容，确认需要之后再启用。开关变更对本窗口后续请求生效。CLI 修改后请重新打开应用。
 
-插件清单的 `extensions` 下可写 `"aiws.scope": "profile"`，让档案分别管理开关。省略此项或设置为 `global` 时使用安装目录的全局开关。可选的 `"aiws.page": "星空便签"` 在启用后向管理侧栏添加一个只读的提示详情页。界面使用纯文本展示。
+插件清单的 `extensions` 下可写 `"aetherisle.scope": "profile"`，让档案分别管理开关。省略此项或设置为 `global` 时使用安装目录的全局开关。可选的 `"aetherisle.page": "星空便签"` 在启用后向管理侧栏添加一个只读的提示详情页。界面使用纯文本展示。
 
 ```powershell
-.\AiWS.exe plugins list
-.\AiWS.exe plugins enable star-note
-.\AiWS.exe -z "根据扩展提示，本次观星计划的代号是什么？"
-.\AiWS.exe plugins disable star-note
+.\AetherIsle.exe plugins list
+.\AetherIsle.exe plugins enable star-note
+.\AetherIsle.exe -z "根据扩展提示，本次观星计划的代号是什么？"
+.\AetherIsle.exe plugins disable star-note
 ```
 
 所有插件放在 `plugins/<插件名>/`。程序只加载已启用的提示。星空便签是一份可运行的开发示例，版本为 `1.0.0-dev.1`。卸载会删除已安装的目录，保留会话。需要保留自行编辑的内容时，先另存清单。仓库中的原始示例在 `docs/examples/star-note/`，发行目录不再复制第二份。
 
-若模型使用了提示，预期回答为「星海472」。制作自己的便签时，只把 `plugin.json` 复制到一个新的空目录，修改 `name`、`version` 和 `extensions["aiws.context"].hint`，再用 `plugins install 目录` 安装。接口版本为 1，仅支持单行文本，每条最多 1024 个 UTF-8 字节，合计预算含标题 4096 字节。
+若模型使用了提示，预期回答为「星海472」。制作自己的便签时，只把 `plugin.json` 复制到一个新的空目录，修改 `name`、`version` 和 `extensions["aetherisle.context"].hint`，再用 `plugins install 目录` 安装。接口版本为 1，仅支持单行文本，每条最多 1024 个 UTF-8 字节，合计预算含标题 4096 字节。
 
 ### 插件版本与启用状态
 
-[Agent Plugins 清单](https://agent-plugins.org/plugin-authors/manifest)推荐使用[语义化版本](https://semver.org/lang/zh-CN/)。只需在清单中填写 `version`。AiWS 在安装报告和列表中推导 `release_channel`，以下分类属于 AiWS 的显示约定。
+[Agent Plugins 清单](https://agent-plugins.org/plugin-authors/manifest)推荐使用[语义化版本](https://semver.org/lang/zh-CN/)。只需在清单中填写 `version`。AetherIsle 在安装报告和列表中推导 `release_channel`，以下分类属于 AetherIsle 的显示约定。
 
 | 清单版本 | 列表显示 |
 | --- | --- |
@@ -195,11 +207,11 @@ AiWS-12/
 终端可用以下命令。将文件名和服务名替换为自己的配置。
 
 ```powershell
-.\AiWS.exe mcp add .\servers.json
-.\AiWS.exe mcp list
-.\AiWS.exe mcp enable demo
-.\AiWS.exe chat --mcp-server demo
-.\AiWS.exe mcp disable demo
+.\AetherIsle.exe mcp add .\servers.json
+.\AetherIsle.exe mcp list
+.\AetherIsle.exe mcp enable demo
+.\AetherIsle.exe chat --mcp-server demo
+.\AetherIsle.exe mcp disable demo
 ```
 
 个人入口暂未接入完整运行时的文件和命令执行工具、动态代码插件、长期记忆检索、独立摘要模型或语音。

@@ -22,6 +22,7 @@ window.addEventListener( "load", async () => {
 		await until( () => window.restoreDraft && !input.disabled, "加载桌面" );
 		const status = await ( await fetch( "/api/status" ) ).json();
 		if( status.profile === "第二份" ) {
+			check( status.personal.preferences.core_prompt == null, "新档案串入了自定义提示" );
 			check( !el( "messages" ).children.length && !input.value && el( "attachment-summary" ).hidden, "档案串入草稿或历史" );
 			input.value = "刚打完就关窗";
 			input.dispatchEvent( new Event( "input" ) );
@@ -32,7 +33,7 @@ window.addEventListener( "load", async () => {
 		if( !status.personal.saved_model ) {
 			const send = async ( action, body ) => {
 				const response = await fetch( "/api/personal/" + action, { method: "POST", headers: {
-					"Content-Type": "application/json", "x-aiws-profile": status.personal.agent_id
+					"Content-Type": "application/json", "x-aetherisle-profile": status.personal.agent_id
 				}, body: JSON.stringify( body ) } );
 				check( response.ok, action + " HTTP " + response.status );
 			};
@@ -42,7 +43,7 @@ window.addEventListener( "load", async () => {
 			return;
 		}
 		const path = "/api/personal/drafts/";
-		const draft = async key => ( await fetch( path + key, { headers: { "x-aiws-profile": status.personal.agent_id } } ) ).json();
+		const draft = async key => ( await fetch( path + key, { headers: { "x-aetherisle-profile": status.personal.agent_id } } ) ).json();
 		if( !location.hash ) {
 			await pause( 150 );
 			check( el( "quick-effort" ).hidden, "本机未知模型不应自动发送强度" );
@@ -54,6 +55,18 @@ window.addEventListener( "load", async () => {
 			await preview( "mapping" );
 			el( "use-model" ).click();
 			await until( () => !el( "quick-effort" ).hidden && !el( "quick-effort" ).disabled, "启用推理调节 " + el( "picker-status" ).textContent );
+			el( "personal-settings" ).click();
+			const core = el( "core-prompt" );
+			check( core.value === status.personal.default_core_prompt && core.value.length > 0, "缺少默认核心提示" );
+			await preview( "settings" );
+			el( "clear-core-prompt" ).click();
+			check( core.value === "", "无法清空" );
+			el( "reset-core-prompt" ).click();
+			check( core.value === status.personal.default_core_prompt, "恢复默认" );
+			core.value = "桌面验收的自定义提示";
+			el( "save-preferences" ).click();
+			await until( () => el( "preferences-result" ).textContent === "已保存到当前档案", "保存核心提示" );
+			el( "return-chat" ).click();
 			const setEffort = async level => {
 				el( "quick-effort" ).click();
 				const item = el( "quick-list" ).querySelector( '[data-level="' + level + '"]' );

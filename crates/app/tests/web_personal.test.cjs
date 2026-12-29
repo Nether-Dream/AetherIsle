@@ -1,5 +1,5 @@
 /*
-Project Path  ->  AiWS :: crates/app/tests/web_personal.test.cjs
+Project Path  ->  AetherIsle :: crates/app/tests/web_personal.test.cjs
 Created User  ->  ND-Astralan
 Created Time  ->  2026-12-18
 */
@@ -36,7 +36,7 @@ async function startPage( override = {}, handler = () => {} ) {
 		calls.push( url );
 		const result = handler( url, opts.body && JSON.parse( opts.body ), opts.headers );
 		if( result ) { return result; }
-		if( url === "/api/status" ) { return json( { profile: "星澜", workspace: "D:/AiWS", personal: { ...info, ...override } } ); }
+		if( url === "/api/status" ) { return json( { profile: "星澜", workspace: "D:/AetherIsle", personal: { ...info, ...override } } ); }
 		if( url.startsWith( "/api/personal/integrations" ) ) { return json( { plugins: [], servers: [] } ); }
 		if( url === "/api/sessions" ) { return json( { sessions: [ { id: "test", title: "留在本机", updated_at: 12 } ] } ); }
 		if( url.endsWith( "/select" ) ) { return json( { messages: [ { role: "user", content: "内容" } ] } ); }
@@ -125,7 +125,7 @@ test( "关窗前完成最后一次写入，旧宿主输入不能覆盖当前档�
 	app.elements.prompt.value = "关窗前最后一个字";
 	app.elements.prompt.dispatchEvent( new app.window.Event( "input" ) );
 	assert.equal( app.ipc.at( -1 ), "draft-pending" );
-	await app.window.aiwsBeforeClose();
+	await app.window.aetherisleBeforeClose();
 	assert.equal( slots.get( "new" ).text, "关窗前最后一个字" );
 	assert.equal( app.ipc.at( -1 ), "close-ready" );
 	const next = await startPage( { drafts: true, desktop: true }, handler );
@@ -162,7 +162,7 @@ test( "草稿读取失败时仍可浏览会话，保存失败时桌面保留未�
 	assert.equal( app.state.selected, "test" );
 	app.elements.prompt.value = "未落盘";
 	app.elements.prompt.dispatchEvent( new app.window.Event( "input" ) );
-	await app.window.aiwsBeforeClose();
+	await app.window.aetherisleBeforeClose();
 	assert.equal( app.ipc.at( -1 ), "close-blocked" );
 	assert.equal( app.elements.prompt.value, "未落盘" );
 	assert.equal( app.elements.prompt.disabled, false );
@@ -415,10 +415,34 @@ test( "离线管理可从空白页进入，操作另一行不会切换会话或�
 	assert.equal( elements.prompt.value, "正在编辑" );
 } );
 
+test( "核心提示用档案值，明确清空后不回填，恢复默认也要保存才生效", async () => {
+	const saved = [];
+	const { id } = await startPage( { default_core_prompt: "来自运行时的两句默认提示" }, ( url, body ) => {
+		if( url === "/api/personal/preferences" ) { saved.push( body.core_prompt ); return new Response( null, { status: 204 } ); }
+	} );
+	const open = () => id( "personal-settings" ).click();
+	const save = () => id( "preferences-form" ).onsubmit( { preventDefault() {} } );
+	open();
+	const core = id( "core-prompt" );
+	assert.equal( core.value, "来自运行时的两句默认提示" );
+	core.value = "用户的提示";
+	await save();
+	id( "clear-core-prompt" ).click();
+	assert.deepEqual( saved, [ "用户的提示" ] );
+	await save();
+	open();
+	assert.equal( core.value, "" );
+	id( "reset-core-prompt" ).click();
+	assert.equal( core.value, "来自运行时的两句默认提示" );
+	assert.deepEqual( saved, [ "用户的提示", "" ] );
+	await save();
+	assert.equal( saved[2], core.value );
+} );
+
 test( "默认档案没有预设名字，保存本地称呼不会自动开启共享", async () => {
 	let preferences;
 	const { id, document, selectSession } = await startPage( {}, ( url, body ) => {
-		if( url === "/api/status" ) { return json( { profile: "default", workspace: "D:/AiWS", personal: info } ); }
+		if( url === "/api/status" ) { return json( { profile: "default", workspace: "D:/AetherIsle", personal: info } ); }
 		if( url === "/api/personal/preferences" ) { preferences = body; return new Response( null, { status: 204 } ); }
 	} );
 	assert.equal( document.querySelector( ".welcome h1" ).textContent, "新会话" );
@@ -484,7 +508,7 @@ test( "左键切换档案，右键打开档案菜单，当前档案不会重复�
 test( "便携请求绑定档案，未发送附件阻止直接切换", async () => {
 	const posts = [];
 	const { id, state, elements } = await startPage( { agent_id: "first" }, ( url, body, headers ) => {
-		if( url !== "/api/status" ) { assert.equal( headers["x-aiws-profile"], "first" ); }
+		if( url !== "/api/status" ) { assert.equal( headers["x-aetherisle-profile"], "first" ); }
 		if( url === "/api/personal/profiles" ) {
 			if( body ) { posts.push( body ); }
 			return json( { current: "first", profiles: [ { name: "甲", id: "first" }, { name: "乙", id: "second" } ] } );
