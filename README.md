@@ -1,6 +1,6 @@
 # AetherIsle
 
-**Hermes Agent 的独立 Rust 重构版** · [项目进度与验收记录](https://www.google.com/search?q=docs%2Fproject-status.md) · [核心建设计划](https://www.google.com/search?q=docs%2Fcore-roadmap.md) · [便携版说明](https://www.google.com/search?q=docs%2Fportable.md) · [迁移状态](https://www.google.com/search?q=docs%2Fmigration-status.md)
+**Hermes Agent 的独立 Rust 重构版** · [文档索引](docs/README.md) · [项目进度与验收记录](docs/project-status.md) · [核心建设计划](docs/core-roadmap.md) · [便携版说明](docs/portable.md) · [迁移状态](docs/migration-status.md)
 
 AetherIsle 是基于 Hermes Agent 源码行为契约进行的独立 Rust 重构，打通了完整的原生运行链路：
 
@@ -10,7 +10,19 @@ AetherIsle 是基于 Hermes Agent 源码行为契约进行的独立 Rust 重构�
 
 * **零 Node.js 启动依赖**：WebUI 的 HTML / CSS / JavaScript 在编译期嵌入二进制；Node.js 仅用于运行前端测试。
 
-* **严谨的工程边界**：Rust 2024 版、根 Workspace 统一管理依赖，禁用 `unsafe`、`unwrap` 与 `expect`，关键状态先持久化再执行副作用。
+* **严谨的工程边界**：Rust 2024 版、根 Workspace 统一管理依赖，主工作区禁用 `unsafe`、`unwrap` 与 `expect`，关键状态先持久化再执行副作用。
+
+## 项目目录
+
+| 目录 | 用途 |
+| --- | --- |
+| [crates/](crates/) | 核心、存储、运行时和应用入口，使用根目录的 Cargo 工作区 |
+| [desktop/](desktop/) | 正式桌面窗口，单独构建，复用主程序的本机 WebUI |
+| [assets/](assets/) | WebUI、星空背景、提示模板和模型预设 |
+| [docs/](docs/README.md) | 使用说明、设计、验收记录和插件示例 |
+| [experiments/](experiments/ui-compare/README.md) | A/B 对照实验，构建正式程序时无需参与 |
+
+构建缓存留在 `target/` 或自己指定的位置，便携包输出到 `outputs/`。个人档案、测试成品和旧版压缩包都不随源码分发。
 
 ## 快速开始
 
@@ -31,14 +43,13 @@ cargo run -p app --no-default-features -- --local --base-url http://127.0.0.1:80
 
 ### 2. 个人精简版（推荐日常使用）
 
-只需要文本、记忆、工具与 MCP 时，可关闭内置语音推理（不链接 ONNX Runtime / DirectML / llama.cpp）。Windows x64 环境需安装 Rust 1.95+ MSVC 工具链与 Visual Studio C++ 构建工具：
+日常聊天可以关闭内置语音推理，省去 ONNX Runtime、DirectML 和 llama.cpp。Windows x64 需要 Rust 1.95 或更高版本的 MSVC 工具链与 Visual Studio C++ 构建工具。下面的命令在 `outputs/` 下创建独立的本地档案，未连接模型时也能打开设置。
 
 ```
 cargo +stable-x86_64-pc-windows-msvc build --locked --target x86_64-pc-windows-msvc -p app --no-default-features
 $app = ".\target\x86_64-pc-windows-msvc\debug\app.exe"
 & $app build-info
-& $app --home ".\.hermes-rust\personal" config setup
-& $app --home ".\.hermes-rust\personal" chat
+& $app --portable --home ".\outputs\personal" web --open --port 0
 
 ```
 
@@ -54,7 +65,7 @@ $app = ".\target\x86_64-pc-windows-msvc\debug\app.exe"
 
 ```
 
-打包为可随身带走的便携版（仅复制可执行文件，不会打包已有档案）：
+在仓库根目录使用上一步的主程序打包。脚本只带入程序、说明、许可和公开示例。桌面包另带星空图，无需在电脑上保留旧项目或测试成品。目标目录必须尚未创建，以保护已有档案。
 
 ```
 # 命令行 + WebUI 便携包
@@ -63,15 +74,15 @@ $app = ".\target\x86_64-pc-windows-msvc\debug\app.exe"
   -Destination .\outputs\AetherIsle
 
 # 带桌面窗口的便携包
-cargo +stable-x86_64-pc-windows-msvc build --manifest-path experiments/ui-compare/Cargo.toml --target-dir target/ui-compare --target x86_64-pc-windows-msvc --release --locked --bin aetherisle-desktop
+cargo +stable-x86_64-pc-windows-msvc build --manifest-path desktop/Cargo.toml --target-dir target/desktop --target x86_64-pc-windows-msvc --release --locked --bin aetherisle-desktop
 .\crates\app\scripts\New-Portable.ps1 `
   -Executable .\target\x86_64-pc-windows-msvc\debug\app.exe `
-  -Desktop .\target\ui-compare\x86_64-pc-windows-msvc\release\aetherisle-desktop.exe `
+  -Desktop .\target\desktop\x86_64-pc-windows-msvc\release\aetherisle-desktop.exe `
   -Destination .\outputs\AetherIsle-Desktop
 
 ```
 
-详见 [便携版使用说明](https://www.google.com/search?q=docs%2Fportable.md) 与 [创建独立 Agent](https://www.google.com/search?q=docs%2Fagent-profiles.md)。
+详见 [便携版使用说明](docs/portable.md) 与 [创建独立 Agent](docs/agent-profiles.md)。
 
 ## 核心能力与架构
 
@@ -90,7 +101,7 @@ cargo +stable-x86_64-pc-windows-msvc build --manifest-path experiments/ui-compar
 
 * **多协议与认证**：`provider.protocol` 支持 `chat_completions`、`anthropic`、`responses`、`gemini`、`bedrock_converse`；支持交互式密钥录入（存入 Windows 凭据管理器，不落盘明文）、环境变量及 OAuth / WIF 等认证方式。
 
-* **长对话与主模型审核压缩**：默认按本地 token 估算触发自动压缩，保留首回合、近期完整回合与当前回合；支持单模型直压、单模型自审、双模型审核或关闭，详见 [外置上下文与主模型审核](https://www.google.com/search?q=docs%2Fcontext-review.md)。
+* **长对话与主模型审核压缩**：默认按本地 token 估算触发自动压缩，保留首回合、近期完整回合与当前回合；支持单模型直压、单模型自审、双模型审核或关闭，详见 [外置上下文与主模型审核](docs/context-review.md)。
 
 * **附件与渲染**：Web / 桌面端支持拖入文件、截图粘贴与 `Ctrl+U`，CLI 使用 `--attach`（最多 8 个、编码后 ≤ 3 MiB）；WebUI 对助手消息做安全 Markdown 渲染，原始 HTML 仅作纯文本显示。
 
@@ -163,9 +174,9 @@ disabled = []
 
 ### 插件与 MCP
 
-* `plugins install` 支持本地目录、Git URL、GitHub `owner/repo` 简写及 `tree/<branch>/<path>` 子目录链接，兼容 [Agent Plugins 1.0.0](https://www.google.com/search?q=https%3A%2F%2Fagent-plugins.org%2Fspecification)、[Agent Skill](https://www.google.com/search?q=https%3A%2F%2Fagentskills.io%2Fspecification)、DSH bundle（仅提取静态 MCP 配置）与原生 Hermes `plugin.yaml` 插件。
+* `plugins install` 支持本地目录、Git URL、GitHub `owner/repo` 简写及 `tree/<branch>/<path>` 子目录链接，兼容 [Agent Plugins 1.0.0](https://agent-plugins.org/specification)、[Agent Skill](https://agentskills.io/specification)、DSH bundle（仅提取静态 MCP 配置）与原生 Hermes `plugin.yaml` 插件。
 
-* 新装插件与 MCP server 默认禁用，需显式 `enable`；MCP 客户端支持 [2026-07-28 规范](https://www.google.com/search?q=https%3A%2F%2Fmodelcontextprotocol.io%2Fspecification%2F2026-07-28) 并向后兼容 `2025-11-25` 的 stdio 与 Streamable HTTP。
+* 新装插件与 MCP server 默认禁用，需显式 `enable`；MCP 客户端支持 [2026-07-28 规范](https://modelcontextprotocol.io/specification/2026-07-28) 并向后兼容 `2025-11-25` 的 stdio 与 Streamable HTTP。
 
 * 修改插件或 MCP 配置后需重启进程以刷新工具目录。
 
@@ -212,13 +223,13 @@ app.exe --home "D:\HermesData" import-history --source "D:\旧数据\state.db"
 app.exe --home "D:\HermesData" history-archive --session "<导入后的会话 ID>"
 
 # 迁移旧版插件事实库 / 反馈库 / memories 目录
-app.exe --home "D:\HermesData" import-aiws --source-home "D:\旧数据" --dry-run
-app.exe --home "D:\HermesData" import-aiws --source-home "D:\旧数据"
-app.exe --home "D:\HermesData" aiws-archive --offset 0 --limit 20
+app.exe --home "D:\HermesData" import-legacy --source-home "D:\旧数据" --dry-run
+app.exe --home "D:\HermesData" import-legacy --source-home "D:\旧数据"
+app.exe --home "D:\HermesData" legacy-archive --offset 0 --limit 20
 
 ```
 
-> **兼容命名说明**：当前构建源码中仍保留部分历史兼容标识符（如便携包名 `AiWS.exe` / `AiWS.portable`、环境变量 `AIWS_PYTHON`、上述 `import-aiws` / `aiws-archive` 子命令及 `memory_aiws_*` 等工具名），后续可按兼容性计划统一迁移。
+> 便携主程序为 `AetherIsle.exe`，启动标记为 `AetherIsle.portable`。旧命令 `import-aiws` 和 `aiws-archive` 仍可作为别名调用。旧版原生插件优先读取 `AETHERISLE_PYTHON`，为空时兼容 `AIWS_PYTHON`。脚本通过 `AETHERISLE_EVENT` 和 `AETHERISLE_DATA` 读取事件，也可继续使用 `AIWS_EVENT` 和 `AIWS_DATA`。`memory_aiws_*` 等历史工具名保持兼容。
 
 ## 开发与验证
 
@@ -234,18 +245,18 @@ npm --prefix crates/app/tests test
 
 ### 代码规范与文档
 
-* 修改代码前请先阅读 [AGENTS.md](https://www.google.com/search?q=AGENTS.md)：硬 Tab（显示宽度 2）、K&R、禁止 `cargo fmt` 全局重排、禁止 `unsafe` / `unwrap` / `expect` / `?` 传播符。
+* 修改代码前请先阅读 [AGENTS.md](AGENTS.md)：硬 Tab（显示宽度 2）、K&R、禁止 `cargo fmt` 全局重排、禁止 `unsafe` / `unwrap` / `expect` / `?` 传播符。
 
 * 详细进度、缺项与各轮验收记录统一归档在：
 
-  * [迁移状态总览](https://www.google.com/search?q=docs%2Fmigration-status.md)
+  * [迁移状态总览](docs/migration-status.md)
 
-  * [第五批说明（当前最新：258 项 Rust 测试 / 32 项前端测试通过）](https://www.google.com/search?q=docs%2Fmigration-round-5.md)
+  * [第五批说明（当前最新：258 项 Rust 测试 / 32 项前端测试通过）](docs/migration-round-5.md)
 
-  * [第四批说明](https://www.google.com/search?q=docs%2Fmigration-round-4.md) · [第三批说明](https://www.google.com/search?q=docs%2Fmigration-round-3.md) · [第二批说明](https://www.google.com/search?q=docs%2Fmigration-round-2.md)
+  * [第四批说明](docs/migration-round-4.md) · [第三批说明](docs/migration-round-3.md) · [第二批说明](docs/migration-round-2.md)
 
-  * [最小形态设计](https://www.google.com/search?q=docs%2Faiws-minimum.md) · [推理与协议](https://www.google.com/search?q=docs%2Freasoning.md) · [个人 CLI 说明](https://www.google.com/search?q=docs%2Fpersonal-cli.md)
+  * [最小形态设计](docs/aiws-minimum.md) · [推理与协议](docs/reasoning.md) · [个人 CLI 说明](docs/personal-cli.md)
 
 ## License
 
-MIT License — 详见 [LICENSE](https://www.google.com/search?q=LICENSE)。
+MIT License — 详见 [LICENSE](LICENSE)。

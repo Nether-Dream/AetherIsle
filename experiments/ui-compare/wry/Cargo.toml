@@ -17,7 +17,3 @@ webview2-com = "0.38"
 
 [target.'cfg(windows)'.dev-dependencies]
 windows-core = "0.61"
-
-[[bin]]
-name = "aetherisle-desktop"
-path = "src/desktop.rs"

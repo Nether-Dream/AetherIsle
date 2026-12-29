@@ -16,7 +16,7 @@ pub fn asset() -> PathBuf {
             return path;
         }
     }
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../测试成品/AiWS-Figma/N90-FHD.jpg")
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../assets/backgrounds/N90-FHD.jpg")
 }
 
 pub fn lines() -> Vec<String> {

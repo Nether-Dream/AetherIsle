@@ -142,7 +142,9 @@ impl Script {
 		for key in [ "PATH", "SystemRoot", "WINDIR", "TEMP", "TMP", "TMPDIR", "LANG", "HOME", "USERPROFILE" ] {
 			if let Some( value ) = std::env::var_os( key ) { command.env( key, value ); }
 		}
-		command.env( "AIWS_EVENT", event ).env( "AIWS_DATA", data );
+		// 脚本运行在清空后的环境中。新旧变量只传同一份已校验的事件，不继承外部同名值。
+		command.env( "AETHERISLE_EVENT", event ).env( "AETHERISLE_DATA", data )
+			.env( "AIWS_EVENT", event ).env( "AIWS_DATA", data );
 		#[ cfg( windows ) ]
 		command.creation_flags( 0x08000000 );
 		let cancel = CancellationToken::new();

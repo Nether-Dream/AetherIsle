@@ -1,6 +1,7 @@
 //! ND-Astralan · 桌面入口只负责窗口、启动和恢复。所有会话都由同目录的 AetherIsle 管理。
 #![windows_subsystem = "windows"]
 #[cfg(all(test, windows))]
+#[path = "../tests/support/faults.rs"]
 mod faults;
 mod limits;
 #[cfg(windows)]
@@ -75,7 +76,14 @@ fn permitted(url: &str, port: u16) -> bool {
 }
 
 fn main() {
-    run(demo::folder());
+    // 便携档案始终跟随窗口程序所在目录，快捷方式的工作目录不影响定位。
+    let Ok(mut root) = std::env::current_exe() else {
+        std::process::exit(2);
+    };
+    if !root.pop() {
+        std::process::exit(2);
+    }
+    run(root);
 }
 
 fn run(root: PathBuf) {
@@ -138,13 +146,13 @@ fn run(root: PathBuf) {
         };
         view.with_initialization_script(&format!(
             "window.checkPort={port};\n{}",
-            include_str!("desktop.attachments.js")
+            include_str!("../tests/desktop.attachments.js")
         ))
     } else {
         view.with_initialization_script(&format!(
             "window.checkReopen={};\n{}",
             root.join("config/personal.json").is_file(),
-            include_str!("desktop.live.js")
+            include_str!("../tests/desktop.live.js")
         ))
     };
     let view = match view.build(&window) {

@@ -4,10 +4,10 @@ $ErrorActionPreference='Stop'
 $root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
 $target = Join-Path $root 'target/ui-compare'
 if (!$Destination) {
-    $Destination = Join-Path $root ('测试成品/AetherIsle-UI-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
+    $Destination = Join-Path $root ('outputs/experiments/AetherIsle-UI-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
 }
 if (Test-Path -LiteralPath $Destination) {throw 'Output already exists'}
-$asset = Join-Path $root '测试成品/AiWS-Figma/N90-FHD.jpg'
+$asset = Join-Path $root 'assets/backgrounds/N90-FHD.jpg'
 if (!$Engine) {
     $mainManifest=Join-Path $root 'Cargo.toml'
     $bin = (& cargo +stable-x86_64-pc-windows-msvc build --locked --message-format=json --manifest-path $mainManifest --target x86_64-pc-windows-msvc -p app --no-default-features | ForEach-Object {$_ | ConvertFrom-Json} | Where-Object {$_.target.name -eq 'app' -and $_.executable} | Select-Object -Last 1)

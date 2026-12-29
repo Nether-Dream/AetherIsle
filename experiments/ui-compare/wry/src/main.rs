@@ -1,9 +1,13 @@
 //! ND-Astralan · 本地界面，显式发送才启动对话进程。
 #![windows_subsystem = "windows"]
 #[cfg(all(test, windows))]
+#[path = "../../../../desktop/tests/support/faults.rs"]
 mod faults;
+// 实验窗口与正式窗口共用重载上限及 WebView2 通知，两套界面分别编译。
+#[path = "../../../../desktop/src/limits.rs"]
 mod limits;
 #[cfg(windows)]
+#[path = "../../../../desktop/src/process.rs"]
 mod process;
 mod recovery;
 #[cfg(all(test, windows))]

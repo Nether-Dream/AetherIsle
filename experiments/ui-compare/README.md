@@ -2,9 +2,11 @@
 
 ND-Astralan · Windows x64 · 本地演示
 
+本目录保留 A/B 对照实验。日常使用的[桌面入口](../../desktop/src/main.rs)独立构建，命令见[仓库首页](../../README.md)。
+
 - A 组运行 `aetherisle-wry.exe`。WebView2 默认优先使用 GPU，硬件加速不可用时由运行时处理软件回退。核显也可以加速，无需手动选版本。WebView2 可能在程序旁生成用户数据目录。
 - B 组运行 `aetherisle-slint.exe`，保留 Slint 软件渲染作为实验对照。
-- 保留同目录的 aetherisle-chat.exe 和 N90-FHD.jpg。照片来自项目已有的 Figma 参考素材，署名 NASA, ESA and the Hubble Heritage Team (STScI/AURA)-ESA/Hubble Collaboration。
+- 保留同目录的 aetherisle-chat.exe 和 N90-FHD.jpg。照片取自仓库的 `assets/backgrounds/`，署名 NASA, ESA and the Hubble Heritage Team (STScI/AURA)-ESA/Hubble Collaboration。
 
 ## 本机对话
 
@@ -39,6 +41,6 @@ ND-Astralan · Windows x64 · 本地演示
 
 ## 从源码构建
 
-独立工作区位于 `experiments/ui-compare`。在源码目录运行 `./Build.ps1`，使用 Rust stable MSVC 和已锁定的依赖打包到新的测试目录。构建脚本先编译主项目精简版 CLI，也可用 -Engine 指定当前版本的预编译程序。工作区中需有 `测试成品/AiWS-Figma/N90-FHD.jpg`。
+独立工作区位于 `experiments/ui-compare`。在源码目录运行 `./Build.ps1`，使用 Rust stable MSVC 和已锁定的依赖打包到 `outputs/experiments/` 下的新目录。构建脚本先编译主项目精简版 CLI，也可用 -Engine 指定当前版本的预编译程序。工作区中需有 `assets/backgrounds/N90-FHD.jpg`。
 
 开发时可单独验证窗口恢复。将 `AETHERISLE_CHECK_DIR` 指向只放有 aetherisle-chat.exe 的新测试目录（绝对路径），将 `WEBVIEW2_USER_DATA_FOLDER` 设为其尚未创建的 webview 子目录。仅在测试终端设置 `AETHERISLE_CHECK_RECOVERY=1`，确保 8081 上有可用的单模型服务，再运行 `cargo +stable-x86_64-pc-windows-msvc test --release --locked -p aetherisle-wry -- --ignored --exact live_controls --nocapture`。测试会模拟该实例的 GPU 和页面进程退出，并发送一条固定的本机测试消息。验收以 GPU 进程号变化、两次页面退出事件、恢复内容和单次发送为准。

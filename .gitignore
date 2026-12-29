@@ -1,4 +1,10 @@
 /target/
+/desktop/target/
+/experiments/ui-compare/target/
+/测试成品/
+/.codex-attachments/
+/hermes_agent.zip
+/HermesAgent-cli-config.zip
 /.cargo/config.toml
 /.vs/
 /.hermes-rust/

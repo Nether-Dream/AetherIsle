@@ -99,7 +99,7 @@ async function checkDesktop( binary, port ) {
 	console.log( "桌面测试目录", folder );
 	fs.copyFileSync( exe, path.join( folder, "AetherIsle.exe" ) );
 	fs.mkdirSync( path.join( folder, "config" ) );
-	fs.copyFileSync( path.resolve( __dirname, "../../../测试成品/AiWS-Figma/N90-FHD.jpg" ), path.join( folder, "config/N90-FHD.jpg" ) );
+	fs.copyFileSync( path.resolve( __dirname, "../../../assets/backgrounds/N90-FHD.jpg" ), path.join( folder, "config/N90-FHD.jpg" ) );
 	fs.writeFileSync( path.join( folder, docx.name ), Buffer.from( docx.data, "base64" ) );
 	fs.writeFileSync( path.join( folder, "观测笔记.md" ), "桌面拖入的资料" );
 	const before = requests.length;
@@ -156,7 +156,11 @@ async function check() {
 			const expected = file === "index.html" ? source.replace( 'data-mode="full"', 'data-mode="personal"' ) : source;
 			assert.ok( embedded === expected, "程序内的界面与源码不符 " + file );
 		}
-		console.log( "通过：程序内九份界面资源与源码一致" );
+		// 从实际运行的程序读取脚本，核对发布清单，避免换行转换或误打包旧文件。
+		const vendor = require( "../../../assets/web/third-party.json" )["markdown-it"];
+		const renderer = await api( "/markdown-it.js" );
+		assert.equal( require( "node:crypto" ).createHash( "sha256" ).update( renderer ).digest( "hex" ), vendor.sha256, "嵌入的 Markdown 脚本与清单不符" );
+		console.log( "通过：程序内九份界面资源与源码一致，Markdown 脚本哈希与清单相符" );
 		await api( "/api/status" );
 		const first = profile;
 		assert.ok( first );

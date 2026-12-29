@@ -1,0 +1,3 @@
+# 保留第三方脚本的原始字节，避免 Windows 自动换行影响 third-party.json 校验。
+/assets/web/markdown-it.js text eol=lf
+/assets/backgrounds/*.jpg binary

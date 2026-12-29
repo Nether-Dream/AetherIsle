@@ -226,7 +226,14 @@ fn hook_block(directory: &Path, reason: &str) -> Value {
 }
 
 async fn start_plugin(directory: &Path, plugin_name: &str) -> Result<(RunningPlugin, HostReady), AgentError> {
-	let python = match std::env::var_os("AIWS_PYTHON") { Some(python) if !python.is_empty() => python, _ => "python".into() };
+	// 优先使用新变量。未填写时保留原有插件宿主配置。
+	let python = match std::env::var_os("AETHERISLE_PYTHON") {
+		Some(python) if !python.is_empty() => python,
+		_ => match std::env::var_os("AIWS_PYTHON") {
+			Some(python) if !python.is_empty() => python,
+			_ => "python".into(),
+		},
+	};
 	let mut command = Command::new(python);
 	command.arg("-u").arg("-c").arg(HOST_SCRIPT).arg(directory).arg(plugin_name).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).kill_on_drop(true);
 	let mut child = match command.spawn() { Ok(child) => child, Err(error) => return Err(AgentError::Tool(format!("启动 Python 插件宿主失败：{error}"))) };

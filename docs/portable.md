@@ -124,6 +124,8 @@ AetherIsle-15/
 ├── AetherIsle.exe
 ├── AetherIsle.portable             便携启动标记，保留在程序旁
 ├── README.md                       这份说明
+├── LICENSE                         项目许可
+├── markdown-it.LICENSE             Markdown 渲染库许可
 ├── config/
 │   ├── N90-FHD.jpg                 可选的主视图背景
 │   ├── reading.json                桌面关窗时记住最近阅读的会话 ID 和滚动位置

@@ -22,7 +22,7 @@ impl Home {
 		let Some( interpreter ) = std::env::split_paths( &path ).map( |dir| dir.join( binary ) ).find( |file| file.is_absolute() && file.is_file() ) else { panic!( "脚本集成测试需要 Python 3" ); };
 		let args = "['-I','-B']";
 		let entry = "main.py";
-		let body = "import os, time\nassert 'AETHERISLE_TEST_SECRET' not in os.environ\nif os.environ['AETHERISLE_EVENT'] == 'slow': time.sleep(10)\nprint(os.environ['AETHERISLE_EVENT'])\nprint(os.environ['AETHERISLE_DATA'])\n";
+		let body = "import os, time\nassert 'AETHERISLE_TEST_SECRET' not in os.environ\nassert os.environ['AETHERISLE_EVENT'] == os.environ['AIWS_EVENT']\nassert os.environ['AETHERISLE_DATA'] == os.environ['AIWS_DATA']\nif os.environ['AETHERISLE_EVENT'] == 'slow': time.sleep(10)\nprint(os.environ['AETHERISLE_EVENT'])\nprint(os.environ['AETHERISLE_DATA'])\n";
 		let manifest = format!( "enabled={enabled}\ninterpreter='{}'\ninterpreter_args={args}\nentry='{entry}'\nevents=['demo','slow']\ntimeout_seconds=3\n", interpreter.display() );
 		if let Err( error ) = fs::write( dir.join( entry ), body ) { panic!( "{error}" ); }
 		if let Err( error ) = fs::write( dir.join( "script.toml" ), manifest ) { panic!( "{error}" ); }

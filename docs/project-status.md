@@ -1,6 +1,13 @@
 # AetherIsle 项目进度与验收记录
 
-ND-Astralan · 2026-12-29 · Windows x64 便携版 15 · 待本人验收
+ND-Astralan · 2026-12-30 · Windows x64 便携版 15 · 待本人验收
+
+**12 月 30 日 · 源码迁移复核**
+
+- 正式桌面入口位于 [desktop/](../desktop/)，有独立的 Cargo 依赖锁。星空图随源码存放在 [assets/backgrounds/](../assets/backgrounds/)。构建命令见[仓库首页](../README.md)。
+- 排除 `experiments/`、各级 `tests/` 和旧版测试成品后，主程序与桌面窗口均可离线构建。便携包的 7 个文件逐项读回一致，初始档案为空。本机模拟服务和隐藏 WebView2 验收通过。
+- 本轮选跑的主工作区测试通过 262 项，另有 10 项在设置 Windows 文件权限时失败。测试环境下 `icacls.exe /?` 也返回 `-1`，迁移前的测试程序可复现备份目录保护失败。权限保护保留，备份、凭据等相关测试仍需在工具正常的环境复核。
+- 60 项前端测试、3 项正式桌面单测、5 项实验窗口与公共演示模块单测通过。验收没有调用付费模型，也没有导入原有个人档案。
 
 **15 使用完整名称 AetherIsle。** 在「设置 → 通用设置 → 核心提示」可以修改、清空、恢复默认，保存到当前档案。聊天称呼、头像和插件各自独立。程序不以软件名自称。14 成品留在原处。
 
@@ -18,7 +25,7 @@ ND-Astralan · 2026-12-29 · Windows x64 便携版 15 · 待本人验收
 
 **10 把日常聊天和管理分成两个全页视图。** 设置左上角可新建、切换档案。模型配置统一放在「模型与服务商」，输入框保留快捷选择。扩展区可以安装静态提示插件，按档案导入 MCP 配置，再按会话选择工具。10 从独立空目录开始，未迁移 09 的任何会话和设置。
 
-本机从仓库根目录打开 `测试成品\AetherIsle-15\AetherIsle-Desktop.exe`。15 使用独立空档案，旧版数据留在原目录。终端和浏览器入口共用同目录的 `AetherIsle.exe`。启动、配置和数据目录见[便携版说明](portable.md)。
+按[仓库首页](../README.md)构建桌面包，打开 `outputs\AetherIsle-Desktop\AetherIsle-Desktop.exe`。原 15 版验收包和档案留在旧工作区，源码不依赖它们。终端和浏览器入口共用同目录的 `AetherIsle.exe`。启动、配置和数据目录见[便携版说明](portable.md)。
 
 ## 1. 我们要交付什么
 
@@ -128,13 +135,13 @@ AetherIsle 是个人智能体的运行环境。用户可以给智能体命名、
 可以从仓库根目录复跑以下命令。脚本会在临时目录创建测试档案，启动程序和本机模拟服务，结束后只清理该次生成的临时目录。
 
 ```powershell
-node .\crates\app\scripts\check-portable.cjs .\测试成品\AetherIsle-15\AetherIsle.exe
+node .\crates\app\scripts\check-portable.cjs .\outputs\AetherIsle-Desktop\AetherIsle.exe
 ```
 
-要一起验证桌面拖放，先在 Windows 构建 [WebView2 桌面测试程序](../experiments/ui-compare/wry/src/desktop.rs)，再把构建输出中 `Executable unittests` 后的 EXE 路径追加到上一条命令末尾。桌面测试使用 `测试成品/AiWS-Figma/N90-FHD.jpg` 和两份合成文档，会额外保留一个隔离目录和七张截图。测试专用的拖放及截图代码未编入发行壳。
+要一起验证桌面拖放，先在 Windows 构建 [WebView2 桌面测试程序](../desktop/src/main.rs)，再把构建输出中 `Executable unittests` 后的 EXE 路径追加到上一条命令末尾。桌面测试使用 `assets/backgrounds/N90-FHD.jpg` 和两份合成文档，会额外保留一个隔离目录和七张截图。测试专用的拖放及截图代码未编入发行壳。
 
 ```powershell
-cargo +stable-x86_64-pc-windows-msvc test --locked --manifest-path .\experiments\ui-compare\Cargo.toml --target-dir .\target\ui-compare --target x86_64-pc-windows-msvc --release -p aetherisle-wry --bin aetherisle-desktop --no-run
+cargo +stable-x86_64-pc-windows-msvc test --locked --manifest-path .\desktop\Cargo.toml --target-dir .\target\desktop --target x86_64-pc-windows-msvc --release --bin aetherisle-desktop --no-run
 ```
 
 覆盖多档案往返切换、失败回退、旧窗口拒写、默认与独立插件开关、重装、模型请求中的提示内容、MCP 发现和实际工具回传、未接入会话隔离、归档断开、终端重启与改名。
