@@ -415,6 +415,76 @@ test( "离线管理可从空白页进入，操作另一行不会切换会话或�
 	assert.equal( elements.prompt.value, "正在编辑" );
 } );
 
+test( "全选只覆盖当前结果，混选只提交需要变更的会话", async () => {
+	const sessions = [ "a", "b", "c" ].map( id => ( { id, title: id, updated_at: 1 } ) );
+	const posts = [];
+	const { id, elements } = await startPage( {}, ( url, body ) => {
+		if( url === "/api/sessions" ) { return json( { sessions, archived: [ "b" ] } ); }
+		if( url === "/api/sessions/search" ) { return json( sessions.slice( 0, 2 ) ); }
+		if( url.endsWith( "/archive" ) ) { posts.push( [ url, body.archived ] ); return json( {} ); }
+	} );
+	elements.manage.click();
+	const all = id( "library-all" ), scope = id( "library-scope" ), query = id( "library-query" );
+	const pick = value => { all.checked = value; all.onchange( { target: all } ); };
+	const first = id( "library-list" ).querySelector( "input" );
+	first.checked = true;
+	first.onchange();
+	assert.equal( all.indeterminate, true );
+	assert.equal( id( "batch-restore" ).disabled, true );
+	pick( true );
+	assert.equal( all.indeterminate, false );
+	assert.match( id( "batch-archive" ).textContent, /2/ );
+	assert.match( id( "batch-restore" ).textContent, /1/ );
+	query.value = "关键词";
+	query.oninput();
+	assert.equal( all.disabled, true );
+	await id( "batch-archive" ).onclick();
+	assert.deepEqual( posts, [] );
+	await id( "library-refresh" ).onclick();
+	pick( true );
+	await id( "batch-archive" ).onclick();
+	assert.deepEqual( posts, [ [ "/api/sessions/a/archive", true ] ] );
+	pick( true );
+	scope.value = "archive";
+	await scope.onchange();
+	assert.equal( all.checked, false );
+	assert.equal( id( "batch-restore" ).disabled, true );
+	pick( true );
+	await id( "batch-restore" ).onclick();
+	assert.deepEqual( posts[1], [ "/api/sessions/b/archive", false ] );
+} );
+
+test( "搜索晚到不能复活旧勾选，批量失败仅保留刷新后仍需重试的项", async () => {
+	const sessions = [ "a", "b", "c" ].map( id => ( { id, title: id, updated_at: 1 } ) );
+	let resolve, archived = [];
+	const { id, elements } = await startPage( {}, ( url ) => {
+		if( url === "/api/sessions" ) { return json( { sessions, archived } ); }
+		if( url === "/api/sessions/search" ) { return new Promise( done => { resolve = done; } ); }
+		if( url.endsWith( "/archive" ) ) {
+			archived = [ "a", "c" ];
+			if( !url.endsWith( "/a/archive" ) ) { throw Error( "网络中断" ); }
+			return json( {} );
+		}
+	} );
+	elements.manage.click();
+	const all = id( "library-all" ), scope = id( "library-scope" ), query = id( "library-query" );
+	query.value = "旧条件";
+	const previous = scope.onchange();
+	query.value = "";
+	await scope.onchange();
+	all.checked = true;
+	all.onchange( { target: all } );
+	resolve( json( [] ) );
+	await previous;
+	assert.equal( all.checked, true );
+	await id( "batch-archive" ).onclick();
+	const checks = Array.from( id( "library-list" ).querySelectorAll( "input" ) );
+	assert.deepEqual( checks.filter( check => check.checked ).map( check => check.getAttribute( "aria-label" ) ), [ "选择 b" ] );
+	assert.equal( all.indeterminate, true );
+	assert.match( id( "library-note" ).textContent, /1 \/ 3/ );
+	assert.equal( id( "batch-restore" ).disabled, true );
+} );
+
 test( "核心提示用档案值，明确清空后不回填，恢复默认也要保存才生效", async () => {
 	const saved = [];
 	const { id } = await startPage( { default_core_prompt: "来自运行时的两句默认提示" }, ( url, body ) => {

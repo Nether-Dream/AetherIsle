@@ -450,7 +450,8 @@ dialog input:focus { border-color: #b4ce91; }
 #library-count { margin-right: auto; color: #bdd0ff; font-size: 13px; }
 #library-list { flex: 1; overflow: auto; margin-top: 10px; scrollbar-width: thin; }
 .library-line { display: flex; gap: 10px; align-items: center; border-top: 1px solid #ffffff12; padding: 5px; }
-.library-line input[type=checkbox] { width: 15px; height: 15px; flex: none; margin: 0; accent-color: #9dbdff; }
+#library .library-select { display: flex; align-items: center; gap: 10px; margin: 0 4px 0 5px; font-size: 14px; cursor: pointer; }
+#library .library-select input, .library-line input[type=checkbox] { width: 15px; height: 15px; flex: none; margin: 0; accent-color: #9dbdff; }
 .library-open { flex: 1; min-width: 0; border: none; border-radius: 8px; padding: 10px 12px; text-align: left; background: transparent; color: #edf1ff; }
 .library-open strong { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .library-open small { display: block; margin-top: 4px; color: #aab9d5; }

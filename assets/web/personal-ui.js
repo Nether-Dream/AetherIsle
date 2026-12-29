@@ -94,20 +94,42 @@ const personalUI = ( () => {
 		return { ...draft, agent: el( "agent-name" ).value.trim(), user: el( "user-name" ).value.trim(), share_names: el( "share-names" ).checked };
 	}
 
-	const selected = new Set();
+	// 只记当前列表里的勾选框，过滤掉的会话不会进入下一次批量操作。
+	const checks = new Map();
+	let searchTimer;
 	let generation = 0, menu, working = false, controller;
 	const libraryNotice = text => { el( "library-note" ).textContent = text; };
+	function selection() {
+		const archive = [], restore = [];
+		for( const [ id, check ] of checks ) {
+			if( !check.checked ) { continue; }
+			if( state.archived.has( id ) ) { restore.push( id ); } else { archive.push( id ); }
+		}
+		return { archive, restore };
+	}
 	function counts() {
-		el( "library-count" ).textContent = state.sessions.length + " 条会话 · " + state.archived.size + " 已归档 · 选中 " + selected.size;
-		el( "batch-archive" ).disabled = !selected.size || working;
-		el( "batch-restore" ).disabled = !selected.size || working;
+		const { archive, restore } = selection(), total = archive.length + restore.length;
+		const all = el( "library-all" );
+		all.disabled = working || !checks.size;
+		all.checked = total > 0 && total === checks.size;
+		all.indeterminate = total > 0 && total < checks.size;
+		const summary = state.sessions.length + " 条会话 · " + state.archived.size + " 已归档";
+		el( "library-count" ).textContent = summary + ( checks.size === state.sessions.length ? "" : " · 当前 " + checks.size ) + " · 选中 " + total;
+		for( const [ id, label, count ] of [ [ "batch-archive", "归档所选", archive.length ], [ "batch-restore", "恢复所选", restore.length ] ] ) {
+			el( id ).disabled = working || !count;
+			el( id ).textContent = count ? label + " (" + count + ")" : label;
+		}
+	}
+	function resetList() {
+		clearTimeout( searchTimer );
+		checks.clear();
+		el( "library-list" ).replaceChildren();
+		counts();
 	}
 	async function libraryList() {
 		const version = ++generation, scope = el( "library-scope" ).value, query = el( "library-query" ).value.trim();
 		const list = el( "library-list" );
-		list.replaceChildren();
-		selected.clear();
-		counts();
+		resetList();
 		let rows = state.sessions;
 		try {
 			if( query ) { rows = await post( "/api/sessions/search", { query, limit: 200 } ); }
@@ -119,7 +141,8 @@ const personalUI = ( () => {
 				const line = node( "div", null, "library-line" ), check = node( "input" );
 				check.type = "checkbox";
 				check.setAttribute( "aria-label", "选择 " + session.title );
-				check.onchange = () => { if( check.checked ) { selected.add( session.id ); } else { selected.delete( session.id ); } counts(); };
+				check.onchange = counts;
+				checks.set( session.id, check );
 				const item = button( "", () => go( session.id ), "library-open" );
 				const meta = [ archived ? "已归档" : "", children.has( session.id ) ? "分支" : "", session.message_count != null ? session.message_count + " 条消息" : "", displayDate( session.updated_at ) ];
 				item.append( node( "strong", session.title ), node( "small", meta.filter( Boolean ).join( " · " ) ) );
@@ -127,9 +150,10 @@ const personalUI = ( () => {
 				line.oncontextmenu = event => { event.preventDefault(); actions( session, line.lastElementChild, event ); };
 				list.append( line );
 			}
+			counts();
 			if( !list.childElementCount ) { list.append( node( "p", query || state.sessions.length ? "没有匹配的会话" : "暂无会话，可导入已有记录。" ) ); }
 			if( query && rows.length === 200 ) { list.append( node( "p", "已检索最近 200 条匹配结果，请细化关键词。" ) ); }
-		} catch( error ) { if( version === generation ) { libraryNotice( error.message ); } }
+		} catch( error ) { if( version === generation ) { libraryNotice( error.message ); } return false; }
 	}
 	function library() {
 		if( !management.show( "library" ) ) { return; }
@@ -139,7 +163,7 @@ const personalUI = ( () => {
 	}
 	async function refresh() {
 		await refreshSessions();
-		if( !el( "library" ).hidden ) { await libraryList(); }
+		if( !el( "library" ).hidden ) { return libraryList(); }
 	}
 	function closeLists() {
 		hideMenu();
@@ -152,19 +176,26 @@ const personalUI = ( () => {
 	}
 	// 批量操作逐条回报结果。部分失败也重新读库，不声称整批成功。
 	async function batch( archived ) {
-		if( working || !selected.size ) { return; }
-		const ids = Array.from( selected );
+		const { archive, restore } = selection();
+		const ids = archived ? archive : restore;
+		if( working || !ids.length ) { return; }
 		working = true;
 		el( "library" ).inert = true;
-		let success = 0, failure = "";
+		const failed = new Set();
+		let failure = "";
 		try {
 			for( const id of ids ) {
-				try { await post( path( id, "archive" ), { archived } ); success++; }
-				catch( error ) { failure = error.message; }
+				try { await post( path( id, "archive" ), { archived } ); }
+				catch( error ) { failed.add( id ); failure = error.message; }
 			}
-			await refresh();
-			libraryNotice( "完成 " + success + " / " + ids.length + ( failure ? " · " + failure : "" ) );
-		} catch( error ) { libraryNotice( error.message ); }
+			if( await refresh() === false ) { return; }
+			// 请求可能在服务端成功后才断线，重新读库后只选回仍需处理的记录。
+			for( const id of failed ) {
+				const check = checks.get( id );
+				if( check && state.archived.has( id ) !== archived ) { check.checked = true; }
+			}
+			libraryNotice( ( archived ? "归档" : "恢复" ) + "完成 " + ( ids.length - failed.size ) + " / " + ids.length + ( failure ? " · " + failure : "" ) );
+		} catch( error ) { resetList(); libraryNotice( "请刷新列表核对结果。" + error.message ); }
 		finally { working = false; el( "library" ).inert = false; counts(); }
 	}
 	async function importFile( file ) {
@@ -417,14 +448,20 @@ const personalUI = ( () => {
 		dialog.querySelector( ".close-dialog" ).onclick = () => { if( !working || controller ) { controller?.abort(); dialog.close(); } };
 		dialog.oncancel = e => { if( working && !controller ) { e.preventDefault(); } else { controller?.abort(); } };
 		el( "library-refresh" ).onclick = async () => {
+			libraryNotice( "" );
 			try { await refresh(); } catch( error ) { libraryNotice( error.message ); }
 		};
 		el( "library-scope" ).onchange = libraryList;
-		let timer;
+		el( "library-all" ).onchange = event => {
+			for( const check of checks.values() ) { check.checked = event.target.checked; }
+			counts();
+		};
 		el( "library-query" ).oninput = () => {
+			// 输入时立即撤销旧选择，避免在等待新搜索的间隙提交上一批。
 			generation++;
-			clearTimeout( timer );
-			timer = setTimeout( libraryList, 220 );
+			resetList();
+			libraryNotice( "" );
+			searchTimer = setTimeout( libraryList, 220 );
 		};
 		el( "batch-archive" ).onclick = () => batch( true );
 		el( "batch-restore" ).onclick = () => batch( false );

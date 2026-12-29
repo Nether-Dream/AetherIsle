@@ -166,7 +166,12 @@ Created Time  ->  2026-10-25 21:50:00 Sun
 					<select id="library-scope" aria-label="筛选会话"><option value="all">全部会话</option><option value="active">未归档</option><option value="archive">已归档</option><option value="branch">分支</option></select>
 					<button type="button" id="library-import" class="secondary-button">导入 JSON</button><input type="file" id="library-file" accept=".json" hidden>
 				</div>
-				<div class="library-actions"><span id="library-count"></span><button type="button" id="batch-archive" class="secondary-button">归档所选</button><button type="button" id="batch-restore" class="secondary-button">恢复所选</button></div>
+				<div class="library-actions">
+					<label class="library-select"><input type="checkbox" id="library-all" disabled>全选当前结果</label>
+					<span id="library-count" aria-live="polite"></span>
+					<button type="button" id="batch-archive" class="secondary-button" disabled>归档所选</button>
+					<button type="button" id="batch-restore" class="secondary-button" disabled>恢复所选</button>
+				</div>
 				<p id="library-note" role="status"></p><div id="library-list"></div>
 			</section>
 			<section class="settings-panel" hidden id="model-picker" aria-labelledby="picker-heading">
