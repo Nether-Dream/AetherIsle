@@ -112,6 +112,19 @@ ND-Astralan · Windows x64 测试版
 
 发送、稍后发送和追加要求共用这套处理。文档原件和提取结果随会话保存在当前档案。需要保留原文件时，用完整 JSON 导出并妥善保管。脱敏导出会省略附件原件和提取结果，模型回复中已经引用的文字仍可能保留。
 
+## 换成自己的图标
+
+把透明背景的 PNG 放进程序目录下的 `config/icons/`，重开桌面窗口或刷新网页即可。比如 `send.png` 替换发送箭头，`more.png` 替换操作菜单的三个点。移走指定文件后，同一位置会恢复内置 SVG。替换对这份程序下的所有档案生效，已设置的个人头像优先显示。
+
+建议使用 48 × 48 或 64 × 64 像素的正方形图片，四边留白均衡。每张宽高不超过 512 像素、文件不超过 128 KiB，所有自定义图标合计不超过 1 MiB。仅识别下表中的小写文件名，使用时加上 `.png` 后缀。同名图标在多个位置共用。
+
+| 位置 | 图标名 |
+| --- | --- |
+| 标志和导航 | `star`、`user`、`sidebar`、`new`、`search`、`back`、`history`、`settings`、`preferences` |
+| 消息与选择 | `send`、`stop`、`plus`、`close`、`more`、`up`、`down`、`check`、`warning` |
+| 会话、档案与文件 | `rename`、`branch`、`copy`、`archive`、`restore`、`switch`、`import`、`export`、`folder`、`file` |
+| 工具与快捷操作 | `tools`、`plugin`、`mcp`、`model`、`effort`、`context`、`queue`、`memory`、`feedback`、`idea`、`notes`、`plan` |
+
 ## 选择入口
 
 | 想做的事 | 在哪里操作 |
@@ -166,6 +179,7 @@ AetherIsle-15/
 ├── markdown-it.LICENSE             Markdown 渲染库许可
 ├── config/
 │   ├── N90-FHD.jpg                 可选的主视图背景
+│   ├── icons/                      可选的本地界面图标
 │   ├── sidebar-v1.json             手动调整后正常关窗时保存侧栏偏好
 │   ├── reading.json                桌面关窗时记住最近阅读的会话 ID 和滚动位置
 │   └── personal.json               接口、模型、档案 ID、最近交互会话 ID 和界面偏好

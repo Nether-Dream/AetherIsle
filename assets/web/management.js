@@ -65,8 +65,10 @@ const management = ( () => {
 		el( next ).hidden = false;
 		el( next ).scrollTop = 0;
 		for( const item of el( "management" ).querySelectorAll( "[data-page]" ) ) {
-			if( item.dataset.page === next && ( item.dataset.plugin || "" ) === plugin ) { item.setAttribute( "aria-current", "page" ); }
-			else { item.removeAttribute( "aria-current" ); }
+			if( item.dataset.page === next && ( item.dataset.plugin || "" ) === plugin ) {
+				item.setAttribute( "aria-current", "page" );
+				item.scrollIntoView?.( { block: "nearest", inline: "nearest" } );
+			} else { item.removeAttribute( "aria-current" ); }
 		}
 		if( next === "profiles" ) { loadProfiles(); }
 		if( first || next === "plugins" || next === "mcp" ) { loadExtensions(); }
@@ -156,7 +158,8 @@ const management = ( () => {
 					select.append( text( "span", "正在使用" ) );
 				}
 				if( quick ) { line.append( select ); list.append( line ); continue; }
-				const more = button( "⋯", () => menu() );
+				const more = button( "", () => menu() );
+				more.dataset.icon = "more";
 				more.className = "session-more";
 				more.setAttribute( "aria-label", "操作档案 " + title );
 				function menu( event ) {
@@ -236,6 +239,7 @@ const management = ( () => {
 						text( "h3", "发送给模型的提示" ), text( "p", hint ), button( "管理插件", () => show( "plugins" ) ) );
 				} );
 				link.dataset.page = "extension";
+				link.dataset.icon = "plugin";
 				link.dataset.plugin = name;
 				links.append( link );
 			}
@@ -402,6 +406,7 @@ const management = ( () => {
 		el( "nav-mcp" ).onclick = () => show( "mcp" );
 		const tools = button( "工具", () => show( "mcp" ) );
 		tools.id = "session-tools";
+		tools.dataset.icon = "tools";
 		el( "attach-files" ).after( tools );
 		for( const [ trigger, id, action, size ] of [ [ "install-plugin", "plugin-file", "install", 64 ], [ "import-server", "server-file", "import", 256 ] ] ) {
 			const input = el( id );

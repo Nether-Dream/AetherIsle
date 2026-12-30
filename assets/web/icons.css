@@ -1,0 +1,90 @@
+/* ND-Astralan · 图标与文字使用独立的布局框。图形只负责装饰，按钮保留文字或 aria-label。 */
+[data-icon]::before {
+	content: "";
+	display: block;
+	flex: none;
+	inline-size: var(--icon-size, 16px);
+	block-size: var(--icon-size, 16px);
+	background: var(--icon-image, currentColor) center / contain no-repeat;
+	mask-image: var(--icon-mask);
+	mask-position: center;
+	mask-repeat: no-repeat;
+	mask-size: contain;
+	pointer-events: none;
+}
+/* 用同一槽位显示本机 PNG 时，保留按钮的颜色、焦点和点击面积。 */
+[data-icon="star"] { --icon-mask: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><path fill='black' d='M12 1C13.2 9.1 14.9 10.8 23 12C14.9 13.2 13.2 14.9 12 23C10.8 14.9 9.1 13.2 1 12C9.1 10.8 10.8 9.1 12 1Z'/></svg>"); }
+[data-icon="new"] { --icon-mask: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><path fill='none' stroke='black' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round' d='M20.5 11.5a8.5 8.5 0 0 1-8.5 8.5 10 10 0 0 1-4.2-1L3 20l1.2-4.6a8.2 8.2 0 0 1-.7-3.9 8.5 8.5 0 0 1 17 0ZM12 8v7m-3.5-3.5h7'/></svg>"); }
+[data-icon="plus"] { --icon-mask: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><path fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round' d='M12 4v16M4 12h16'/></svg>"); }
+[data-icon="sidebar"] { --icon-mask: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><path fill='none' stroke='black' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round' d='M5 4.5h14a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-11a2 2 0 0 1 2-2zM9 5v14'/></svg>"); }
+[data-icon="search"] { --icon-mask: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><path fill='none' stroke='black' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round' d='M17 10.5a6.5 6.5 0 1 1-13 0 6.5 6.5 0 0 1 13 0ZM15.5 15.5l5 5'/></svg>"); }
+[data-icon="close"] { --icon-mask: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><path fill='none' stroke='black' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round' d='M5 5l14 14M19 5 5 19'/></svg>"); }
+[data-icon="send"] { --icon-mask: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><path fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round' d='M12 20V4M4.8 11.2 12 4l7.2 7.2'/></svg>"); }
+[data-icon="stop"] { --icon-mask: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><path fill='black' d='M6 4h12a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Z'/></svg>"); }
+[data-icon="more"] { --icon-mask: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><path fill='black' d='M6.5 12a1.75 1.75 0 1 1-3.5 0 1.75 1.75 0 0 1 3.5 0Zm7.25 0a1.75 1.75 0 1 1-3.5 0 1.75 1.75 0 0 1 3.5 0ZM21 12a1.75 1.75 0 1 1-3.5 0 1.75 1.75 0 0 1 3.5 0Z'/></svg>"); }
+[data-icon="down"] { --icon-mask: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><path fill='none' stroke='black' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round' d='m5 9 7 7 7-7'/></svg>"); }
+[data-icon="up"] { --icon-mask: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><path fill='none' stroke='black' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round' d='m5 15 7-7 7 7'/></svg>"); }
+[data-icon="check"] { --icon-mask: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><path fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round' d='m4 12 5 5L20 6'/></svg>"); }
+[data-icon="user"] { --icon-mask: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><path fill='none' stroke='black' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round' d='M16 8a4 4 0 1 1-8 0 4 4 0 0 1 8 0ZM4 20a8 6 0 0 1 16 0'/></svg>"); }
+[data-icon="folder"] { --icon-mask: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><path fill='none' stroke='black' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round' d='M3 8V6a2 2 0 0 1 2-2h5l2.5 3H19a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8ZM3 10h18'/></svg>"); }
+[data-icon="rename"] { --icon-mask: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><path fill='none' stroke='black' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round' d='M11 5H6a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-5M9 15l1-4 8-8a2.1 2.1 0 0 1 3 3l-8 8-4 1Z'/></svg>"); }
+[data-icon="branch"] { --icon-mask: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><path fill='none' stroke='black' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round' d='M6 3v12m0-4c0-3 12 0 12-5M9 18a3 3 0 1 1-6 0 3 3 0 1 1 6 0ZM21 5a3 3 0 1 1-6 0 3 3 0 1 1 6 0Z'/></svg>"); }
+[data-icon="copy"] { --icon-mask: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><path fill='none' stroke='black' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round' d='M6 8h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-9a2 2 0 0 1 2-2ZM8 5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2'/></svg>"); }
+[data-icon="archive"] { --icon-mask: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><path fill='none' stroke='black' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round' d='M3 4h18v4H3zM5 8v10a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8M10 12h4'/></svg>"); }
+[data-icon="restore"] { --icon-mask: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><path fill='none' stroke='black' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round' d='M3 4h18v4H3zM5 8v10a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8M12 17v-6m-3 3 3-3 3 3'/></svg>"); }
+[data-icon="switch"] { --icon-mask: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><path fill='none' stroke='black' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round' d='M4 8h16l-4-4M20 16H4l4 4'/></svg>"); }
+[data-icon="import"] { --icon-mask: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><path fill='none' stroke='black' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round' d='M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5'/></svg>"); }
+[data-icon="idea"] { --icon-mask: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><path fill='none' stroke='black' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round' d='M9 17c0-3-4-3.5-4-8a7 7 0 0 1 14 0c0 4.5-4 5-4 8ZM10 21h4'/></svg>"); }
+[data-icon="notes"] { --icon-mask: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><path fill='none' stroke='black' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round' d='M6 3h12a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1ZM9 8h6M9 12h6m-6 4h3'/></svg>"); }
+[data-icon="plan"] { --icon-mask: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><path fill='none' stroke='black' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round' d='M4 6l2 2 3-4M4 13l2 2 3-4M4 20l2 2 3-4M13 6h7M13 13h7M13 20h7'/></svg>"); }
+[data-icon="memory"] { --icon-mask: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><path fill='none' stroke='black' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round' d='M20 6c0 4-16 4-16 0s16-4 16 0Zm0 0v12c0 4-16 4-16 0V6m0 6c0 4 16 4 16 0'/></svg>"); }
+[data-icon="feedback"] { --icon-mask: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><path fill='none' stroke='black' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round' d='M4 4h16a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H9l-5 3v-3H3V5a1 1 0 0 1 1-1ZM7 9h10M7 13h6'/></svg>"); }
+[data-icon="settings"] { --icon-mask: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><path fill='none' stroke='black' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round' d='M9.8 3h4.4l.7 2 2 1 2.1-.2 2 3.5-1.1 1.6v2.2l1.1 1.6-2 3.5-2.1-.2-2 1-.7 2H9.8l-.7-2-2-1-2.1.2-2-3.5 1.1-1.6v-2.2L3 9.3l2-3.5 2.1.2 2-1zM15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z'/></svg>"); }
+[data-icon="warning"] { --icon-mask: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><path fill='none' stroke='black' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round' d='M10.3 4a2 2 0 0 1 3.4 0l8 14a1.6 1.6 0 0 1-1.4 2.4H3.7A1.6 1.6 0 0 1 2.3 18zM12 9v4m0 3v.3'/></svg>"); }
+[data-icon="back"] { --icon-mask: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><path fill='none' stroke='black' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round' d='M20 12H4m7-7-7 7 7 7'/></svg>"); }
+[data-icon="preferences"] { --icon-mask: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><path fill='none' stroke='black' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round' d='M4 7h4m4 0h8M4 17h9m4 0h3M8 4h4v6H8zM13 14h4v6h-4z'/></svg>"); }
+[data-icon="history"] { --icon-mask: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><path fill='none' stroke='black' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round' d='M3 5v5h5M3 10a9 9 0 1 1 2 8m7-11v5l4 2'/></svg>"); }
+[data-icon="model"] { --icon-mask: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><path fill='none' stroke='black' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round' d='m12 2 10 5-10 5L2 7zM2 12l10 5 10-5M2 17l10 5 10-5'/></svg>"); }
+[data-icon="plugin"] { --icon-mask: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><path fill='none' stroke='black' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round' d='M4 4h6a2 2 0 1 1 4 0h6v6a2 2 0 1 1 0 4v6h-6a2 2 0 1 0-4 0H4v-6a2 2 0 1 0 0-4z'/></svg>"); }
+[data-icon="mcp"] { --icon-mask: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><path fill='none' stroke='black' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round' d='M8 3v6m8-6v6M5 9h14v2a7 7 0 0 1-14 0zM12 18v4'/></svg>"); }
+[data-icon="file"] { --icon-mask: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'><path fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round' d='M8 11v-5a4 4 0 0 1 8 0v8a6 6 0 0 1-12 0V7m8 0v7a2 2 0 0 1-4 0v-3'/></svg>"); }
+[data-icon="effort"] { --icon-mask: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'><path fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round' d='M4 16V9m6 7V4m6 12v-4'/></svg>"); }
+[data-icon="tools"] { --icon-mask: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'><path fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round' d='M7 3v5M13 3v5M4 8h12v2a6 6 0 0 1-12 0zM10 16v2'/></svg>"); }
+[data-icon="context"] { --icon-mask: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'><path fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round' d='M2 4c3-1 5-1 8 1 3-2 5-2 8-1v12c-3-1-5-1-8 1-3-2-5-2-8-1zM10 5v12'/></svg>"); }
+[data-icon="export"] { --icon-mask: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'><path fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round' d='M10 2v11m-4-4 4 4 4-4M3 13v4h14v-4'/></svg>"); }
+[data-icon="queue"] { --icon-mask: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'><path fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round' d='M7 5h10M7 10h10M7 15h10M3 5h.2M3 10h.2M3 15h.2'/></svg>"); }
+
+.brand-mark { --icon-size: 29px; }
+.workspace-icon, .welcome-emblem { --icon-size: 20px; }
+.message-avatar { --icon-size: 16px; }
+:is(.workspace-icon,.message-avatar).portrait::before { display: none; }
+button:is(.session-more,.close-dialog,.remove-attachment) {
+	display: inline-grid; place-items: center; padding: 0;
+}
+button:is(.session-more,.close-dialog) { inline-size: 30px; block-size: 30px; flex: none; --icon-size: 18px; }
+button.remove-attachment { --icon-size: 13px; }
+.session-line .session-more { inset-block-start: 50%; transform: translateY(-50%); }
+#send { --icon-size: 21px; padding: 0; }
+#attach-files, #sidebar-toggle, #new-session, .settings-nav { --icon-size: 18px; }
+#personal-nav [data-icon] { --icon-size: 17px; }
+#stop { --icon-size: 12px; }
+.search-box[data-icon] { position: relative; }
+.search-box[data-icon]::before { position: absolute; left: 11px; top: 50%; transform: translateY(-50%); color: #a8b6d3; }
+.search-box[data-icon] input { padding-left: 34px; }
+#composer-menu [data-icon]::before, .session-popup [data-icon]::before,
+#personal-nav [data-icon]::before, .settings-nav [data-icon]::before { color: #bdcff6; }
+.session-popup { width: min(198px,calc(100vw - 16px)); }
+.session-popup button[role=menuitem] { display: flex; align-items: center; gap: 10px; padding: 9px 12px; font-size: 13px; }
+.session-popup :is([data-icon="archive"],[data-icon="restore"]) { margin-top: 4px; border-top: 1px solid #ffffff21; border-radius: 0 0 6px 6px; }
+.settings-panel button[data-icon]:not([data-icon="check"]), .chat-stage .suggestions button[data-icon],
+#open-workbench, .workbench-tabs button, .message-branch, #session-tools, #session-usage, #quick-effort, #stop {
+	display: inline-flex; align-items: center; gap: 7px;
+}
+:is(#session-usage,#quick-effort,.model-pill)[data-icon]::before { order: 2; --icon-size: 13px; }
+:is(#session-usage,.model-pill,#quick-effort)[aria-expanded="true"]::before { transform: rotate(180deg); }
+.chat-stage .model-dot[data-icon="warning"] { flex: none; width: 15px; height: 15px; --icon-size: 15px; color: #ffca84; background: none; }
+.picker-list button[data-icon="check"] { position: relative; padding-right: 33px; }
+.picker-list button[data-icon="check"]::before { position: absolute; right: 11px; top: 50%; transform: translateY(-50%); color: #b5d8ff; }
+.picker-list button[aria-pressed="false"]::before { display: none; }
+.chat-stage .suggestions button[data-icon]::before { --icon-size: 15px; color: #bfd2ff; }
+#sidebar-toggle[aria-expanded="false"]::before { color: #9abbff; }

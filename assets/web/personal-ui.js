@@ -37,7 +37,8 @@ const personalUI = ( () => {
 			image.alt = "";
 			image.src = source;
 			span.append( image );
-		} else if( role !== "user" ) { span.textContent = "✦"; }
+		}
+		span.dataset.icon = role === "user" ? "user" : "star";
 	}
 	function heading( head, role ) {
 		if( role !== "assistant" && role !== "user" ) { return; }
@@ -232,13 +233,21 @@ const personalUI = ( () => {
 		return line;
 	}
 	function more( session ) {
-		const trigger = button( "⋯", () => actions( session, trigger ), "session-more" );
+		const trigger = button( "", () => actions( session, trigger ), "session-more" );
+		trigger.dataset.icon = "more";
 		trigger.setAttribute( "aria-label", "操作会话 " + session.title );
 		trigger.setAttribute( "aria-haspopup", "menu" );
 		trigger.setAttribute( "aria-expanded", "false" );
 		return trigger;
 	}
-	const operations = [ "重命名", "分支", "导出", "上下文", "待发队列", "历史版本", "复制会话 ID" ];
+	// 会话和档案菜单共用固定的图标位置，切换语言或字号时不靠字形对齐。
+	const operationIcons = {
+		"重命名": "rename", "分支": "branch", "导出": "export", "上下文": "context",
+		"待发队列": "queue", "历史版本": "history", "复制会话 ID": "copy",
+	};
+	const operations = Object.keys( operationIcons );
+	const menuIcons = { ...operationIcons, "归档": "archive", "恢复": "restore", "通用设置": "settings",
+		"切换到此档案": "switch", "复制档案名称": "copy", "复制档案 ID": "copy" };
 	function available() {
 		return state.ready && !busy() && !working && !state.loading && !state.managing &&
 			!state.attachmentLoading && !state.closing && !submitting && !queuePosting;
@@ -266,6 +275,7 @@ const personalUI = ( () => {
 		const item = button( "从此处分支", () => {
 			if( id === state.selected ) { sessionCommand( "分支", index ); }
 		}, "message-branch" );
+		item.dataset.icon = "branch";
 		item.title = "复制此条之前的记录，原会话保持不变";
 		article.querySelector( ".message-heading" ).append( item );
 	}
@@ -298,6 +308,7 @@ const personalUI = ( () => {
 				run();
 			} );
 			item.setAttribute( "role", "menuitem" );
+			if( menuIcons[label] ) { item.dataset.icon = menuIcons[label]; }
 			item.tabIndex = -1;
 			popup.append( item );
 		}
@@ -570,8 +581,9 @@ const personalUI = ( () => {
 				event.preventDefault();
 			}
 		} );
-		const current = button( "⋯", () => actions( state.sessions.find( s => s.id === state.selected ), current ), "session-more" );
+		const current = button( "", () => actions( state.sessions.find( s => s.id === state.selected ), current ), "session-more" );
 		current.id = "current-actions";
+		current.dataset.icon = "more";
 		current.setAttribute( "aria-label", "当前会话操作" );
 		current.setAttribute( "aria-haspopup", "menu" );
 		current.setAttribute( "aria-expanded", "false" );

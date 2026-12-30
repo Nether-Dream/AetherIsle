@@ -29,7 +29,7 @@ if ($Desktop) {
 }
 if (Test-Path -LiteralPath $Destination) { throw 'Destination already exists. Choose a new folder to preserve all profiles.' }
 $root = (New-Item -ItemType Directory -Path $Destination).FullName
-foreach ($subdir in @('config', 'profiles/default', 'plugins')) {
+foreach ($subdir in @('config', 'config/icons', 'profiles/default', 'plugins')) {
     [void][IO.Directory]::CreateDirectory((Join-Path $root $subdir))
 }
 $exe = Join-Path $root 'AetherIsle.exe'

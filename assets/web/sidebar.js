@@ -38,6 +38,7 @@ async function bindSidebar() {
 	if( !sidebar.id ) { sidebar.id = "chat-sidebar"; }
 	const toggle = document.createElement( "button" );
 	toggle.id = "sidebar-toggle";
+	toggle.dataset.icon = "sidebar";
 	toggle.type = "button";
 	toggle.setAttribute( "aria-controls", sidebar.id );
 	crumb.before( toggle );

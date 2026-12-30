@@ -255,8 +255,10 @@ impl Personal {
 			problem: None, revision: Some( uuid::Uuid::new_v4() ), ..self.clone() }
 	}
 
-	pub fn background( &self ) -> PathBuf {
-		if self.agent_id.is_some() { self.root.join( "config/N90-FHD.jpg" ) } else { self.settings_dir.join( "N90-FHD.jpg" ) }
+	pub fn background( &self ) -> PathBuf { self.visual_assets().join( "N90-FHD.jpg" ) }
+
+	pub fn visual_assets( &self ) -> PathBuf {
+		if self.agent_id.is_some() { self.root.join( "config" ) } else { self.settings_dir.clone() }
 	}
 
 	pub fn update_preferences( &mut self, next: Preferences ) -> Result< (), AgentError > {

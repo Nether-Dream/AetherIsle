@@ -103,7 +103,7 @@ function message( role, text, attachments = [], index = null ) {
 	heading.className = "message-heading";
 	const avatar = document.createElement( "span" );
 	avatar.className = "message-avatar";
-	avatar.textContent = role === "user" ? ( personal ? "" : "你" ) : personal ? "✦" : "H";
+	if( !personal ) { avatar.dataset.icon = role === "user" ? "user" : "star"; }
 	const label = document.createElement( "span" );
 	label.textContent = role === "user" ? "你" : role === "system" ? "会话提示" : assistantName;
 	heading.append( avatar, label );
@@ -197,7 +197,7 @@ function renderAttachments( parent, attachments, index = null ) {
 			remove.type = "button";
 			remove.className = "remove-attachment";
 			remove.setAttribute( "aria-label", "移除" + label );
-			remove.textContent = "×";
+			remove.dataset.icon = "close";
 			remove.onclick = () => {
 				if( elements.attach.disabled || state.attachments !== attachments ) { return; }
 				state.attachments = attachments.filter( ( _, i ) => i !== slot );
@@ -930,7 +930,7 @@ async function refreshUsage() {
 		const total = data.requests_with_usage && Number.isSafeInteger( usage.input_tokens ) && Number.isSafeInteger( usage.output_tokens )
 			&& Number.isSafeInteger( usage.input_tokens + usage.output_tokens )
 			? "累计 " + usageNumber( usage.input_tokens + usage.output_tokens ) + " tok" : "会话用量";
-		button.textContent = rounds + " 轮  ·  " + total + "  ⌃";
+		button.textContent = rounds + " 轮  ·  " + total;
 		button.hidden = false;
 	} catch {
 		if( version === usageVersion ) { button.hidden = true; }
@@ -957,12 +957,10 @@ function personalPage() {
 	const find = selector => document.querySelector( selector );
 	find( ".brand" ).setAttribute( "aria-label", "AetherIsle · 新会话" );
 	find( ".brand" ).onclick = event => { event.preventDefault(); elements.newButton.click(); };
-	find( ".brand-mark" ).textContent = "✦";
 	find( ".brand > :last-child" ).textContent = "AetherIsle";
 	find( ".star-orbit" ).removeAttribute( "hidden" );
 	find( ".welcome-emblem" ).hidden = true;
 	find( ".eyebrow" ).hidden = true;
-	find( ".workspace-icon" ).textContent = "✧";
 	find( ".workspace-label" ).textContent = "个人档案";
 	find( "label[for=prompt]" ).textContent = "发送消息";
 	elements.prompt.rows = 1;
@@ -994,7 +992,6 @@ function personalPage() {
 	elements.manage.removeAttribute( "aria-haspopup" );
 	byId( "personal-settings" ).removeAttribute( "aria-haspopup" );
 	nav.append( byId( "personal-settings" ) );
-	for( const icon of nav.querySelectorAll( "svg" ) ) { icon.removeAttribute( "hidden" ); }
 	find( ".topbar-actions" ).hidden = true;
 	elements.attach.after( find( ".keyboard-hint" ), find( ".model-pill" ) );
 	const stage = document.createElement( "div" );
@@ -1027,6 +1024,7 @@ function personalPage() {
 	find( ".suggestions" ).querySelectorAll( "button" ).forEach( ( button, i ) => {
 		const [ title, prompt ] = examples[ i ];
 		button.textContent = title;
+		button.dataset.icon = [ "idea", "notes", "plan" ][i];
 		button.dataset.prompt = prompt;
 	} );
 }
@@ -1089,7 +1087,8 @@ function connectionSettings( status ) {
 		strength.hidden = !modelSelected || !rule?.enabled;
 		strength.textContent = "推理 · " + ( effortNames[effort] || "默认" );
 		strength.title = ( state.selected ? "仅本会话" : "档案默认" ) + " · 调整 " + label + " 的推理强度";
-		byId( "model-name" ).textContent = problem ? "⚠ " + ( label || "检查模型设置" ) : label || "选择模型";
+		byId( "model-name" ).textContent = label || ( problem ? "检查模型设置" : "选择模型" );
+		if( problem ) { dot.dataset.icon = "warning"; } else { delete dot.dataset.icon; }
 		pill.title = [ scope, endpoint, id, problem ].filter( Boolean ).join( " · " );
 		byId( "model-name" ).title = pill.title;
 		dot.dataset.probe = problem ? "warning" : state.selection ? "" : probeState;

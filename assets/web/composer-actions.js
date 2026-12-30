@@ -109,6 +109,7 @@ function bindComposerActions() {
 			row.tabIndex = -1;
 			row.id = "composer-command-" + name;
 			row.dataset.command = name;
+			row.dataset.icon = name;
 			row.setAttribute( "role", "option" );
 			for( const [ css, text ] of [ [ "label", label ], [ "key", "/" + name ], [ "detail", detail ] ] ) {
 				const span = document.createElement( "span" );

@@ -77,7 +77,10 @@ Created Time  ->  2026-10-26 10:15:00 Mon
 		} catch( error ) { if( revision === generation ) { status.textContent = error.message; } }
 	}
 	for( const [ key, title, filter ] of [ [ "files", "文件与搜索", ( tool ) => /file|patch|document|directory/.test( tool.name ) ], [ "memory", "记忆与事实", ( tool ) => /memory|fact/.test( tool.name ) ], [ "feedback", "反馈记录", ( tool ) => /feedback/.test( tool.name ) ], [ "resources", "本地模型", ( tool ) => /model_aiws/.test( tool.name ) ], [ "skills", "技能与待办", ( tool ) => /skill|todo|session_search/.test( tool.name ) ], [ "history", "历史与导入", () => false ], [ "profiles", "配置与工作区", () => false ], [ "tools", "全部工具", () => true ], [ "context", "规则与上下文", () => false ], [ "settings", "模型与设置", () => false ], [ "accounts", "账号登录", () => false ] ] ) {
-		const tab = button( title, () => category( key, title, filter ) ); tab.dataset.category = key; tabs.append( tab );
+		const tab = button( title, () => category( key, title, filter ) );
+		tab.dataset.category = key;
+		tab.dataset.icon = { files: "folder", resources: "model", skills: "plan", profiles: "preferences", accounts: "user" }[key] || key;
+		tabs.append( tab );
 	}
 	byId( "open-workbench" ).addEventListener( "click", () => { dialog.showModal(); tabs.firstChild.click(); } );
 	function historyPanel() {

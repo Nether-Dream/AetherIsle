@@ -27,6 +27,7 @@ function modelButton( parent, text, active, action, subtitle ) {
 	button.type = "button";
 	button.textContent = text;
 	button.setAttribute( "aria-pressed", String( active ) );
+	button.dataset.icon = "check";
 	if( subtitle ) {
 		const small = document.createElement( "small" );
 		small.textContent = subtitle;

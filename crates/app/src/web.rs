@@ -23,6 +23,7 @@ use tokio_stream::wrappers::ReceiverStream;
 use tokio_util::{ sync::CancellationToken, task::TaskTracker };
 use uuid::Uuid;
 
+mod icons;
 mod personal_models;
 mod session_models;
 use session_models::RequestModel;
@@ -225,6 +226,7 @@ fn chat_routes( state: Arc< ChatState > ) -> Router {
 	let mut app = Router::new()
 		.route( "/management.js", get( || async { ( [ ( header::CONTENT_TYPE, "text/javascript; charset=utf-8" ) ], MANAGEMENT_JS ) } ) )
 		.route( "/personal-ui.js", get( || async { ( [ ( header::CONTENT_TYPE, "text/javascript; charset=utf-8" ) ], PERSONAL_UI ) } ) )
+		.route( "/icons.css", get( icons::get_icons ) )
 		.route( "/app.css", get( || async { ( [ ( header::CONTENT_TYPE, "text/css; charset=utf-8" ) ], CSS ) } ) )
 		.route( "/model-picker.js", get( || async { ( [ ( header::CONTENT_TYPE, "text/javascript; charset=utf-8" ) ], MODEL_PICKER ) } ) )
 		.route( "/app.js", get( || async { ( [ ( header::CONTENT_TYPE, "text/javascript; charset=utf-8" ) ], JAVASCRIPT ) } ) )
