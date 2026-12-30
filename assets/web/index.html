@@ -12,6 +12,7 @@ Created Time  ->  2026-10-25 21:50:00 Sun
 	<title>AetherIsle · 工作空间</title>
 	<link rel="stylesheet" href="/app.css">
 	<link rel="stylesheet" href="/workbench.css">
+	<link rel="stylesheet" href="/sidebar.css">
 	<script src="/markdown-it.js" defer></script>
 	<script src="/markdown.js" defer></script>
 	<script src="/model-picker.js" defer></script>
@@ -19,6 +20,8 @@ Created Time  ->  2026-10-25 21:50:00 Sun
 	<script src="/management.js" defer></script>
 	<script src="/attachments.js" defer></script>
 	<script src="/drafts.js" defer></script>
+	<script src="/sidebar.js" defer></script>
+	<script src="/composer-actions.js" defer></script>
 	<script src="/app.js" defer></script>
 	<script src="/workbench.js" defer></script>
 </head>
@@ -67,6 +70,7 @@ Created Time  ->  2026-10-25 21:50:00 Sun
 			</div>
 			<div class="composer-area">
 				<form class="composer" id="composer">
+					<div id="composer-menu" role="listbox" aria-label="输入快捷操作" hidden></div>
 					<div id="draft-warning" role="alert" hidden>
 						<span id="draft-error"></span>
 						<button id="draft-retry" type="button">重试保存</button>
@@ -170,7 +174,15 @@ Created Time  ->  2026-10-25 21:50:00 Sun
 				</form>
 			</section>
 			<section class="settings-panel" hidden id="library" aria-label="会话管理">
-				<div class="dialog-heading"><h2>会话管理</h2><button type="button" id="library-refresh" class="secondary-button">刷新列表</button></div>
+				<div class="dialog-heading">
+					<h2>会话管理</h2>
+					<button type="button" id="profile-usage-toggle" class="secondary-button" aria-expanded="false" aria-controls="profile-usage-panel">档案用量</button>
+					<button type="button" id="library-refresh" class="secondary-button">刷新列表</button>
+				</div>
+				<section id="profile-usage-panel" aria-label="当前档案累计用量" hidden>
+					<dl id="profile-usage-details"></dl>
+					<p id="profile-usage-note" role="status"></p>
+				</section>
 				<div class="library-actions">
 					<input type="search" id="library-query" placeholder="搜索标题、正文或 ID" aria-label="全文搜索">
 					<select id="library-scope" aria-label="筛选会话"><option value="all">全部会话</option><option value="active">未归档</option><option value="archive">已归档</option><option value="branch">分支</option></select>

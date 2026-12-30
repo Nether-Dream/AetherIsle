@@ -216,7 +216,14 @@ const personalUI = ( () => {
 		el( "usage-dialog" ).hidden = true;
 		el( "session-usage" ).setAttribute( "aria-expanded", "false" );
 	}
-	function hideMenu() { menu?.remove(); menu = null; }
+	function hideMenu( restore = false ) {
+		if( !menu ) { return; }
+		const { anchor, popup } = menu;
+		menu = null;
+		anchor.setAttribute( "aria-expanded", "false" );
+		popup.remove();
+		if( restore && anchor.isConnected ) { anchor.focus( { preventScroll: true } ); }
+	}
 	function row( session, item ) {
 		const line = node( "div", null, "session-line" );
 		line.append( item, more( session ) );
@@ -226,28 +233,72 @@ const personalUI = ( () => {
 	function more( session ) {
 		const trigger = button( "⋯", () => actions( session, trigger ), "session-more" );
 		trigger.setAttribute( "aria-label", "操作会话 " + session.title );
+		trigger.setAttribute( "aria-haspopup", "menu" );
+		trigger.setAttribute( "aria-expanded", "false" );
 		return trigger;
 	}
+	const operations = [ "重命名", "分支", "导出", "上下文", "待发队列", "历史版本", "复制会话 ID" ];
+	function available() {
+		return state.ready && !busy() && !working && !state.loading && !state.managing &&
+			!state.attachmentLoading && !state.closing && !submitting && !queuePosting;
+	}
+	function chatReady() {
+		return available() && el( "management" ).hidden &&
+			![ ...document.querySelectorAll( "dialog" ) ].some( dialog => dialog.open || dialog.hasAttribute( "open" ) );
+	}
+	// 输入区只能操作当前会话。归档和恢复必须从绑定具体会话的菜单选择。
+	function sessionCommand( op, through ) {
+		if( !operations.includes( op ) || !state.selected || !chatReady() || el( "current-actions" ).disabled ) { return false; }
+		const session = state.sessions.find( item => item.id === state.selected );
+		if( !session ) { return false; }
+		if( state.archived.has( session.id ) && op !== "导出" && op !== "复制会话 ID" ) {
+			notice( "请先从会话菜单恢复已归档的会话。", true );
+			return false;
+		}
+		hideMenu();
+		hideUsage();
+		action( session, op, through );
+		return true;
+	}
 	function branch( article, index ) {
+		const id = state.selected;
 		const item = button( "从此处分支", () => {
-			const session = state.sessions.find( s => s.id === state.selected );
-			if( session && !busy() ) { action( session, "分支", index ); }
+			if( id === state.selected ) { sessionCommand( "分支", index ); }
 		}, "message-branch" );
 		item.title = "复制此条之前的记录，原会话保持不变";
 		article.querySelector( ".message-heading" ).append( item );
 	}
 	function actions( session, anchor, event ) {
-		if( busy() || state.loading || working || !session ) { return; }
+		if( !session || !available() || anchor.disabled ) { return; }
 		const archived = state.archived.has( session.id );
-		const ops = [ "重命名", "分支", "导出", "上下文", "待发队列", "历史版本", archived ? "恢复" : "归档" ];
-		openMenu( anchor, ops.map( op => [ op, () => action( session, op ) ] ), event );
+		const ops = [ ...operations, archived ? "恢复" : "归档" ];
+		openMenu( anchor, ops.map( op => [ op, () => {
+			// 打开菜单后可能发生刷新或切换，不能把旧菜单的操作转给另一条会话。
+			if( !available() || !anchor.isConnected || anchor.disabled || archived !== state.archived.has( session.id ) ) { return; }
+			if( anchor.id === "current-actions" && ( session.id !== state.selected || !chatReady() ) ) { return; }
+			action( session, op );
+		} ] ), event );
 	}
 	function openMenu( anchor, entries, event ) {
 		hideMenu();
+		hideUsage();
+		if( !entries.length ) { return; }
 		const popup = node( "div", null, "session-popup" );
-		menu = popup;
+		menu = { popup, anchor, index: 0 };
+		anchor.setAttribute( "aria-haspopup", "menu" );
+		anchor.setAttribute( "aria-expanded", "true" );
+		popup.setAttribute( "role", "menu" );
+		popup.setAttribute( "aria-label", anchor.getAttribute( "aria-label" ) || anchor.textContent );
 		for( const [ label, run ] of entries ) {
-			popup.append( button( label, () => { hideMenu(); run(); } ) );
+			// 先还原焦点，随后打开的模态框会自行接管并在关闭时归还焦点。
+			const item = button( label, () => {
+				if( menu?.popup !== popup ) { return; }
+				hideMenu( true );
+				run();
+			} );
+			item.setAttribute( "role", "menuitem" );
+			item.tabIndex = -1;
+			popup.append( item );
 		}
 		( anchor.closest( "dialog" ) || document.body ).append( popup );
 		const bounds = anchor.getBoundingClientRect();
@@ -263,6 +314,19 @@ const personalUI = ( () => {
 		const dialog = el( "session-action" ), body = el( "action-body" ), note = el( "action-note" );
 		const version = ++actionVersion;
 		const id = session.id, url = suffix => path( id, suffix );
+		if( op === "复制会话 ID" ) {
+			try {
+				await navigator.clipboard.writeText( id );
+				if( version === actionVersion ) {
+					if( !el( "library" ).hidden ) { libraryNotice( "已复制会话 ID" ); }
+					else { notice( "已复制会话 ID", true ); }
+				}
+				return;
+			} catch {
+				// 剪贴板不可用时只在操作框展示原始 ID，不写入聊天草稿。
+				if( version !== actionVersion ) { return; }
+			}
+		}
 		if( op === "归档" || op === "恢复" ) {
 			if( working ) { return; }
 			working = true;
@@ -300,7 +364,13 @@ const personalUI = ( () => {
 			return box;
 		};
 		try {
-			if( op === "重命名" || op === "分支" ) {
+			if( op === "复制会话 ID" ) {
+				const box = input( id, "会话 ID" );
+				box.readOnly = true;
+				note.textContent = "无法访问剪贴板，请手动复制会话 ID。";
+				box.focus();
+				box.select?.();
+			} else if( op === "重命名" || op === "分支" ) {
 				const fork = op === "分支";
 				const box = input( fork ? session.title.slice( 0, 110 ) + " · 分支" : session.title, "会话标题" );
 				box.maxLength = 120;
@@ -337,7 +407,7 @@ const personalUI = ( () => {
 						if( other ) { body.append( button( ( link.child === id ? "来源 · " : "后续 · " ) + other.title, () => go( target ) ) ); }
 					}
 				}
-				box.onkeydown = e => { if( e.key === "Enter" && !e.isComposing ) { save.click(); } };
+				box.onkeydown = e => { if( e.key === "Enter" && !e.repeat && !e.isComposing && e.keyCode !== 229 ) { save.click(); } };
 				box.focus();
 				box.select?.();
 			} else if( op === "导出" ) {
@@ -420,6 +490,58 @@ const personalUI = ( () => {
 			if( !stale() ) { note.textContent = error.message; }
 		}
 	}
+	function menuKey( event ) {
+		const { key } = event;
+		if( key === "Escape" || key === "Tab" ) {
+			if( key === "Escape" ) { event.preventDefault(); }
+			hideMenu( true );
+			return;
+		}
+		if( event.ctrlKey || event.altKey || event.metaKey || event.shiftKey ) { return; }
+		const items = menu.popup.children, count = items.length;
+		const focused = [ ...items ].indexOf( event.target );
+		const index = focused < 0 ? menu.index : focused;
+		if( key === "ArrowDown" ) { menu.index = ( index + 1 ) % count; }
+		else if( key === "ArrowUp" ) { menu.index = ( index + count - 1 ) % count; }
+		else if( key === "Home" ) { menu.index = 0; }
+		else if( key === "End" ) { menu.index = count - 1; }
+		else if( key === "Enter" || key === " " ) {
+			event.preventDefault();
+			if( !event.repeat ) { items[index].click(); }
+			return;
+		} else { return; }
+		event.preventDefault();
+		items[menu.index].focus();
+	}
+	function chatKey( event ) {
+		if( event.defaultPrevented || event.isComposing || event.keyCode === 229 || event.getModifierState?.( "AltGraph" ) ) { return; }
+		if( menu ) { menuKey( event ); return; }
+		if( !el( "usage-dialog" ).hidden ) {
+			if( event.key === "Escape" ) { event.preventDefault(); hideUsage(); el( "session-usage" ).focus(); }
+			return;
+		}
+		if( event.repeat || event.metaKey || el( "composer-menu" )?.hidden === false ) { return; }
+		if( !event.ctrlKey ) {
+			if( !event.altKey && !event.shiftKey && ( event.key === "ArrowDown" || event.key === "ArrowUp" ) && event.target.matches?.( "button.session-more" ) ) {
+				event.preventDefault();
+				event.target.click();
+				if( menu && event.key === "ArrowUp" ) { menuKey( event ); }
+			}
+			return;
+		}
+		const key = event.key.toLowerCase();
+		const alt = event.altKey && !event.shiftKey;
+		const fork = event.shiftKey && !event.altKey && key === "f";
+		if( !fork && !( alt && ( key === "g" || key === "n" ) ) ) { return; }
+		if( !chatReady() ) { return; }
+		if( event.target !== elements.prompt && event.target.closest?.( "input, textarea, select, [contenteditable]" ) ) { return; }
+		if( key === "n" ) {
+			if( elements.newButton.disabled || !el( "draft-warning" ).hidden ) { return; }
+			event.preventDefault();
+			// 沿用按钮的草稿保存和冲突检查。已在新会话时只聚焦，不重载草稿。
+			if( state.selected ) { elements.newButton.click(); } else { elements.prompt.focus(); }
+		} else if( sessionCommand( fork ? "分支" : "重命名" ) ) { event.preventDefault(); }
+	}
 	function init() {
 		// 桌面外壳没有浏览器导航，文本选择和输入框仍保留系统编辑菜单。
 		document.addEventListener( "contextmenu", event => {
@@ -430,6 +552,9 @@ const personalUI = ( () => {
 		const current = button( "⋯", () => actions( state.sessions.find( s => s.id === state.selected ), current ), "session-more" );
 		current.id = "current-actions";
 		current.setAttribute( "aria-label", "当前会话操作" );
+		current.setAttribute( "aria-haspopup", "menu" );
+		current.setAttribute( "aria-expanded", "false" );
+		elements.newButton.setAttribute( "aria-keyshortcuts", "N Control+Alt+N" );
 		document.querySelector( ".topbar" ).append( current );
 		const usage = el( "usage-dialog" );
 		el( "session-usage" ).onclick = () => {
@@ -439,17 +564,20 @@ const personalUI = ( () => {
 		};
 		usage.querySelector( ".close-dialog" ).onclick = hideUsage;
 		document.addEventListener( "pointerdown", event => {
-			if( !menu?.contains( event.target ) ) { hideMenu(); }
+			if( !menu?.popup.contains( event.target ) ) { hideMenu(); }
 			if( !usage.contains( event.target ) && !el( "session-usage" ).contains( event.target ) ) { hideUsage(); }
 		} );
-		document.addEventListener( "keydown", event => {
-			if( event.key === "Escape" && ( menu || !usage.hidden ) ) { event.preventDefault(); hideMenu(); hideUsage(); }
+		document.addEventListener( "focusin", event => {
+			if( menu && !menu.popup.contains( event.target ) ) { hideMenu(); }
 		} );
+		document.addEventListener( "keydown", chatKey );
 		const dialog = el( "session-action" );
 		dialog.querySelector( ".close-dialog" ).onclick = () => { if( !working || controller ) { controller?.abort(); dialog.close(); } };
 		dialog.oncancel = e => { if( working && !controller ) { e.preventDefault(); } else { controller?.abort(); } };
+		el( "profile-usage-toggle" ).onclick = () => profileUsage( el( "profile-usage-panel" ).hidden );
 		el( "library-refresh" ).onclick = async () => {
 			libraryNotice( "" );
+			if( !el( "profile-usage-panel" ).hidden ) { profileUsage( true ); }
 			try { await refresh(); } catch( error ) { libraryNotice( error.message ); }
 		};
 		el( "library-scope" ).onchange = libraryList;
@@ -472,5 +600,5 @@ const personalUI = ( () => {
 			event.target.value = "";
 		};
 	}
-	return { init, heading, identity, editIdentity, readIdentity, row, library, openMenu, hideMenu, hideUsage, branch };
+	return { init, heading, identity, editIdentity, readIdentity, row, library, openMenu, hideMenu, hideUsage, branch, sessionCommand };
 } )();

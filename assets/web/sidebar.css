@@ -1,0 +1,96 @@
+/*
+Project Path  ->  AetherIsle :: assets/web/sidebar.css
+Created User  ->  ND-Astralan
+Created Time  ->  2026-12-30
+*/
+
+/* 保持面包屑靠左，让长标题先省略，右侧的会话操作仍然可点。 */
+[data-mode="personal"] .shell[data-sidebar] .breadcrumb { flex: 1; min-width: 0; }
+#sidebar-toggle {
+	flex: none;
+	display: grid;
+	place-items: center;
+	width: 30px;
+	height: 30px;
+	margin-inline: -6px -8px;
+	padding: 0;
+	border: 0;
+	border-radius: 7px;
+	background: transparent;
+	color: #c2d1f2;
+}
+#sidebar-toggle::before {
+	content: "";
+	width: 16px;
+	height: 13px;
+	border: 1.5px solid currentColor;
+	border-radius: 3px;
+	background: linear-gradient(currentColor,currentColor) 4px center / 1.5px 100% no-repeat;
+}
+#sidebar-toggle[aria-expanded="false"]::before { box-shadow: inset 4px 0 #a4beff55; }
+#sidebar-toggle:hover { color: white; background: #9ab2ff1c; }
+
+/* 命中区跨在原边线上，两侧负边距抵消宽度，不挤占聊天区。 */
+#sidebar-resize {
+	position: relative;
+	flex: 0 0 10px;
+	margin-inline: -5px;
+	cursor: col-resize;
+	touch-action: none;
+	outline: none;
+}
+#sidebar-resize::before {
+	content: "";
+	position: absolute;
+	inset: 0 4px;
+}
+#sidebar-resize:hover::before, #sidebar-resize:focus-visible::before,
+.sidebar-resizing #sidebar-resize::before { background: var(--accent); }
+.shell.sidebar-resizing, .shell.sidebar-resizing * { cursor: col-resize; user-select: none; }
+
+/* 手机直接使用 app.css 的窄栏，桌面手动折叠时复用同一批按钮。 */
+[data-mode="personal"] .shell[data-sidebar="expanded"] > .sidebar { width: var(--sidebar-width); }
+.shell[data-sidebar="collapsed"] > .sidebar { width: 70px; padding-inline: 10px; }
+.shell[data-sidebar="collapsed"] .brand { margin-inline: auto; }
+.shell[data-sidebar="collapsed"] .new-session { padding: 9px; justify-content: center; font-size: 0; }
+.shell[data-sidebar="collapsed"] .new-session > span { font-size: 23px; }
+.shell[data-sidebar="collapsed"] .sidebar :is(.brand > :last-child, .new-session kbd, .navigation-heading,
+	.search-box, .session-list, .archive-filter, .workspace-card:not(.switchable)) { display: none; }
+.shell[data-sidebar="collapsed"] .mobile-sessions {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: 3px;
+	margin-top: 12px;
+	padding: 10px 4px;
+	border: 1px solid var(--border);
+	border-radius: 8px;
+	font-size: 10px;
+}
+.shell[data-sidebar="collapsed"] .mobile-sessions > :first-child { font-size: 21px; line-height: 21px; }
+.shell[data-sidebar="collapsed"] .mobile-sessions:hover { background: #293f69; }
+.shell[data-sidebar="collapsed"] #personal-nav { margin-top: auto; padding-top: 14px; }
+.shell[data-sidebar="collapsed"] #personal-nav button { flex-direction: column; gap: 4px; font-size: 11px; padding-inline: 1px; }
+.shell[data-sidebar="collapsed"] #personal-nav #manage-session { font-size: 10px; }
+.shell[data-sidebar="collapsed"] .workspace-card.switchable { justify-content: center; padding-inline: 0; }
+.shell[data-sidebar="collapsed"] .workspace-card.switchable > div,
+.shell[data-sidebar="collapsed"] .switchable .connection-dot,
+.shell[data-sidebar="collapsed"] #profile-switcher svg { display: none; }
+
+/* 短按钮放不下“草稿”两字时保留提示点，显隐仍由原有草稿逻辑控制。 */
+.shell:is([data-sidebar="collapsed"],[data-sidebar="narrow"]) .new-session { position: relative; }
+.shell:is([data-sidebar="collapsed"],[data-sidebar="narrow"]) #new-draft {
+	position: absolute;
+	top: 5px;
+	right: 5px;
+	margin: 0;
+	padding: 0;
+	width: 6px;
+	height: 6px;
+	font-size: 0;
+	background: #c6d9ff;
+}
+
+@media (max-width: 650px) {
+	#sidebar-toggle, #sidebar-resize { display: none; }
+}

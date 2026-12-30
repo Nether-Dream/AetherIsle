@@ -132,6 +132,84 @@ async fn rich_history_branch_archive_and_usage_survive_restart() -> Result< (), 
 	Ok( () )
 }
 
+#[ tokio::test ]
+async fn profile_usage_counts_archived_answers_summaries_and_new_branch_requests() -> Result< (), AgentError > {
+	use hermes_core::{ CostStatus, ModelCost, ModelUsage };
+
+	let directory = match TestDirectory::new() { Ok( value ) => value, Err( error ) => return Err( error ) };
+	let store = match SqliteStore::open( directory.database() ) { Ok( value ) => value, Err( error ) => return Err( error ) };
+	let empty = match store.profile_usage().await { Ok( value ) => value, Err( error ) => return Err( error ) };
+	assert_eq!( empty.requests_with_usage, 0 );
+	assert_eq!( empty.usage, ModelUsage::default() );
+
+	let cost = |amount: &str| ModelCost {
+		amount_usd: Some( amount.into() ), status: CostStatus::Known, source: "fixture".into(), pricing_version: None, notes: Vec::new(),
+	};
+	let answer = ModelUsage {
+		input_tokens: Some( 20 ), output_tokens: Some( 4 ), cached_input_tokens: Some( 2 ),
+		reasoning_tokens: Some( 1 ), cost: Some( cost( "0.1" ) ), ..ModelUsage::default()
+	};
+	let summary = ModelUsage {
+		input_tokens: Some( 9 ), output_tokens: Some( 2 ), cached_input_tokens: Some( 0 ),
+		cost: Some( cost( "0.2" ) ), ..ModelUsage::default()
+	};
+	let parent = match store.create_session( ".", "原会话" ).await { Ok( chat ) => chat.id, Err( error ) => return Err( error ) };
+	let turn = TurnId::new();
+	if let Err( error ) = store.begin_turn( parent, turn, "问题" ).await { return Err( error ); }
+	if let Err( error ) = store.record_usage( parent, turn, &answer ).await { return Err( error ); }
+	let reply = Message::Assistant { content: "回答".into(), tool_calls: Vec::new() };
+	if let Err( error ) = store.append_messages( parent, turn, &[ reply ] ).await { return Err( error ); }
+	if let Err( error ) = store.finish_turn( parent, turn, TurnStatus::Completed ).await { return Err( error ); }
+	if let Err( error ) = store.record_auxiliary_usage( parent, "compression", &summary ).await { return Err( error ); }
+	let child = match store.fork_session( parent, None, "新分支" ).await { Ok( chat ) => chat.id, Err( error ) => return Err( error ) };
+	if let Err( error ) = store.archive_session( parent, true ).await { return Err( error ); }
+
+	// 分支只计算自己的请求。即使用量恰好相同，且请求随后失败，也不能丢掉服务已经回报的数据。
+	let next = TurnId::new();
+	if let Err( error ) = store.begin_turn( child, next, "追问" ).await { return Err( error ); }
+	if let Err( error ) = store.record_usage( child, next, &answer ).await { return Err( error ); }
+	if let Err( error ) = store.finish_turn( child, next, TurnStatus::Failed ).await { return Err( error ); }
+	drop( store );
+	let store = match SqliteStore::open( directory.database() ) { Ok( value ) => value, Err( error ) => return Err( error ) };
+	let report = match store.profile_usage().await { Ok( value ) => value, Err( error ) => return Err( error ) };
+	assert_eq!( report.requests_with_usage, 3 );
+	assert_eq!( report.usage.input_tokens, Some( 49 ) );
+	assert_eq!( report.usage.output_tokens, Some( 10 ) );
+	assert_eq!( report.usage.cached_input_tokens, Some( 4 ) );
+	assert_eq!( report.usage.reasoning_tokens, None );
+	let Some( total ) = report.usage.cost else { panic!( "三次请求均已报告费用" ); };
+	assert_eq!( total.amount_usd.as_deref(), Some( "0.4" ) );
+	assert_eq!( total.status, CostStatus::Known );
+	assert!( report.scope.contains( "归档" ) );
+	let branch = match store.session_usage( child ).await { Ok( value ) => value, Err( error ) => return Err( error ) };
+	assert_eq!( branch.requests_with_usage, 1 );
+	assert_eq!( branch.usage, answer );
+	Ok( () )
+}
+
+#[ tokio::test ]
+async fn profile_usage_keeps_overflow_unknown_and_profiles_separate() -> Result< (), AgentError > {
+	use hermes_core::ModelUsage;
+
+	let directory = match TestDirectory::new() { Ok( value ) => value, Err( error ) => return Err( error ) };
+	let store = match SqliteStore::open( directory.database() ) { Ok( value ) => value, Err( error ) => return Err( error ) };
+	// 仅有摘要用量的会话也要计入。某一列溢出不能影响其他列，后续记录也不能让它重新从零计数。
+	for ( title, tokens ) in [ ( "甲", u64::MAX ), ( "乙", 1 ), ( "丙", 8 ) ] {
+		let chat = match store.create_session( ".", title ).await { Ok( value ) => value, Err( error ) => return Err( error ) };
+		let usage = ModelUsage { input_tokens: Some( tokens ), output_tokens: Some( 2 ), ..ModelUsage::default() };
+		if let Err( error ) = store.record_auxiliary_usage( chat.id, "compression", &usage ).await { return Err( error ); }
+	}
+	let report = match store.profile_usage().await { Ok( value ) => value, Err( error ) => return Err( error ) };
+	assert_eq!( report.requests_with_usage, 3 );
+	assert_eq!( report.usage.input_tokens, None );
+	assert_eq!( report.usage.output_tokens, Some( 6 ) );
+	let other = match SqliteStore::open( directory.path.join( "other.db" ) ) { Ok( value ) => value, Err( error ) => return Err( error ) };
+	let separate = match other.profile_usage().await { Ok( value ) => value, Err( error ) => return Err( error ) };
+	assert_eq!( separate.requests_with_usage, 0 );
+	assert_eq!( separate.usage, ModelUsage::default() );
+	Ok( () )
+}
+
 #[ test ]
 fn usage_sum_does_not_turn_missing_or_overflow_into_zero() {
 	let known = hermes_core::ModelUsage { input_tokens: Some( u64::MAX ), output_tokens: Some( 0 ), ..hermes_core::ModelUsage::default() };

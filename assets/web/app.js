@@ -60,6 +60,7 @@ function controls() {
 	for( const list of [ elements.list, elements.mobileList ] ) {
 		for( const button of list.querySelectorAll( "button" ) ) { button.disabled = running || locked; }
 	}
+	if( personal ) { syncComposerActions(); }
 }
 
 async function api( path, options = {} ) {
@@ -416,6 +417,7 @@ function clearAccepted( text, attachments ) {
 
 async function sendMessage( event, queued = null ) {
 	event.preventDefault();
+	if( personal && !queued && isComposerCommand() ) { return; }
 	if( busy() || state.loading || state.managing || state.attachmentLoading || queuePosting || !state.ready ) { return; }
 	if( !modelSelected ) { byId( "choose-model" ).click(); return; }
 	const text = queued ? queued.text : elements.prompt.value;
@@ -569,6 +571,7 @@ async function sendMessage( event, queued = null ) {
 }
 
 async function queueMessage( mode ) {
+	if( personal && isComposerCommand() ) { return; }
 	if( submitting || queuePosting || !busy() || state.loading || state.managing || state.attachmentLoading || !state.selected ) { return; }
 	const text = elements.prompt.value, attachments = state.attachments, session = state.selected;
 	if( !text.trim() && !attachments.length ) { return; } queuePosting = true; controls();
@@ -719,6 +722,7 @@ async function exportChat( id, format, redact ) {
 elements.form.addEventListener( "submit", sendMessage );
 elements.prompt.addEventListener( "input", controls );
 elements.prompt.addEventListener( "keydown", ( event ) => {
+	if( event.defaultPrevented || ( personal && handleComposerKey( event ) ) ) { return; }
 	if( event.key === "Enter" && !event.shiftKey && !event.isComposing && ( !ctrlEnter || event.ctrlKey ) ) {
 		event.preventDefault();
 		if( !elements.send.disabled && !busy() ) { elements.form.requestSubmit(); }
@@ -830,6 +834,62 @@ function resizePrompt() {
 }
 
 // 仅展示存储层记录的实际用量。累计请求量不能代替当前上下文占用。
+function usageNumber( number ) {
+	return Number.isSafeInteger( number ) && number >= 0 ? number.toLocaleString( "zh-CN" ) : "未报告";
+}
+function renderUsage( detail, data, rounds = null ) {
+	const usage = data.usage;
+	detail.replaceChildren();
+	const add = ( name, content ) => {
+		const label = document.createElement( "dt" ), number = document.createElement( "dd" );
+		label.textContent = name;
+		number.textContent = content;
+		if( rounds != null ) { detail.append( label, number ); return; }
+		const group = document.createElement( "div" );
+		group.append( label, number );
+		detail.append( group );
+	};
+	if( rounds != null ) { add( "用户消息", usageNumber( rounds ) ); }
+	add( "已报告用量的请求", usageNumber( data.requests_with_usage ) );
+	add( "输入 tokens", usageNumber( usage.input_tokens ) );
+	add( "输出 tokens", usageNumber( usage.output_tokens ) );
+	if( usage.cached_input_tokens != null ) { add( "其中缓存输入", usageNumber( usage.cached_input_tokens ) ); }
+	if( usage.cache_creation_input_tokens != null ) { add( "其中写入缓存", usageNumber( usage.cache_creation_input_tokens ) ); }
+	if( usage.reasoning_tokens != null ) { add( "其中推理", usageNumber( usage.reasoning_tokens ) ); }
+	if( usage.cost?.amount_usd != null ) { add( usage.cost.status === "known" ? "估算费用" : "已知部分费用", "$" + usage.cost.amount_usd ); }
+}
+
+// 档案用量只在主动打开时读取。离开管理页、收起或刷新均令上一次请求失效。
+let usageRequest = null;
+async function profileUsage( show ) {
+	const panel = byId( "profile-usage-panel" ), toggle = byId( "profile-usage-toggle" );
+	const note = byId( "profile-usage-note" ), detail = byId( "profile-usage-details" );
+	usageRequest?.abort();
+	usageRequest = null;
+	toggle.setAttribute( "aria-expanded", String( show ) );
+	panel.hidden = !show;
+	detail.replaceChildren();
+	note.textContent = "";
+	if( !show ) { return; }
+	const request = new AbortController();
+	usageRequest = request;
+	note.textContent = "正在统计当前档案…";
+	try {
+		const data = await ( await api( "/api/personal/usage", { signal: request.signal } ) ).json();
+		if( request.signal.aborted ) { return; }
+		if( data.requests_with_usage === 0 ) {
+			note.textContent = "当前档案暂无模型回报的用量记录。";
+			return;
+		}
+		renderUsage( detail, data );
+		note.textContent = data.scope || "统计当前档案的全部会话，含已归档会话。";
+	} catch( error ) {
+		if( !request.signal.aborted ) { note.textContent = "统计失败，请刷新重试。" + error.message; }
+	} finally {
+		if( usageRequest === request ) { usageRequest = null; }
+	}
+}
+
 let usageVersion = 0;
 async function refreshUsage() {
 	const version = ++usageVersion;
@@ -840,34 +900,35 @@ async function refreshUsage() {
 	else { byId( "save-state" ).textContent = state.selected ? "本机会话" : ""; }
 	if( !state.selected || !state.messages.length ) { return; }
 	const rounds = state.messages.filter( item => item.role === "user" || item.role === "user_rich" ).length;
-	const value = number => Number.isSafeInteger( number ) ? number.toLocaleString( "zh-CN" ) : "未报告";
 	try {
 		const data = await ( await api( sessionPath( "usage" ) ) ).json();
 		if( version !== usageVersion ) { return; }
 		const usage = data.usage;
-		const detail = byId( "usage-details" );
-		detail.replaceChildren();
-		const add = ( name, content ) => {
-			const label = document.createElement( "dt" ), number = document.createElement( "dd" );
-			label.textContent = name;
-			number.textContent = content;
-			detail.append( label, number );
-		};
-		add( "用户消息", value( rounds ) );
-		add( "已报告用量的请求", value( data.requests_with_usage ) );
-		add( "输入 tokens", value( usage.input_tokens ) );
-		add( "输出 tokens", value( usage.output_tokens ) );
-		if( usage.cached_input_tokens != null ) { add( "其中缓存输入", value( usage.cached_input_tokens ) ); }
-		if( usage.reasoning_tokens != null ) { add( "其中推理", value( usage.reasoning_tokens ) ); }
-		if( usage.cost?.amount_usd != null ) { add( usage.cost.status === "known" ? "估算费用" : "已知部分费用", "$" + usage.cost.amount_usd ); }
+		renderUsage( byId( "usage-details" ), data, rounds );
 		byId( "usage-scope" ).textContent = data.scope || "只统计模型服务返回的数据";
 		const total = data.requests_with_usage && Number.isSafeInteger( usage.input_tokens ) && Number.isSafeInteger( usage.output_tokens )
-			? "累计 " + value( usage.input_tokens + usage.output_tokens ) + " tok" : "会话用量";
+			&& Number.isSafeInteger( usage.input_tokens + usage.output_tokens )
+			? "累计 " + usageNumber( usage.input_tokens + usage.output_tokens ) + " tok" : "会话用量";
 		button.textContent = rounds + " 轮  ·  " + total + "  ⌃";
 		button.hidden = false;
 	} catch {
 		if( version === usageVersion ) { button.hidden = true; }
 	}
+}
+
+// 输入框在欢迎页居中、对话时贴底。浮层不参与排版，窗口变窄时按实际剩余空间滚动。
+function positionComposerMenu() {
+	const menu = byId( "composer-menu" );
+	if( menu.hidden ) { return; }
+	const rect = elements.form.getBoundingClientRect();
+	if( !rect.width || !window.innerHeight ) { return; }
+	const gap = 8, above = rect.top - gap * 2, below = window.innerHeight - rect.bottom - gap * 2;
+	const down = above < 160 && below > above;
+	menu.style.left = rect.left + "px";
+	menu.style.width = rect.width + "px";
+	menu.style.maxHeight = Math.max( 48, Math.min( 354, Math.floor( down ? below : above ) ) ) + "px";
+	menu.style.top = down ? ( rect.bottom + gap ) + "px" : "auto";
+	menu.style.bottom = down ? "auto" : Math.max( gap, window.innerHeight - rect.top + gap ) + "px";
 }
 
 function personalPage() {
@@ -914,11 +975,24 @@ function personalPage() {
 	nav.append( byId( "personal-settings" ) );
 	for( const icon of nav.querySelectorAll( "svg" ) ) { icon.removeAttribute( "hidden" ); }
 	find( ".topbar-actions" ).hidden = true;
-	elements.attach.after( find( ".model-pill" ) );
+	elements.attach.after( find( ".keyboard-hint" ), find( ".model-pill" ) );
 	const stage = document.createElement( "div" );
 	stage.className = "chat-stage";
 	elements.scroll.before( stage );
 	stage.append( elements.scroll, elements.welcome, find( ".composer-area" ), find( ".suggestions" ) );
+	bindSidebar();
+	elements.attach.setAttribute( "aria-label", "添加文件与快捷操作" );
+	elements.attach.setAttribute( "aria-haspopup", "listbox" );
+	elements.attach.setAttribute( "aria-controls", "composer-menu" );
+	elements.attach.title = "快捷操作 (/) · 添加文件 (Ctrl+U)";
+	bindComposerActions();
+	window.addEventListener( "resize", positionComposerMenu );
+	stage.addEventListener( "scroll", positionComposerMenu, { passive: true } );
+	if( typeof ResizeObserver === "function" ) {
+		const layout = new ResizeObserver( positionComposerMenu );
+		layout.observe( stage );
+		layout.observe( elements.form );
+	}
 	const footer = byId( "personal-status" );
 	footer.hidden = false;
 	footer.prepend( elements.status );
@@ -984,7 +1058,7 @@ function connectionSettings( status ) {
 		dot.dataset.probe = info.problem ? "warning" : "";
 		dot.title = modelSelected ? "已配置模型，尚未检测连接" : "未连接模型";
 		document.querySelector( ".welcome-description" ).textContent = modelSelected ? "今天，想从哪里开始？" : "可以先写草稿，准备好后再选模型。";
-		elements.prompt.placeholder = "写下你的想法…";
+		elements.prompt.placeholder = "写下你的想法，输入 / 查看快捷操作…";
 		elements.send.title = modelSelected ? "发送" : "请先选择模型";
 		controls();
 	}

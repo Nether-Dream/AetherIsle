@@ -444,6 +444,15 @@ dialog input:focus { border-color: #b4ce91; }
 #usage-dialog h2 { font-size: 15px; }
 #usage-scope, #action-body p, #identity-settings small { font-size: 12px; line-height: 1.65; color: #b6c4e2; }
 #library { display: flex; flex-direction: column; }
+#library > .dialog-heading { gap: 8px; flex-wrap: wrap; }
+#library h2 { margin-right: auto; }
+#profile-usage-toggle[aria-expanded=true] { color: white; background: #334879; }
+#profile-usage-panel { margin: 0 0 14px; padding: 14px 16px; background: #1f2135; border-radius: 10px; }
+#profile-usage-details { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,168px),1fr)); gap: 12px 14px; margin: 0; }
+#profile-usage-details dt { color: #bac9eb; font-size: 13px; }
+#profile-usage-details dd { font-size: 16px; margin: 4px 0 0; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+#profile-usage-note { font-size: 13px; line-height: 1.6; color: #c2cbe3; margin: 0; overflow-wrap: anywhere; }
+#profile-usage-details:not(:empty) + #profile-usage-note { margin-top: 10px; }
 .library-actions, .identity-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 6px 0; }
 #library-query { flex: 1 1 200px; min-width: 0; margin: 0; }
 #library-scope { width: auto; margin: 0; border: 1px solid #394668; padding: 11px; border-radius: 7px; font: inherit; font-size: 13px; }
@@ -492,10 +501,61 @@ dialog input:focus { border-color: #b4ce91; }
 	.model-wait::before { animation: model-wait-spin 1s linear infinite; }
 	@keyframes model-wait-spin { to { transform: rotate(360deg); } }
 }
-.chat-stage .composer-toolbar { flex-wrap: wrap; gap: 6px; }
-.chat-stage .composer-actions { margin-left: auto; flex-wrap: wrap; gap: 6px; }
-.chat-stage .composer-actions:has(#queue-input:not([hidden])) .keyboard-hint { display: none; }
-.chat-stage .model-pill { min-width: 0; max-width: min(48%,400px); }
+/* 快捷操作与编辑区同宽。定位跟随输入框，避免弹出时把星空和消息挤开。 */
+#composer-menu {
+	position: fixed;
+	z-index: 14;
+	padding: 6px;
+	border: 1px solid #485275;
+	border-radius: 16px;
+	background: #1f2135;
+	box-shadow: 0 12px 36px #06091670;
+	overflow: auto;
+	scrollbar-width: thin;
+	scrollbar-color: #515e87 transparent;
+	overscroll-behavior: contain;
+}
+#composer-menu [role=option] {
+	display: flex;
+	align-items: center;
+	width: 100%;
+	gap: 10px;
+	padding: 11px 12px;
+	border: 0;
+	border-radius: 10px;
+	text-align: left;
+	color: #eef2ff;
+	background: none;
+	font-size: 14px;
+	white-space: nowrap;
+}
+#composer-menu [role=option]::before { content: ""; background: #bbccff; flex: none; width: 17px; height: 17px; mask-size: contain; }
+#composer-menu [data-command="file"]::before { mask-image: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'><path fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round' d='M8 11v-5a4 4 0 0 1 8 0v8a6 6 0 0 1-12 0V7m8 0v7a2 2 0 0 1-4 0v-3'/></svg>"); }
+#composer-menu [data-command="model"]::before { mask-image: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'><path fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round' d='m10 2 8 4-8 4-8-4zM2 10l8 4 8-4M2 14l8 4 8-4'/></svg>"); }
+#composer-menu [data-command="effort"]::before { mask-image: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'><path fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round' d='M4 16V9m6 7V4m6 12v-4'/></svg>"); }
+#composer-menu [data-command="tools"]::before { mask-image: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'><path fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round' d='M7 3v5M13 3v5M4 8h12v2a6 6 0 0 1-12 0zM10 16v2'/></svg>"); }
+#composer-menu [data-command="context"]::before { mask-image: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'><path fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round' d='M2 4c3-1 5-1 8 1 3-2 5-2 8-1v12c-3-1-5-1-8 1-3-2-5-2-8-1zM10 5v12'/></svg>"); }
+#composer-menu [data-command="export"]::before { mask-image: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'><path fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round' d='M10 2v11m-4-4 4 4 4-4M3 13v4h14v-4'/></svg>"); }
+#composer-menu [data-command="queue"]::before { mask-image: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'><path fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round' d='M7 5h10M7 10h10M7 15h10M3 5h.2M3 10h.2M3 15h.2'/></svg>"); }
+#composer-menu [aria-selected="true"] { background: #334879; }
+#composer-menu [role=option]:hover { background: #364366; }
+#composer-menu .command-key { font: 12px ui-monospace, Consolas, monospace; color: #b8c8f0; }
+#composer-menu .command-detail { margin-left: auto; overflow: hidden; text-overflow: ellipsis; font-size: 12px; color: #bdc6de; }
+#attach-files[aria-expanded="true"] { background: #324c87; color: white; }
+@media (max-width: 650px) {
+	#composer-menu .command-detail { display: none; }
+	#composer-menu .command-key { margin-left: auto; }
+}
+.chat-stage .composer-toolbar { flex-wrap: wrap; gap: 7px; justify-content: flex-start; }
+.chat-stage .model-pill { margin-left: auto; }
+.chat-stage .composer-actions { flex-wrap: wrap; gap: 6px; }
+.chat-stage .composer-toolbar > .keyboard-hint { margin-inline: 6px; }
+@media (max-width: 1160px) {
+	.chat-stage .composer-toolbar > .keyboard-hint { display: none; }
+}
+.chat-stage .composer-toolbar:has(#queue-input:not([hidden])) .keyboard-hint { display: none; }
+.chat-stage .model-pill { min-width: 0; max-width: min(39%,340px); }
+.chat-stage .composer-toolbar:has(#queue-input:not([hidden])) .model-pill { max-width: min(32%,285px); }
 @media(max-width:650px) {
 	.chat-stage .message.user .message-body { margin-right: 0; max-width: 94%; }
 	.chat-stage .keyboard-hint { display: none; }

@@ -39,7 +39,8 @@ const fixture = http.createServer( async ( req, res ) => {
 	const call = body.tools?.length && body.messages.at( -1 ).role === "user";
 	const delta = call ? { tool_calls: [ { index: 0, id: "fixture", type: "function",
 		function: { name: "mcp__demo__echo", arguments: JSON.stringify( { text: "夜空" } ) } } ] } : { content: "完成" };
-	const part = ( delta, finish_reason ) => "data: " + JSON.stringify( { choices: [ { index: 0, delta, finish_reason } ] } ) + "\n\n";
+	const part = ( delta, finish_reason ) => "data: " + JSON.stringify( { choices: [ { index: 0, delta, finish_reason } ],
+		usage: finish_reason ? { prompt_tokens: 12, completion_tokens: 3, total_tokens: 15 } : undefined } ) + "\n\n";
 	res.setHeader( "Content-Type", "text/event-stream" );
 	res.end( part( delta, null ) + part( {}, call ? "tool_calls" : "stop" ) + "data: [DONE]\n\n" );
 } );
@@ -150,7 +151,13 @@ async function check() {
 	try {
 		const [ output ] = await Promise.race( [ once( child.stdout, "data" ), exited.then( () => { throw Error( "启动失败" ); } ) ] );
 		base = "http://127.0.0.1:" + Number( output.toString().trim() );
-		for( const file of [ "index.html", "app.js", "app.css", "attachments.js", "drafts.js", "model-picker.js", "personal-ui.js", "management.js", "markdown.js" ] ) {
+		// 从入口读取资源清单，新增的脚本或样式也必须随便携包一起更新。
+		const html = fs.readFileSync( path.resolve( __dirname, "../../../assets/web/index.html" ), "utf8" );
+		const assets = new Set( [ "index.html" ] );
+		for( const match of html.matchAll( /(?:src|href)="\/([\w.-]+\.(?:js|css))"/g ) ) {
+			if( match[1] !== "markdown-it.js" ) { assets.add( match[1] ); }
+		}
+		for( const file of assets ) {
 			const embedded = await api( file === "index.html" ? "/" : "/" + file );
 			const source = fs.readFileSync( path.join( __dirname, "../../../assets/web", file ), "utf8" );
 			const expected = file === "index.html" ? source.replace( 'data-mode="full"', 'data-mode="personal"' ) : source;
@@ -160,10 +167,13 @@ async function check() {
 		const vendor = require( "../../../assets/web/third-party.json" )["markdown-it"];
 		const renderer = await api( "/markdown-it.js" );
 		assert.equal( require( "node:crypto" ).createHash( "sha256" ).update( renderer ).digest( "hex" ), vendor.sha256, "嵌入的 Markdown 脚本与清单不符" );
-		console.log( "通过：程序内九份界面资源与源码一致，Markdown 脚本哈希与清单相符" );
+		console.log( "通过：程序内 " + assets.size + " 份界面资源与源码一致，Markdown 脚本哈希与清单相符" );
 		await api( "/api/status" );
 		const first = profile;
 		assert.ok( first );
+		const totals = "/api/personal/usage";
+		assert.equal( ( await api( totals ) ).requests_with_usage, 0 );
+		await api( totals, undefined, 409, null );
 		const blank = "/api/personal/drafts/new";
 		const seed = await api( blank, { text: "不要发送的测试内容", attachments: [ docx ] } );
 		const saved = await api( blank, { text: "第一份私人草稿", revision: seed.revision } );
@@ -261,7 +271,12 @@ async function check() {
 		assert.equal( JSON.stringify( requests.at( -1 ) ).split( "星港文档测试" ).length, 2 );
 		console.log( "通过：Word 提取、非法附件拒收、原件导出、脱敏及队列图文混发" );
 		assert.equal( methods.length, 3 );
+		const reported = await api( totals );
+		assert.ok( reported.requests_with_usage > 0 );
+		assert.equal( reported.usage.input_tokens, reported.requests_with_usage * 12 );
+		assert.equal( reported.usage.output_tokens, reported.requests_with_usage * 3 );
 		await api( "/api/sessions/" + a.id + "/archive", { archived: true } );
+		assert.deepEqual( await api( totals ), reported );
 		await api( "/api/personal/integrations", { action: "connect", name: "demo", session: a.id }, 400 );
 		assert.equal( ( await api( "/api/personal/integrations?session=" + a.id ) ).servers[0].tools, null );
 		await api( "/api/sessions/" + a.id + "/archive", { archived: false } );
@@ -284,6 +299,8 @@ async function check() {
 		await api( "/api/sessions", { title: "过期写入" }, 409 );
 		const status = await api( "/api/status" );
 		assert.equal( profile, target.id );
+		await api( totals, undefined, 409, first );
+		assert.equal( ( await api( totals ) ).requests_with_usage, 0 );
 		assert.equal( ( await api( blank ) ).revision, null );
 		assert.equal( status.personal.saved_model, "" );
 		assert.equal( status.personal.preferences.plain, false );
@@ -298,6 +315,8 @@ async function check() {
 		await profiles( { action: "use", id: first, name: "default" } );
 		const restored = await api( "/api/status" );
 		assert.equal( profile, first );
+		assert.deepEqual( await api( totals ), reported );
+		console.log( "通过：跨会话汇总含归档，空档案、切换和旧窗口校验正常" );
 		assert.equal( ( await api( blank ) ).text, "第一份私人草稿" );
 		assert.ok( !JSON.stringify( requests ).includes( "第一份私人草稿" ) );
 		console.log( "通过：草稿隔离、跨窗口冲突、附件增量保存、排队去重和导出排除" );

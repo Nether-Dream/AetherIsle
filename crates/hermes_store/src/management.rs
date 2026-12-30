@@ -114,19 +114,44 @@ impl SqliteStore {
 	pub async fn session_usage( &self, id: SessionId ) -> Result< UsageReport, AgentError > {
 		self.run( move |connection| {
 			if let Err( error ) = sessions::require_session( connection, id ) { return Err( error ); }
-			let mut statement = match connection.prepare( "SELECT body FROM model_usage WHERE session_id=?1 UNION ALL SELECT body FROM auxiliary_usage WHERE session_id=?1" ) { Ok( statement ) => statement, Err( error ) => return Err( db::failure( error ) ) };
-			let mut rows = match statement.query( [ id.to_string() ] ) { Ok( rows ) => rows, Err( error ) => return Err( db::failure( error ) ) };
-			let mut report = UsageReport { requests_with_usage: 0, usage: ModelUsage::default(), scope: "本会话已回报用量的回答与摘要请求，含捕获到用量后失败的请求；未回报用量的请求无法计量，分支不继承费用" };
-			loop {
-				let row = match rows.next() { Ok( Some( row ) ) => row, Ok( None ) => break, Err( error ) => return Err( db::failure( error ) ) };
-				let body: String = match row.get( 0 ) { Ok( body ) => body, Err( error ) => return Err( db::failure( error ) ) };
-				let usage: ModelUsage = match serde_json::from_str( &body ) { Ok( usage ) => usage, Err( error ) => return Err( AgentError::Storage( error.to_string() ) ) };
-				if report.requests_with_usage == 0 { report.usage = usage; } else { report.usage = sum_usage( &report.usage, &usage ); }
-				report.requests_with_usage += 1;
-			}
-			Ok( report )
+			read_usage(
+				connection,
+				"SELECT body FROM model_usage WHERE session_id=?1 UNION ALL SELECT body FROM auxiliary_usage WHERE session_id=?1",
+				[ id.to_string() ],
+				"本会话已回报用量的回答与摘要请求，含捕获到用量后失败的请求；未回报用量的请求无法计量，分支不继承费用",
+			)
 		} ).await
 	}
+
+	/// 当前档案独享一个数据库，归档不会移除用量记录。
+	pub async fn profile_usage( &self ) -> Result< UsageReport, AgentError > {
+		self.run( |connection| {
+			read_usage(
+				connection,
+				"SELECT body FROM model_usage UNION ALL SELECT body FROM auxiliary_usage",
+				[],
+				"当前档案全部会话（含归档）中，统计模型已回报用量的回答与摘要请求，含失败请求。未回报用量的不计，分支不继承费用。",
+			)
+		} ).await
+	}
+}
+
+fn read_usage( connection: &Connection, sql: &'static str, parameters: impl rusqlite::Params, scope: &'static str ) -> Result< UsageReport, AgentError > {
+	let mut statement = match connection.prepare( sql ) { Ok( statement ) => statement, Err( error ) => return Err( db::failure( error ) ) };
+	let mut rows = match statement.query( parameters ) { Ok( rows ) => rows, Err( error ) => return Err( db::failure( error ) ) };
+	let mut report = UsageReport { requests_with_usage: 0, usage: ModelUsage::default(), scope };
+	loop {
+		let row = match rows.next() { Ok( Some( row ) ) => row, Ok( None ) => break, Err( error ) => return Err( db::failure( error ) ) };
+		let body: String = match row.get( 0 ) { Ok( body ) => body, Err( error ) => return Err( db::failure( error ) ) };
+		let usage: ModelUsage = match serde_json::from_str( &body ) {
+			Ok( usage ) => usage,
+			Err( _ ) => return Err( AgentError::Storage( "用量记录格式无效".into() ) ),
+		};
+		// 首条记录直接作为起点，避免默认的未知值让已知用量也变成未知。
+		if report.requests_with_usage == 0 { report.usage = usage; } else { report.usage = sum_usage( &report.usage, &usage ); }
+		report.requests_with_usage += 1;
+	}
+	Ok( report )
 }
 
 fn sum( left: Option< u64 >, right: Option< u64 > ) -> Option< u64 > { match ( left, right ) { ( Some( left ), Some( right ) ) => left.checked_add( right ), _ => None } }

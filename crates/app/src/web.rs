@@ -31,6 +31,9 @@ mod drafts;
 const INDEX: &str = include_str!( concat!( env!( "OUT_DIR" ), "/index.html" ) );
 const CSS: &str = include_str!( concat!( env!( "OUT_DIR" ), "/app.css" ) );
 const JAVASCRIPT: &str = include_str!( concat!( env!( "OUT_DIR" ), "/app.js" ) );
+const COMPOSER_ACTIONS: &str = include_str!( concat!( env!( "OUT_DIR" ), "/composer-actions.js" ) );
+const SIDEBAR_JS: &str = include_str!( concat!( env!( "OUT_DIR" ), "/sidebar.js" ) );
+const SIDEBAR_CSS: &str = include_str!( concat!( env!( "OUT_DIR" ), "/sidebar.css" ) );
 const ATTACHMENTS_JS: &str = include_str!( concat!( env!( "OUT_DIR" ), "/attachments.js" ) );
 const DRAFTS_JS: &str = include_str!( concat!( env!( "OUT_DIR" ), "/drafts.js" ) );
 const MODEL_PICKER: &str = include_str!( concat!( env!( "OUT_DIR" ), "/model-picker.js" ) );
@@ -217,6 +220,9 @@ fn chat_routes( state: Arc< ChatState > ) -> Router {
 		.route( "/app.css", get( || async { ( [ ( header::CONTENT_TYPE, "text/css; charset=utf-8" ) ], CSS ) } ) )
 		.route( "/model-picker.js", get( || async { ( [ ( header::CONTENT_TYPE, "text/javascript; charset=utf-8" ) ], MODEL_PICKER ) } ) )
 		.route( "/app.js", get( || async { ( [ ( header::CONTENT_TYPE, "text/javascript; charset=utf-8" ) ], JAVASCRIPT ) } ) )
+		.route( "/composer-actions.js", get( || async { ( [ ( header::CONTENT_TYPE, "text/javascript; charset=utf-8" ) ], COMPOSER_ACTIONS ) } ) )
+		.route( "/sidebar.js", get( || async { ( [ ( header::CONTENT_TYPE, "text/javascript; charset=utf-8" ) ], SIDEBAR_JS ) } ) )
+		.route( "/sidebar.css", get( || async { ( [ ( header::CONTENT_TYPE, "text/css; charset=utf-8" ) ], SIDEBAR_CSS ) } ) )
 		.route( "/attachments.js", get( || async { ( [ ( header::CONTENT_TYPE, "text/javascript; charset=utf-8" ) ], ATTACHMENTS_JS ) } ) )
 		.route( "/drafts.js", get( || async { ( [ ( header::CONTENT_TYPE, "text/javascript; charset=utf-8" ) ], DRAFTS_JS ) } ) )
 		.route( "/workbench.js", get( || async { ( [ ( header::CONTENT_TYPE, "text/javascript; charset=utf-8" ) ], WORKBENCH_JS ) } ) )
@@ -255,6 +261,7 @@ fn chat_routes( state: Arc< ChatState > ) -> Router {
 			.route( "/api/sessions/{id}/revisions/{revision}/restore", post( restore_revision ) )
 			.route( "/api/personal/integrations", get( integrations::list ).post( integrations::change ) )
 			.route( "/api/personal/preferences", post( save_preferences ) )
+			.route( "/api/personal/usage", get( profile_usage ) )
 			.route( "/api/personal/drafts/{key}", get( drafts::load ).post( drafts::save ) )
 			.route( "/api/personal/probe", post( probe_model ) )
 			.route( "/api/personal/providers", get( personal_models::providers ) )
@@ -666,6 +673,11 @@ async fn fork_session( State( state ): State< Arc< ChatState > >, Path( id ): Pa
 	let active = state.active.lock().await;
 	if active.contains_key( &id ) { return Err( ApiError( AgentError::Busy( "会话正在运行".into() ) ) ); }
 	match state.store.fork_session( id, request.through, &request.title ).await { Ok( session ) => Ok( ( StatusCode::CREATED, Json( json!( session ) ) ) ), Err( error ) => Err( ApiError( error ) ) }
+}
+
+// Portal 已按档案 ID 核对当前请求，统计只访问该档案的数据库。
+async fn profile_usage( State( state ): State< Arc< ChatState > > ) -> Result< Json< serde_json::Value >, ApiError > {
+	match state.store.profile_usage().await { Ok( usage ) => Ok( Json( json!( usage ) ) ), Err( error ) => Err( ApiError( error ) ) }
 }
 
 async fn session_usage( State( state ): State< Arc< ChatState > >, Path( id ): Path< SessionId > ) -> Result< Json< serde_json::Value >, ApiError > {

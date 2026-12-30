@@ -92,7 +92,9 @@ function bindAttachmentInput() {
 		}
 	}
 
-	elements.attach.addEventListener( "click", () => { if( canAdd() ) { picker.click(); } } );
+	if( !personal ) {
+		elements.attach.addEventListener( "click", () => { if( canAdd() ) { picker.click(); } } );
+	}
 	picker.addEventListener( "change", () => {
 		const files = Array.from( picker.files || [] );
 		picker.value = ""; // 删除后仍能重新选中同一个文件。

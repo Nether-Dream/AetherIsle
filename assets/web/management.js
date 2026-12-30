@@ -32,6 +32,7 @@ const management = ( () => {
 			( page === "preferences" && el( "save-preferences" ).disabled );
 	}
 	function exitPage() {
+		if( page === "library" ) { profileUsage( false ); }
 		if( page === "model-picker" ) {
 			el( page ).cancelPending?.();
 			el( "service-key" ).value = "";
@@ -313,7 +314,7 @@ const management = ( () => {
 		el( "nav-mcp" ).onclick = () => show( "mcp" );
 		const tools = button( "工具", () => show( "mcp" ) );
 		tools.id = "session-tools";
-		document.querySelector( ".model-pill" ).after( tools );
+		el( "attach-files" ).after( tools );
 		for( const [ trigger, id, action, size ] of [ [ "install-plugin", "plugin-file", "install", 64 ], [ "import-server", "server-file", "import", 256 ] ] ) {
 			const input = el( id );
 			el( trigger ).onclick = () => input.click();

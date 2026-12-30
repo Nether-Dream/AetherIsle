@@ -21,20 +21,25 @@ async function startPage( override = {}, handler = () => {} ) {
 	const ipc = [];
 	if( override.desktop ) { window.ipc = { postMessage: value => ipc.push( value ) }; }
 	for( const dialog of document.querySelectorAll( "dialog" ) ) {
-		dialog.showModal = () => { dialog.open = true; };
-		dialog.close = () => { dialog.open = false; dialog.onclose?.(); };
+		dialog.showModal = () => { dialog.open = true; dialog.setAttribute( "open", "" ); };
+		dialog.close = () => { dialog.open = false; dialog.removeAttribute( "open" ); dialog.onclose?.(); };
 	}
 	for( const field of document.querySelectorAll( "input" ) ) { Object.defineProperty( field, "validity", { value: { valid: true } } ); }
 	for( const field of document.querySelectorAll( "select" ) ) {
 		Object.defineProperty( field, "value", {
 			get() { return Array.from( field.children ).find( option => option.selected )?.value || ""; },
-			set( value ) { for( const option of field.children ) { option.selected = option.value === value; } },
+			set( value ) {
+				// linkedom 将后续选项设为 false 时也会取消当前选项，先清空再单独选中目标。
+				for( const option of field.children ) { option.removeAttribute( "selected" ); }
+				const choice = Array.from( field.children ).find( option => option.value === String( value ) );
+				if( choice ) { choice.selected = true; }
+			},
 		} );
 	}
 	const calls = [];
 	const fetch = async ( url, opts ) => {
 		calls.push( url );
-		const result = handler( url, opts.body && JSON.parse( opts.body ), opts.headers );
+		const result = handler( url, opts.body && JSON.parse( opts.body ), opts.headers, opts.method || "GET" );
 		if( result ) { return result; }
 		if( url === "/api/status" ) { return json( { profile: "星澜", workspace: "D:/AetherIsle", personal: { ...info, ...override } } ); }
 		if( url.startsWith( "/api/personal/integrations" ) ) { return json( { plugins: [], servers: [] } ); }
@@ -45,18 +50,258 @@ async function startPage( override = {}, handler = () => {} ) {
 		throw Error( url );
 	};
 	class FileReader { readAsDataURL() { this.result = "data:;base64,YQ=="; this.onload(); } }
-	const ctx = vm.createContext( { document, window, HTMLElement: window.HTMLElement, Event: window.Event, fetch, FileReader, AbortController,
+	// 每个页面使用独立的模拟剪贴板，不访问系统剪贴板。
+	const navigator = window.navigator;
+	const ctx = vm.createContext( { document, window, navigator, HTMLElement: window.HTMLElement, Event: window.Event, fetch, FileReader, AbortController,
 		JSON, Intl, Date, URL, setTimeout, clearTimeout, history: { replaceState() {} }, location: { hash: "", pathname: "/", search: "" } } );
 	vm.runInContext( load( "model-picker.js" ), ctx );
 	vm.runInContext( load( "personal-ui.js" ), ctx );
 	vm.runInContext( load( "management.js" ), ctx );
 	vm.runInContext( load( "attachments.js" ), ctx );
 	vm.runInContext( load( "drafts.js" ), ctx );
+	vm.runInContext( load( "sidebar.js" ), ctx );
+	vm.runInContext( load( "composer-actions.js" ), ctx );
 	const result = vm.runInContext( load( "app.js" ).split( "\nstart();" )[0] + "\n({ start, selectSession, state, elements, get drafts() { return drafts; } });", ctx );
 	await result.start();
 	assert.equal( result.state.ready, true, result.elements.notice.textContent );
-	return { ...result, calls, id, document, window, ipc };
+	return { ...result, calls, id, document, window, navigator, ipc };
 }
+
+// linkedom 没有原生键盘事件。沿真实事件路径冒泡，检查默认行为是否被接管。
+function press( page, key, options = {}, target = page.elements.prompt ) {
+	const event = new page.window.Event( "keydown", { bubbles: true, cancelable: true } );
+	target.dispatchEvent( Object.assign( event, { key, getModifierState: () => false }, options ) );
+	return event.defaultPrevented;
+}
+
+function typePrompt( page, value, composing = false ) {
+	page.elements.prompt.value = value;
+	page.elements.prompt.dispatchEvent( Object.assign( new page.window.Event( "input", { bubbles: true } ), { isComposing: composing } ) );
+}
+
+test( "加号按当前能力显示操作，文件和 Ctrl+U 各打开一次选择器，保留文字与附件", async () => {
+	const page = await startPage();
+	const { id, elements, state, calls } = page;
+	const menu = id( "composer-menu" );
+	let picks = 0;
+	id( "attachment-files" ).click = () => { picks++; };
+	typePrompt( page, "正在写的正文" );
+	state.attachments = [ { name: "星图.png" } ];
+	elements.attach.click();
+	assert.equal( picks, 0 );
+	assert.equal( menu.hidden, false );
+	assert.deepEqual( Array.from( menu.querySelectorAll( "[data-command]:not([disabled])" ), item => item.dataset.command ).sort(), [ "file", "model", "tools" ] );
+	menu.querySelector( '[data-command="file"]' ).click();
+	assert.equal( picks, 1 );
+	assert.ok( menu.hidden );
+	assert.ok( press( page, "u", { ctrlKey: true } ) );
+	assert.equal( picks, 2 );
+	assert.ok( menu.hidden );
+	elements.attach.click();
+	menu.querySelector( '[data-command="tools"]' ).click();
+	await tick();
+	assert.equal( id( "mcp" ).hidden, false );
+	id( "return-chat" ).click();
+	assert.equal( elements.prompt.value, "正在写的正文" );
+	assert.equal( state.attachments[0].name, "星图.png" );
+	assert.ok( !calls.some( url => /turns|queue/.test( url ) ) );
+} );
+
+test( "斜杠支持中英文过滤、键盘选择和取消，输入法确认和路径不触发命令", async () => {
+	const page = await strengthPage( "deepseek", { id: "deepseek-flash" } );
+	const { elements, id, calls } = page;
+	const menu = id( "composer-menu" ), dialog = id( "quick-models" );
+	const selected = () => menu.querySelector( '[aria-selected="true"]' )?.dataset.command;
+	let submits = 0;
+	elements.form.requestSubmit = () => { submits++; };
+	typePrompt( page, "/" );
+	assert.equal( menu.hidden, false );
+	const first = selected();
+	assert.ok( first );
+	assert.ok( press( page, "ArrowDown" ) );
+	assert.notEqual( selected(), first );
+	assert.ok( press( page, "ArrowUp" ) );
+	assert.equal( selected(), first );
+	elements.prompt.dispatchEvent( new page.window.Event( "compositionstart" ) );
+	typePrompt( page, "/模型", true );
+	assert.ok( menu.hidden );
+	elements.prompt.dispatchEvent( new page.window.Event( "compositionend" ) );
+	assert.equal( selected(), "model" );
+	assert.ok( elements.send.disabled );
+	press( page, "Enter", { isComposing: true } );
+	assert.equal( elements.prompt.value, "/模型" );
+	assert.ok( !dialog.open );
+	press( page, "Escape" );
+	assert.ok( menu.hidden );
+	assert.equal( elements.prompt.value, "/模型" );
+	assert.equal( submits, 0 );
+	assert.ok( !elements.send.disabled );
+	press( page, "Enter" );
+	assert.equal( submits, 1 );
+	submits = 0;
+	typePrompt( page, "/export" );
+	assert.ok( menu.hidden && elements.send.disabled );
+	assert.ok( press( page, "Enter" ) );
+	assert.match( elements.notice.textContent, /Esc/ );
+	typePrompt( page, "/model" );
+	page.document.body.dispatchEvent( new page.window.Event( "pointerdown", { bubbles: true } ) );
+	assert.ok( menu.hidden && elements.send.disabled );
+	assert.ok( press( page, "Enter" ) );
+	assert.equal( submits, 0 );
+	assert.equal( elements.prompt.value, "/model" );
+	typePrompt( page, "/mo" );
+	assert.equal( selected(), "model" );
+	assert.ok( press( page, "Enter" ) );
+	assert.ok( dialog.open && !id( "quick-search" ).hidden && menu.hidden );
+	assert.equal( elements.prompt.value, "" );
+	dialog.close();
+	typePrompt( page, "保留这个草稿" );
+	elements.attach.click();
+	menu.querySelector( '[data-command="effort"]' ).click();
+	assert.ok( dialog.open && id( "quick-search" ).hidden );
+	assert.equal( elements.prompt.value, "保留这个草稿" );
+	dialog.close();
+	for( const text of [ "/tmp/a", "请阅读 /model", "/model 后面还有正文" ] ) {
+		typePrompt( page, text );
+		assert.ok( menu.hidden, text );
+		assert.equal( elements.prompt.value, text );
+	}
+	assert.equal( submits, 0 );
+	assert.ok( !calls.some( url => /turns|queue/.test( url ) ) );
+	// 正文仍走原来的发送入口，防止全部吞掉 Enter 也能通过测试。
+	press( page, "Enter" );
+	assert.equal( submits, 1 );
+} );
+
+test( "已有会话的输入菜单只打开上下文、导出或待发队列，不提交草稿", async () => {
+	const writes = [];
+	const page = await startPage( {}, ( url, body ) => {
+		if( body && !url.endsWith( "/select" ) ) { writes.push( url ); }
+		if( url === "/api/sessions/test/context" ) { return json( { messages: 1, system_messages: [], raw_estimated_tokens: 7, tool_count: 0 } ); }
+		if( url === "/api/sessions/test/queue" ) { return json( [] ); }
+	} );
+	await page.selectSession( "test" );
+	typePrompt( page, "留在原会话" );
+	for( const [ command, label ] of [ [ "context", "上下文" ], [ "export", "导出" ], [ "queue", "待发队列" ] ] ) {
+		page.elements.attach.click();
+		page.id( "composer-menu" ).querySelector( '[data-command="' + command + '"]' ).click();
+		await tick();
+		assert.ok( page.id( "session-action" ).open );
+		assert.ok( page.id( "action-title" ).textContent.includes( label ) );
+		assert.equal( page.id( "action-note" ).textContent, "" );
+		assert.ok( page.id( "action-body" ).childElementCount );
+		assert.equal( page.elements.prompt.value, "留在原会话" );
+		page.id( "session-action" ).close();
+	}
+	assert.deepEqual( writes, [] );
+} );
+
+test( "会话行和当前菜单分别复制对应 ID，失败可手动复制，不切换会话", async () => {
+	const sessions = [ { id: "test", title: "当前", updated_at: 12 }, { id: "b", title: "另一条", updated_at: 4 } ];
+	const page = await startPage( {}, url => url === "/api/sessions" && json( { sessions } ) );
+	const { id, elements, state, document, navigator } = page;
+	await page.selectSession( "test" );
+	typePrompt( page, "当前会话草稿" );
+	const copied = [];
+	navigator.clipboard = { writeText: async text => { copied.push( text ); } };
+	async function copy( trigger ) {
+		trigger.getBoundingClientRect = () => ( { right: 70, bottom: 90 } );
+		trigger.click();
+		const buttons = document.querySelectorAll( ".session-popup button" );
+		Array.from( buttons ).find( item => /复制会话\s*ID/.test( item.textContent ) ).click();
+		await tick();
+		assert.equal( document.querySelector( ".session-popup" ), null );
+	}
+	await copy( elements.list.querySelectorAll( ".session-more" )[1] );
+	await copy( id( "current-actions" ) );
+	assert.deepEqual( copied, [ "b", "test" ] );
+	navigator.clipboard.writeText = async () => { throw Error( "无法访问剪贴板" ); };
+	await copy( id( "current-actions" ) );
+	assert.ok( id( "session-action" ).open );
+	const field = id( "action-body" ).querySelector( "input, textarea" );
+	assert.ok( field.readOnly );
+	assert.equal( field.value, "test" );
+	assert.equal( state.selected, "test" );
+	assert.equal( elements.prompt.value, "当前会话草稿" );
+} );
+
+test( "会话组合键只打开操作，避开输入法、重复按键、菜单、弹窗和管理页", async () => {
+	const page = await startPage( {}, url => url.endsWith( "/messages" ) && json( { messages: [ { role: "user", content: "历史" } ] } ) );
+	const { id, state, elements, calls } = page;
+	await page.selectSession( "test" );
+	typePrompt( page, "一份草稿" );
+	const combo = { ctrlKey: true, altKey: true }, dialog = id( "session-action" );
+	for( const extra of [ { repeat: true }, { isComposing: true }, { shiftKey: true }, { getModifierState: key => key === "AltGraph" } ] ) {
+		press( page, "g", { ...combo, ...extra } );
+		assert.ok( !dialog.open );
+	}
+	elements.attach.click();
+	press( page, "g", combo );
+	assert.ok( !dialog.open );
+	press( page, "Escape" );
+	assert.ok( press( page, "g", combo ) );
+	assert.ok( dialog.open );
+	assert.match( id( "action-title" ).textContent, /重命名/ );
+	press( page, "n", combo, id( "action-body" ).querySelector( "input" ) );
+	assert.equal( state.selected, "test" );
+	dialog.close();
+	assert.ok( press( page, "F", { ctrlKey: true, shiftKey: true } ) );
+	await tick();
+	assert.ok( dialog.open && id( "action-body" ).querySelector( "select" ) );
+	assert.match( id( "action-title" ).textContent, /分支/ );
+	dialog.close();
+	id( "personal-settings" ).click();
+	press( page, "n", combo );
+	assert.equal( state.selected, "test" );
+	id( "return-chat" ).click();
+	assert.ok( press( page, "n", combo ) );
+	assert.equal( state.selected, null );
+	assert.equal( elements.prompt.value, "" );
+	await page.selectSession( "test" );
+	assert.equal( elements.prompt.value, "一份草稿" );
+	assert.ok( !calls.some( url => /\/(fork|rename|turns|queue)$/.test( url ) ) );
+} );
+
+test( "侧栏键盘调宽有边界，折叠再展开保留宽度，复位不影响草稿", async () => {
+	const page = await startPage();
+	const toggle = page.id( "sidebar-toggle" ), handle = page.id( "sidebar-resize" );
+	const width = () => Number( handle.getAttribute( "aria-valuenow" ) );
+	const initial = width();
+	typePrompt( page, "侧栏测试草稿" );
+	assert.ok( press( page, "ArrowRight", {}, handle ) );
+	const wider = width();
+	assert.ok( wider > initial );
+	toggle.click();
+	assert.equal( toggle.getAttribute( "aria-expanded" ), "false" );
+	assert.ok( handle.hidden );
+	toggle.click();
+	assert.equal( toggle.getAttribute( "aria-expanded" ), "true" );
+	assert.equal( handle.hidden, false );
+	assert.equal( width(), wider );
+	for( const [ key, limit ] of [ [ "End", "max" ], [ "Home", "min" ] ] ) {
+		press( page, key, {}, handle );
+		assert.equal( width(), Number( handle.getAttribute( "aria-value" + limit ) ) );
+	}
+	press( page, "Enter", {}, handle );
+	assert.equal( width(), initial );
+	// 仅模拟当前页面的可用宽度，不改 Node 全局窗口或读写真实浏览器存储。
+	const shell = page.document.querySelector( ".shell" );
+	function resize( pixels ) {
+		Object.defineProperty( page.document.documentElement, "clientWidth", { configurable: true, value: pixels } );
+		page.window.dispatchEvent( new page.window.Event( "resize" ) );
+	}
+	resize( 650 );
+	assert.equal( shell.dataset.sidebar, "narrow" );
+	assert.ok( toggle.hidden && handle.hidden );
+	resize( 651 );
+	assert.equal( shell.dataset.sidebar, "expanded" );
+	assert.equal( toggle.hidden, false );
+	toggle.click();
+	resize( 600 );
+	resize( 1100 );
+	assert.equal( shell.dataset.sidebar, "collapsed" );
+	assert.equal( page.elements.prompt.value, "侧栏测试草稿" );
+} );
 
 function draftService() {
 	const slots = new Map(), writes = [];
@@ -413,6 +658,122 @@ test( "离线管理可从空白页进入，操作另一行不会切换会话或�
 	assert.equal( state.archived.has( "b" ), true );
 	assert.equal( state.selected, "test" );
 	assert.equal( elements.prompt.value, "正在编辑" );
+} );
+
+// 将统计请求留给测试按指定顺序完成，模拟慢请求跨越收起、重新展开和退出管理页。
+async function profileUsagePage() {
+	const requests = [];
+	const page = await startPage( { agent_id: "first" }, ( url, body, headers, method ) => {
+		if( url !== "/api/personal/usage" ) { return; }
+		return new Promise( resolve => { requests.push( { resolve, method, body, profile: headers["x-aetherisle-profile"] } ); } );
+	} );
+	page.elements.manage.click();
+	await tick();
+	const { id } = page;
+	return { ...page, requests, toggle: id( "profile-usage-toggle" ), panel: id( "profile-usage-panel" ),
+		details: id( "profile-usage-details" ), note: id( "profile-usage-note" ) };
+}
+
+test( "档案用量按需读取，统计不受会话筛选影响，也不覆盖单会话用量", async () => {
+	const { id, elements, requests, toggle, panel, details, note } = await profileUsagePage();
+	assert.ok( id( "library" ).contains( panel ) && panel.hidden );
+	const scope = id( "library-scope" );
+	scope.value = "archive";
+	assert.equal( scope.value, "archive" );
+	scope.onchange();
+	assert.equal( id( "library-list" ).querySelector( ".library-open" ), null );
+	assert.equal( requests.length, 0 );
+	toggle.click();
+	assert.equal( requests.length, 1 );
+	assert.equal( requests[0].method, "GET" );
+	assert.equal( requests[0].body, undefined );
+	assert.equal( requests[0].profile, "first" );
+	requests[0].resolve( json( { requests_with_usage: 17, scope: "当前档案所有会话，含归档及摘要",
+		usage: { input_tokens: 731, output_tokens: 47, cached_input_tokens: 91, cache_creation_input_tokens: 38, reasoning_tokens: 13,
+			cost: { status: "known", amount_usd: "0.123456789012345678" } } } ) );
+	await tick();
+	assert.equal( panel.hidden, false );
+	const values = Array.from( details.querySelectorAll( "dd" ), item => item.textContent );
+	for( const value of [ "17", "731", "47", "91", "38", "13", "$0.123456789012345678" ] ) {
+		assert.ok( values.includes( value ), "未显示 " + value );
+	}
+	assert.match( note.textContent, /含归档及摘要/ );
+	assert.equal( scope.value, "archive" );
+	assert.equal( id( "session-usage" ).hidden, true );
+	assert.equal( elements.title.textContent, "新会话" );
+	toggle.click();
+	assert.ok( panel.hidden );
+	assert.equal( requests.length, 1 );
+} );
+
+test( "收起或离开管理页后，较早的档案用量和错误都不能覆盖新结果", async () => {
+	const { id, elements, requests, toggle, panel, details, note } = await profileUsagePage();
+	toggle.click();
+	toggle.click();
+	assert.ok( panel.hidden );
+	toggle.click();
+	requests[1].resolve( json( { requests_with_usage: 2, usage: { input_tokens: 41, output_tokens: 7 }, scope: "第二次统计" } ) );
+	await tick();
+	const current = details.textContent;
+	assert.match( current, /41/ );
+	requests[0].resolve( json( { requests_with_usage: 9, usage: { input_tokens: 998, output_tokens: 8 }, scope: "旧统计" } ) );
+	await tick();
+	assert.equal( details.textContent, current );
+	assert.match( note.textContent, /第二次统计/ );
+	toggle.click();
+	toggle.click();
+	id( "return-chat" ).click();
+	assert.ok( id( "management" ).hidden );
+	elements.manage.click();
+	assert.ok( panel.hidden );
+	toggle.click();
+	requests[3].resolve( json( { requests_with_usage: 0, usage: {}, scope: "新统计" } ) );
+	await tick();
+	const empty = note.textContent;
+	assert.match( empty, /暂无|没有|尚无|尚未|未记录|无记录/ );
+	assert.doesNotMatch( details.textContent, /41|998/ );
+	requests[2].resolve( new Response( "过期错误", { status: 503 } ) );
+	await tick();
+	assert.equal( note.textContent, empty );
+	assert.equal( panel.hidden, false );
+} );
+
+test( "单会话分项都能精确显示，合计超出安全整数时不显示舍入值", async () => {
+	const { selectSession, id } = await startPage( {}, url => {
+		if( url === "/api/sessions/test/usage" ) {
+			return json( { requests_with_usage: 1, usage: { input_tokens: Number.MAX_SAFE_INTEGER, output_tokens: 2 } } );
+		}
+	} );
+	await selectSession( "test" );
+	await tick();
+	const button = id( "session-usage" );
+	assert.equal( button.hidden, false );
+	assert.doesNotMatch( button.textContent.replace( /,/g, "" ), /9007199254740992|NaN|Infinity/ );
+	button.click();
+	assert.match( id( "usage-details" ).textContent.replace( /,/g, "" ), /9007199254740991/ );
+} );
+
+test( "不显示超出安全整数的错误合计，用量失败仍可打开原会话", async () => {
+	const { id, requests, toggle, details, note, state } = await profileUsagePage();
+	toggle.click();
+	// 两个分项均安全，合计却会被 Number 舍入为 9007199254740992。
+	requests[0].resolve( json( { requests_with_usage: 1, usage: { input_tokens: Number.MAX_SAFE_INTEGER, output_tokens: 2 } } ) );
+	await tick();
+	const numbers = details.textContent.replace( /[,，\s]/g, "" );
+	assert.match( numbers, /9007199254740991/ );
+	assert.doesNotMatch( numbers, /9007199254740992|NaN|Infinity/ );
+	id( "library-refresh" ).click();
+	assert.equal( requests.length, 2 );
+	requests[1].resolve( new Response( "测试用量读取失败", { status: 503 } ) );
+	await tick();
+	assert.match( note.textContent, /失败|错误|无法/ );
+	assert.doesNotMatch( details.textContent.replace( /,/g, "" ), /9007199254740991/ );
+	assert.doesNotMatch( id( "library-note" ).textContent, /失败|错误/ );
+	id( "library-list" ).querySelector( ".library-open" ).click();
+	await tick();
+	assert.equal( state.selected, "test" );
+	assert.match( id( "session-usage" ).textContent, /34 tok/ );
+	assert.equal( requests.length, 2 );
 } );
 
 test( "全选只覆盖当前结果，混选只提交需要变更的会话", async () => {

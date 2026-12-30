@@ -12,6 +12,69 @@ window.addEventListener( "load", async () => {
 		}
 		throw Error( description + " " + el( "notice" ).textContent );
 	}
+	// 在 WebView2 中检查控件中心的实际命中对象，避免直接 click 掩盖遮挡。
+	function hit( node ) {
+		const rect = node.getBoundingClientRect();
+		const clientX = rect.left + rect.width / 2, clientY = rect.top + rect.height / 2;
+		const target = document.elementFromPoint( clientX, clientY );
+		check( rect.width && rect.height && !node.disabled && node.contains( target ), "控件不可点 " + node.id );
+		return { bubbles: true, cancelable: true, clientX, clientY };
+	}
+	function click( node ) {
+		node.dispatchEvent( new MouseEvent( "click", hit( node ) ) );
+	}
+	function keydown( key, options = {} ) {
+		return !el( "prompt" ).dispatchEvent( new KeyboardEvent( "keydown", { bubbles: true, cancelable: true, key, ...options } ) );
+	}
+	function checkSidebar() {
+		const handle = el( "sidebar-resize" ), toggle = el( "sidebar-toggle" );
+		const width = () => document.querySelector( ".sidebar" ).getBoundingClientRect().width;
+		const initial = width(), point = hit( handle );
+		const pointer = ( type, dx ) => handle.dispatchEvent( new PointerEvent( type, {
+			...point, pointerId: 11, isPrimary: true, clientX: point.clientX + dx
+		} ) );
+		pointer( "pointerdown", 0 );
+		pointer( "pointermove", 32 );
+		pointer( "pointerup", 32 );
+		check( Math.abs( width() - initial - 32 ) < 1, "拖动没有改变侧栏宽度" );
+		click( toggle );
+		check( handle.hidden && width() < initial, "折叠侧栏" );
+		hit( el( "profile-switcher" ) );
+		hit( el( "open-sessions" ) );
+		click( toggle );
+		check( Math.abs( width() - initial - 32 ) < 1, "展开丢失侧栏宽度" );
+		handle.dispatchEvent( new MouseEvent( "dblclick", hit( handle ) ) );
+		check( Math.abs( width() - initial ) < 1, "恢复侧栏宽度" );
+	}
+	function checkComposer( input ) {
+		const menu = el( "composer-menu" ), quick = el( "quick-models" );
+		const picker = el( "attachment-files" );
+		let picks = 0, submits = 0;
+		// 拦截文件选择和表单提交，测试失败时也不会打开系统窗口或发送消息。
+		const blockPick = event => { event.preventDefault(); picks++; };
+		const blockSend = event => { event.preventDefault(); event.stopImmediatePropagation(); submits++; };
+		picker.addEventListener( "click", blockPick, true );
+		el( "composer" ).addEventListener( "submit", blockSend, true );
+		const type = text => { input.value = text; input.dispatchEvent( new Event( "input", { bubbles: true } ) ); };
+		type( "快捷操作保留正文" );
+		click( el( "attach-files" ) );
+		const panel = menu.getBoundingClientRect();
+		check( !picks && !menu.hidden && panel.top >= 0 && panel.left >= 0 && panel.right <= innerWidth && panel.bottom <= innerHeight, "加号菜单越界或误选文件" );
+		click( menu.querySelector( '[data-command="model"]' ) );
+		check( menu.hidden && quick.open && input.value === "快捷操作保留正文", "加号切换模型影响草稿" );
+		quick.close();
+		check( keydown( "u", { ctrlKey: true } ) && picks === 1 && menu.hidden, "Ctrl+U 未直达文件选择" );
+		type( "/effort" );
+		check( keydown( "Enter" ) && quick.open && el( "quick-search" ).hidden && !input.value, "斜杠未打开推理强度" );
+		quick.close();
+		type( "/mo" );
+		document.body.dispatchEvent( new PointerEvent( "pointerdown", { bubbles: true } ) );
+		keydown( "Enter" );
+		check( menu.hidden && !quick.open && input.value === "/mo" && !submits && !el( "messages" ).children.length, "收起快捷操作后误发送" );
+		check( keydown( "Escape" ) && !el( "send" ).disabled && input.value === "/mo" && !submits, "退出指令模式未恢复原文" );
+		picker.removeEventListener( "click", blockPick, true );
+		el( "composer" ).removeEventListener( "submit", blockSend, true );
+	}
 	async function preview( name ) {
 		await pause( 120 );
 		post( "preview-" + name );
@@ -78,6 +141,8 @@ window.addEventListener( "load", async () => {
 			await setEffort( "high" );
 			await setEffort( "default" );
 			check( el( "quick-effort" ).textContent.includes( "默认" ), "无法切回默认" );
+			checkSidebar();
+			checkComposer( input );
 			input.value = "一起看看这张星空照片，结合观测笔记整理一下报告。";
 			input.dispatchEvent( new Event( "input" ) );
 			// 用 WebView2 本身的输入事件读取磁盘文件，核实宿主没有吞掉文件拖放。
@@ -132,6 +197,12 @@ window.addEventListener( "load", async () => {
 		await preview( "chat" );
 		input.value = "只留在第一份档案的未发草稿";
 		input.dispatchEvent( new Event( "input" ) );
+		check( keydown( "g", { ctrlKey: true, altKey: true } ) && el( "session-action" ).open && el( "action-title" ).textContent.includes( "重命名" ), "重命名快捷键" );
+		el( "session-action" ).close();
+		check( keydown( "F", { ctrlKey: true, shiftKey: true } ), "分支快捷键" );
+		await until( () => el( "session-action" ).open && el( "action-body" ).querySelector( "select" ), "分支位置" );
+		el( "session-action" ).close();
+		check( location.hash.slice( 1 ) === key && input.value === "只留在第一份档案的未发草稿", "快捷键改变了会话或草稿" );
 		el( "personal-settings" ).click();
 		el( "manage-profiles" ).click();
 		await until( () => el( "profile-list" ).querySelector( ".profile-select:not([aria-current])" ), "档案列表" );
@@ -143,11 +214,11 @@ window.addEventListener( "load", async () => {
 		document.dispatchEvent( new KeyboardEvent( "keydown", { key: "Escape" } ) );
 		el( "return-chat" ).click();
 		const trigger = el( "profile-switcher" ), popup = el( "quick-profiles" );
-		trigger.click();
+		click( trigger );
 		await until( () => popup.open && el( "quick-profile-list" ).querySelector( "[aria-current]" ), "聊天档案快切" );
 		const card = trigger.getBoundingClientRect(), panel = popup.getBoundingClientRect();
 		check( card.width > 0 && panel.bottom <= card.top + 2 && panel.top >= 0 && panel.right <= innerWidth, "档案浮层位置" );
 		check( input.value === "只留在第一份档案的未发草稿", "打开快切影响草稿" );
-		el( "quick-profile-list" ).querySelector( ".profile-select:not([aria-current])" ).click();
+		click( el( "quick-profile-list" ).querySelector( ".profile-select:not([aria-current])" ) );
 	} catch( error ) { post( "check:" + error.message ); }
 } );
