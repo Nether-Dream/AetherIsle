@@ -71,13 +71,13 @@ impl PortableProfile {
 		if !path.exists() {
 			return match entries {
 				[ ( _, id ) ] => Ok( Selection { primary: *id, active: *id } ),
-				_ => Err( invalid( "无法确认便携档案归属，请核对 profiles/selection.json" ) ),
+				_ => Err( invalid( "无法确认档案归属，请核对 profiles/selection.json" ) ),
 			};
 		}
 		let raw = match bounded( &path, 512 ) { Ok( raw ) => raw, Err( error ) => return Err( error ) };
 		let Ok( selection ) = serde_json::from_str::< Selection >( &raw ) else { return Err( invalid( "档案选择记录损坏，未修改原档案" ) ); };
 		if [ selection.primary, selection.active ].iter().any( |id| !entries.iter().any( |entry| entry.1 == *id ) ) {
-			return Err( invalid( "找不到原便携档案，已停止切换" ) );
+			return Err( invalid( "找不到原档案，已停止切换" ) );
 		}
 		Ok( selection )
 	}
@@ -97,7 +97,7 @@ impl PortableProfile {
 					if matches!( serde_json::from_str::< serde_json::Value >( &raw ), Ok( value ) if value.is_object() && value[ "agent_id" ].is_null() ) )
 			} else { home.join( "rust-state-v1.db" ).exists() };
 			if target.is_some() || missing {
-				return Err( invalid( "找不到原便携档案，停止创建空档案" ) );
+				return Err( invalid( "找不到原档案，停止创建空档案" ) );
 			}
 			if let Err( error ) = fs::create_dir_all( &home ) { return Err( io( error ) ); }
 			if let Err( error ) = regular( &home, true ) { return Err( error ); }
@@ -107,7 +107,7 @@ impl PortableProfile {
 		}
 		let record = match Self::selection( &profiles, &entries ) { Ok( record ) => record, Err( error ) => return Err( error ) };
 		let found = entries.into_iter().find( |( name, id )| match target { Some( target ) => name == target, None => *id == record.active } );
-		let Some( ( name, agent_id ) ) = found else { return Err( invalid( "未找到指定的便携档案" ) ); };
+		let Some( ( name, agent_id ) ) = found else { return Err( invalid( "未找到指定的档案" ) ); };
 		let home = profiles.join( &name );
 		let primary = agent_id == record.primary;
 		let config = if primary { root.join( "config" ) } else { home.join( "config" ) };

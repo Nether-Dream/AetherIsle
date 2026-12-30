@@ -21,6 +21,11 @@ window.addEventListener( "load", async () => {
 		post( "preview-" + name );
 		await pause( 600 );
 	}
+	const serverSaved = () => {
+		const list = el( "server-list" );
+		return el( "server-form" ).hidden && list.textContent.includes( "desktop-fixture" )
+			&& list.textContent.includes( "已停用" ) && list.querySelector( "button" )?.textContent === "启用";
+	};
 	const input = el( "prompt" );
 	const answered = () => el( "messages" ).querySelector( ".assistant .message-body" )?.textContent === "星图回声";
 	try {
@@ -34,6 +39,8 @@ window.addEventListener( "load", async () => {
 			check( el( "model-name" ).textContent === "fixture", "模型未恢复" );
 			el( "personal-settings" ).click();
 			check( el( "ctrl-enter" ).checked, "偏好未恢复" );
+			el( "nav-mcp" ).click();
+			await until( serverSaved, "重开后 MCP 配置仍停用" );
 			post( "check:ok" );
 			return;
 		}
@@ -90,6 +97,15 @@ window.addEventListener( "load", async () => {
 		el( "ctrl-enter" ).click();
 		el( "save-preferences" ).click();
 		await until( () => el( "preferences-result" ).textContent === "已保存到当前档案", "保存偏好" );
+		el( "nav-mcp" ).click();
+		await until( () => el( "new-server" ).getClientRects().length > 0, "显示 MCP 页" );
+		el( "new-server" ).click();
+		check( !el( "server-form" ).hidden && el( "server-type" ).value === "stdio", "新建本地 MCP 表单" );
+		type( "server-name", "desktop-fixture" );
+		type( "server-command", "aetherisle-fixture-never-run.exe" );
+		type( "server-args", "example with spaces.txt" );
+		el( "server-save" ).click();
+		await until( serverSaved, "保存 MCP 后表单折叠且默认停用" );
 		el( "return-chat" ).click();
 		type( "prompt", "只回复这四个字：星图回声" );
 		el( "send" ).click();

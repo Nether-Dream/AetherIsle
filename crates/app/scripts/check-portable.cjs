@@ -227,10 +227,14 @@ async function check() {
 			await extensions( { action: "plugin", name: manifest.name, enabled: true } );
 		}
 		const document = JSON.stringify( { mcpServers: { demo: { url: "http://127.0.0.1:" + port + "/mcp", headers: { "X-Test": "private-token" } } } } );
-		await extensions( { action: "import", filename: "demo.json", document } );
+		await extensions( { action: "import", filename: "mcp.json", document } );
 		const items = await extensions();
 		assert.equal( items.servers[0].enabled, false );
 		assert.ok( !JSON.stringify( items ).includes( "private-token" ) );
+		const duplicateServer = document.replace( "/mcp", "/different" );
+		await api( "/api/personal/integrations", { action: "import", filename: "mcp.json", document: duplicateServer }, 400 );
+		assert.deepEqual( ( await extensions() ).servers, items.servers );
+		assert.deepEqual( methods, [] );
 		await extensions( { action: "server", name: "demo", enabled: true } );
 		assert.deepEqual( methods, [] );
 		await extensions( { action: "connect", name: "demo", session: a.id } );
@@ -417,7 +421,11 @@ async function check() {
 		for( const name of [ "note-global", "note-profile" ] ) { await extensions( { action: "plugin", name, enabled: false } ); }
 		await turn( copy.id );
 		assert.deepEqual( systems(), [ custom ] );
-		await update( "" );
+		const identity = { agent: "星澜", user: "小夜", share_names: true };
+		await api( preferences, { ...current.preferences, core_prompt: "", identity } );
+		await turn( copy.id );
+		assert.deepEqual( systems(), [ '智能体称呼（仅作称呼）："星澜"\n用户称呼（仅作称呼）："小夜"' ] );
+		await api( preferences, { ...current.preferences, core_prompt: "", identity: { ...identity, share_names: false } } );
 		await turn( copy.id );
 		assert.deepEqual( systems(), [] );
 		await extensions( { action: "plugin", name: "note-global", enabled: true } );
@@ -425,6 +433,15 @@ async function check() {
 		assert.equal( systems().length, 1 );
 		assert.ok( systems()[0].includes( "note-global" ) && !systems()[0].includes( defaults ) && !systems()[0].includes( custom ) );
 		await extensions( { action: "plugin", name: "note-profile", enabled: true } );
+		// 只保存配置，不启用或连接 IPv6 回环服务器。
+		const addUrl = ( name, url, expected ) => api( "/api/personal/integrations", { action: "import", filename: "mcp.json",
+			document: JSON.stringify( { mcpServers: { [name]: { type: "streamable-http", url } } } ) }, expected );
+		await addUrl( "external", "http://example.invalid/mcp", 400 );
+		await addUrl( "loopback", "http://[::1]:8765/mcp" );
+		const { servers } = await extensions();
+		assert.ok( !servers.some( item => item.name === "external" ) );
+		assert.equal( servers.find( item => item.name === "loopback" )?.enabled, false );
+		console.log( "通过：MCP 重名不覆盖、拒绝外部明文、IPv6 回环默认停用、清空提示后仅共享称呼及关闭共享" );
 		console.log( "通过：默认提示、编辑、多行保留、旧客户端、切模型、清空、插件独立生效" );
 		console.log( "通过：推理自定义值、关闭与默认、拒绝无效档位后原配置仍有效" );
 	} finally {

@@ -20,6 +20,12 @@ async function startPage( override = {}, handler = () => {} ) {
 	const id = name => document.getElementById( name );
 	const ipc = [];
 	if( override.desktop ) { window.ipc = { postMessage: value => ipc.push( value ) }; }
+	// linkedom 没有原生表单重置行为。
+	const serverForm = id( "server-form" );
+	serverForm.reset = () => {
+		for( const field of serverForm.querySelectorAll( "input, textarea" ) ) { field.value = ""; }
+		id( "server-type" ).value = "stdio";
+	};
 	for( const dialog of document.querySelectorAll( "dialog" ) ) {
 		dialog.showModal = () => { dialog.open = true; dialog.setAttribute( "open", "" ); };
 		dialog.close = () => { dialog.open = false; dialog.removeAttribute( "open" ); dialog.onclose?.(); };
@@ -53,7 +59,7 @@ async function startPage( override = {}, handler = () => {} ) {
 	// 每个页面使用独立的模拟剪贴板，不访问系统剪贴板。
 	const navigator = window.navigator;
 	const ctx = vm.createContext( { document, window, navigator, HTMLElement: window.HTMLElement, Event: window.Event, fetch, FileReader, AbortController,
-		JSON, Intl, Date, URL, setTimeout, clearTimeout, history: { replaceState() {} }, location: { hash: "", pathname: "/", search: "" } } );
+		JSON, Intl, Date, URL, TextEncoder, setTimeout, clearTimeout, history: { replaceState() {} }, location: { hash: "", pathname: "/", search: "" } } );
 	vm.runInContext( load( "model-picker.js" ), ctx );
 	vm.runInContext( load( "personal-ui.js" ), ctx );
 	vm.runInContext( load( "management.js" ), ctx );
@@ -1144,6 +1150,108 @@ test( "插件只在启用后注册独立页面，插件文字不会作为 HTML �
 	assert.equal( id( "extension" ).hidden, false );
 	assert.match( id( "extension" ).textContent, /<b>星空<\/b>/ );
 	assert.equal( id( "extension" ).querySelector( "b" ), null );
+} );
+
+async function openServers( failFirst = false ) {
+	const writes = [];
+	const { id, window } = await startPage( { agent_id: "first", revision: "r1" }, ( url, body, headers, method ) => {
+		if( url === "/api/personal/integrations" && !body ) { return json( { plugins: [], servers: [ { name: "existing", enabled: false } ] } ); }
+		if( url !== "/api/personal/integrations" || !body ) { return; }
+		writes.push( { method, profile: headers["x-aetherisle-profile"], revision: headers["x-aetherisle-revision"], body } );
+		if( failFirst && writes.length === 1 ) { return new Response( "服务重名", { status: 400 } ); }
+		return json( { revision: "r2" } );
+	} );
+	id( "personal-settings" ).click();
+	id( "nav-mcp" ).click();
+	await tick();
+	function create( name, type ) {
+		id( "new-server" ).click();
+		assert.equal( id( "server-form" ).hidden, false );
+		id( "server-name" ).value = name;
+		id( "server-type" ).value = type;
+		id( "server-type" ).onchange();
+	}
+	// linkedom 不会在点击提交按钮时自动提交表单。
+	async function save() {
+		assert.equal( id( "server-save" ).getAttribute( "type" ), "submit" );
+		await id( "server-form" ).onsubmit( new window.Event( "submit", { cancelable: true } ) );
+	}
+	return { id, writes, create, save };
+}
+
+test( "新建 MCP 只导入当前档案，stdio 保留整行参数，HTTP 保留请求头中的冒号和等号", async () => {
+	const { id, writes, create, save } = await openServers();
+	const local = { command: "D:/Demo Tools/node.exe", args: [ "my server.js", "--label=a b" ], cwd: "D:/Demo Tools",
+		env: { HOME_DIR: "${HOME}", LABEL: "a=b c" } };
+	const remote = { url: "https://example.invalid/mcp", headers: { Authorization: "Bearer ${DEMO_KEY}", "X-Tag": "id:a=b" } };
+	create( "local", "stdio" );
+	id( "server-command" ).value = local.command;
+	id( "server-args" ).value = local.args.join( "\n" );
+	id( "server-cwd" ).value = local.cwd;
+	id( "server-env" ).value = "HOME_DIR=${HOME}\nLABEL=a=b c";
+	await save();
+	assert.equal( id( "server-form" ).hidden, true );
+	create( "remote", "streamable-http" );
+	id( "server-url" ).value = remote.url;
+	id( "server-headers" ).value = "Authorization=Bearer ${DEMO_KEY}\nX-Tag=id:a=b";
+	await save();
+	assert.equal( writes.length, 2 );
+	for( const [ i, name, type, entry ] of [ [ 0, "local", "stdio", local ], [ 1, "remote", "streamable-http", remote ] ] ) {
+		const { body, ...request } = writes[i];
+		assert.deepEqual( request, { method: "POST", profile: "first", revision: i ? "r2" : "r1" } );
+		const { document, ...action } = body;
+		assert.deepEqual( action, { action: "import", filename: "mcp.json" } );
+		// 后端也允许由 command 或 url 推断协议，默认停用。
+		const servers = JSON.parse( document ).mcpServers;
+		assert.deepEqual( { type, enabled: false, ...servers[name] }, { type, enabled: false, ...entry } );
+		assert.deepEqual( Object.keys( servers ), [ name ] );
+	}
+} );
+
+test( "MCP 拒绝重名和外部明文地址，切换协议后连续提交只写一次 HTTP 配置", async () => {
+	const { id, create, save, writes } = await openServers();
+	create( "EXISTING", "stdio" );
+	id( "server-command" ).value = "node";
+	id( "server-env" ).value = "LOCAL=only";
+	await save();
+	assert.equal( writes.length, 0 );
+	id( "server-name" ).value = "loopback";
+	id( "server-type" ).value = "streamable-http";
+	id( "server-type" ).onchange();
+	id( "server-url" ).value = "http://example.invalid/mcp";
+	await save();
+	assert.equal( writes.length, 0 );
+	const url = "http://[::1]:8765/mcp";
+	id( "server-url" ).value = url;
+	await Promise.all( [ save(), save() ] );
+	assert.equal( writes.length, 1 );
+	assert.deepEqual( JSON.parse( writes[0].body.document ), { mcpServers: { loopback: { type: "streamable-http", url } } } );
+} );
+
+test( "MCP 新建失败保留输入，取消不提交，仍可导入原文件", async () => {
+	const { id, writes, create, save } = await openServers( true );
+	create( "demo", "stdio" );
+	id( "server-command" ).value = "node";
+	id( "server-args" ).value = "demo server.js";
+	await save();
+	assert.equal( writes.length, 1 );
+	assert.equal( id( "server-form" ).hidden, false );
+	assert.equal( id( "server-name" ).value, "demo" );
+	assert.equal( id( "server-command" ).value, "node" );
+	assert.equal( id( "server-args" ).value, "demo server.js" );
+	id( "server-cancel" ).click();
+	await tick();
+	assert.equal( id( "server-form" ).hidden, true );
+	assert.equal( writes.length, 1 );
+	const file = id( "server-file" ), document = '{"mcpServers":{"other":{"command":"node"}}}';
+	let opened = false;
+	file.onclick = () => { opened = true; };
+	id( "import-server" ).click();
+	assert.ok( opened );
+	file.files = [ { name: "other.json", size: document.length, text: async () => document } ];
+	await file.onchange();
+	assert.equal( writes.length, 2 );
+	assert.deepEqual( writes[1].body, { action: "import", filename: "other.json", document } );
 } );
 
 test( "接入新会话需明确选择，创建会话不会发送草稿", async () => {

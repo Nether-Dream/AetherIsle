@@ -577,7 +577,6 @@ dialog input:focus { border-color: #b4ce91; }
 #manage-profiles strong { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #manage-profiles span { color: #afcaff; font-size: 21px; }
 .settings-nav footer { display: flex; align-items: center; gap: 8px; color: var(--muted); border-top: 1px solid var(--border); padding: 18px 10px 2px; font-size: 12px; }
-#settings-mode { margin-left: auto; }
 #extension-pages:not(:empty) { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--border); }
 #extension-pages button::before { content: "✧"; color: #b2caff; }
 .settings-main { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
@@ -587,6 +586,14 @@ dialog input:focus { border-color: #b4ce91; }
 .settings-panel > p, .settings-panel details p { font-size: 14px; margin-block: 12px 22px; overflow-wrap: anywhere; }
 .settings-panel small, #mcp-target { font-size: 13px; line-height: 1.7; color: var(--muted); display: block; margin: 9px 0; overflow-wrap: anywhere; }
 #management-note { color: #cfe0ff; background: #253760; padding: 12px 24px; font-size: 14px; overflow-wrap: anywhere; }
+#mcp .server-actions { display: flex; flex-wrap: wrap; gap: 10px; }
+#server-form { max-width: 760px; margin: 16px 0; padding: 8px 16px 16px; border: 1px solid #435a85; border-radius: 10px; }
+#server-form .server-fields { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,240px),1fr)); gap: 0 12px; }
+#server-form fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
+#server-form label { font-size: 13px; margin-bottom: 14px; }
+#server-form :is(input,select,textarea) { display: block; width: 100%; margin-top: 6px; padding: 10px; font-size: 14px; border: 1px solid #495877; border-radius: 7px; background: #11182c; color: #e0eaff; }
+#server-form textarea { resize: vertical; line-height: 1.5; }
+#server-form :focus-visible { outline: 2px solid #93b9ff; outline-offset: 2px; }
 #preferences-form { max-width: 760px; }
 .prompt-heading { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 24px 0 8px; }
 #preferences .prompt-heading label { margin: 0 auto 0 0; font-size: 16px; font-weight: 600; }

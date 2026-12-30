@@ -3,7 +3,7 @@
 所有文档暂保留原路径以避免破坏源码与交叉引用；按用途分类如下：
 
 ## 使用指南
-- [便携版使用说明](portable.md) — 打包、迁移、附件发送与离线使用
+- [AetherIsle 使用说明](portable.md) — 打包、迁移、附件发送与离线使用
 - [个人 CLI 使用说明](personal-cli.md) — 精简终端模式与日常命令
 - [创建独立 Agent](agent-profiles.md) — 从空白档案培养独立 Agent
 

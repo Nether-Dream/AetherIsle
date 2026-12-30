@@ -1,6 +1,6 @@
 # AetherIsle
 
-**Hermes Agent 的独立 Rust 重构版** · [文档索引](docs/README.md) · [项目进度与验收记录](docs/project-status.md) · [核心建设计划](docs/core-roadmap.md) · [便携版说明](docs/portable.md) · [迁移状态](docs/migration-status.md)
+**Hermes Agent 的独立 Rust 重构版** · [文档索引](docs/README.md) · [项目进度与验收记录](docs/project-status.md) · [核心建设计划](docs/core-roadmap.md) · [使用说明](docs/portable.md) · [迁移状态](docs/migration-status.md)
 
 AetherIsle 是基于 Hermes Agent 源码行为契约进行的独立 Rust 重构，打通了完整的原生运行链路：
 
@@ -22,7 +22,7 @@ AetherIsle 是基于 Hermes Agent 源码行为契约进行的独立 Rust 重构�
 | [docs/](docs/README.md) | 使用说明、设计、验收记录和插件示例 |
 | [experiments/](experiments/ui-compare/README.md) | A/B 对照实验，构建正式程序时无需参与 |
 
-构建缓存留在 `target/` 或自己指定的位置，便携包输出到 `outputs/`。个人档案、测试成品和旧版压缩包都不随源码分发。
+构建缓存留在 `target/` 或自己指定的位置，打包成品输出到 `outputs/`。个人档案、测试成品和旧版压缩包都不随源码分发。
 
 ## 快速开始
 
@@ -55,7 +55,7 @@ $app = ".\target\x86_64-pc-windows-msvc\debug\app.exe"
 
 > `build-info` 输出 `native_speech: false` 即表示当前为精简版。精简版遇到本地 `[tools.media.local_speech]` 配置会明确报错，避免把仅限本地处理的文本转发到线上。
 
-### 3. 完整版与便携包
+### 3. 构建与打包
 
 完整版源码构建额外需要 Windows SDK、CMake 与 LLVM/libclang（用于 SQLite / ONNX / llama.cpp 原生依赖）：
 
@@ -68,12 +68,12 @@ $app = ".\target\x86_64-pc-windows-msvc\debug\app.exe"
 在仓库根目录使用上一步的主程序打包。脚本只带入程序、说明、许可和公开示例。桌面包另带星空图，无需在电脑上保留旧项目或测试成品。目标目录必须尚未创建，以保护已有档案。
 
 ```
-# 命令行 + WebUI 便携包
+# 打包命令行和 WebUI
 .\crates\app\scripts\New-Portable.ps1 `
   -Executable .\target\x86_64-pc-windows-msvc\debug\app.exe `
   -Destination .\outputs\AetherIsle
 
-# 带桌面窗口的便携包
+# 在同一主程序上加入桌面窗口
 cargo +stable-x86_64-pc-windows-msvc build --manifest-path desktop/Cargo.toml --target-dir target/desktop --target x86_64-pc-windows-msvc --release --locked --bin aetherisle-desktop
 .\crates\app\scripts\New-Portable.ps1 `
   -Executable .\target\x86_64-pc-windows-msvc\debug\app.exe `
@@ -82,7 +82,7 @@ cargo +stable-x86_64-pc-windows-msvc build --manifest-path desktop/Cargo.toml --
 
 ```
 
-详见 [便携版使用说明](docs/portable.md) 与 [创建独立 Agent](docs/agent-profiles.md)。
+详见 [使用说明](docs/portable.md) 与 [创建独立 Agent](docs/agent-profiles.md)。
 
 ## 核心能力与架构
 
@@ -229,7 +229,7 @@ app.exe --home "D:\HermesData" legacy-archive --offset 0 --limit 20
 
 ```
 
-> 便携主程序为 `AetherIsle.exe`，启动标记为 `AetherIsle.portable`。旧命令 `import-aiws` 和 `aiws-archive` 仍可作为别名调用。旧版原生插件优先读取 `AETHERISLE_PYTHON`，为空时兼容 `AIWS_PYTHON`。脚本通过 `AETHERISLE_EVENT` 和 `AETHERISLE_DATA` 读取事件，也可继续使用 `AIWS_EVENT` 和 `AIWS_DATA`。`memory_aiws_*` 等历史工具名保持兼容。
+> 主程序为 `AetherIsle.exe`，启动标记为 `AetherIsle.portable`。旧命令 `import-aiws` 和 `aiws-archive` 仍可作为别名调用。旧版原生插件优先读取 `AETHERISLE_PYTHON`，为空时兼容 `AIWS_PYTHON`。脚本通过 `AETHERISLE_EVENT` 和 `AETHERISLE_DATA` 读取事件，也可继续使用 `AIWS_EVENT` 和 `AIWS_DATA`。`memory_aiws_*` 等历史工具名保持兼容。
 
 ## 开发与验证
 

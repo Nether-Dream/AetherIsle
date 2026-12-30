@@ -465,7 +465,8 @@ fn has_unresolved_environment_var(value: &str) -> bool {
 fn validate_http_url(address: &str) -> Result<reqwest::Url, AgentError> {
 	let url = match reqwest::Url::parse(address) { Ok(url) => url, Err(_) => return Err(AgentError::InvalidInput("MCP server URL 无效".into())) };
 	let host = match url.host_str() { Some(host) => host, None => return Err(AgentError::InvalidInput("MCP server URL 缺少主机名".into())) };
-	let loopback = host.eq_ignore_ascii_case("localhost") || match host.parse::<std::net::IpAddr>() { Ok(address) => address.is_loopback(), Err(_) => false };
+	// URL 的 IPv6 主机会保留方括号，只有规范化后的 [::1] 是本机回环地址。
+	let loopback = host.eq_ignore_ascii_case("localhost") || host == "[::1]" || match host.parse::<std::net::IpAddr>() { Ok(address) => address.is_loopback(), Err(_) => false };
 	if !matches!(url.scheme(), "https" | "http") || !url.username().is_empty() || url.password().is_some() || url.fragment().is_some() || url.scheme() == "http" && !loopback { return Err(AgentError::InvalidInput("MCP HTTP URL 必须为 HTTPS；HTTP 仅允许 loopback".into())); }
 	Ok(url)
 }
@@ -958,7 +959,7 @@ fn install_hermes_plugin_components(home: &Path, source: &Path) -> Result<Instal
 	let manifest: serde_yaml_ng::Value = match serde_yaml_ng::from_slice(&bytes) { Ok(value) => value, Err(_) => return Err(AgentError::InvalidInput("Hermes plugin.yaml 格式无效".into())) };
 	let name = match manifest.get("name").and_then(serde_yaml_ng::Value::as_str) { Some(name) if !name.trim().is_empty() => name, _ => return Err(AgentError::InvalidInput("Hermes plugin.yaml 缺少 name".into())) };
 	let version = match manifest.get("version").and_then(serde_yaml_ng::Value::as_str) { Some(version) => version, None => "0.0.0" };
-	let description = match manifest.get("description").and_then(serde_yaml_ng::Value::as_str) { Some(description) => description, None => "从 Hermes 原生插件导入的便携组件" };
+	let description = match manifest.get("description").and_then(serde_yaml_ng::Value::as_str) { Some(description) => description, None => "从 Hermes 原生插件导入的组件" };
 	let skills_root = source.join("skills");
 	let has_skill = match std::fs::read_dir(&skills_root) {
 		Ok(entries) => {

@@ -17,7 +17,7 @@ use tokio_util::sync::CancellationToken;
 struct Cli {
 	#[ arg( long, global = true, help = "个人模式，交互时记住连接与会话，支持本地提示插件。首次搭配 --local 或 --minimal" ) ]
 	personal: bool,
-	#[ arg( long, global = true, help = "便携个人模式，配置、会话和插件放在程序旁。--home 可另指定便携根目录" ) ]
+	#[ arg( long, global = true, help = "配置、会话和插件默认保存在程序目录，支持多档案。可用 --home 指定数据根目录" ) ]
 	portable: bool,
 	#[ arg( long, global = true, conflicts_with = "local", help = "仅连接指定对话 API 和 SQLite，不加载插件、工具、记忆或档案设置。认证用 AETHERISLE_API_KEY" ) ]
 	minimal: bool,
@@ -211,7 +211,7 @@ pub async fn run() -> Result< u8, AgentError > {
 			cli.personal = true;
 			cli.portable = true;
 			if cli.home.is_none() {
-				let Some( parent ) = exe.parent() else { return Err( AgentError::InvalidInput( "无法定位便携目录".into() ) ); };
+				let Some( parent ) = exe.parent() else { return Err( AgentError::InvalidInput( "无法定位程序所在目录".into() ) ); };
 				cli.home = Some( parent.to_path_buf() );
 			}
 		} else if !cli.minimal && !cli.local && exe.with_extension( "personal" ).is_file() {
@@ -478,7 +478,7 @@ async fn minimal_chat( cli: Cli ) -> Result< u8, AgentError > {
 			crate::profiles::ProfileAction::Create { name, clone: None, directory: None } => hermes_runtime::PortableProfile::create( &home, name ),
 			crate::profiles::ProfileAction::Use { name } => hermes_runtime::PortableProfile::named( &home, name ),
 			crate::profiles::ProfileAction::Rename { name, new_name } => hermes_runtime::PortableProfile::rename( &home, name, new_name ),
-			_ => return Err( AgentError::InvalidInput( "便携版支持 profile list、create 名称、use 名称、rename 原名 新名".into() ) ),
+			_ => return Err( AgentError::InvalidInput( "档案命令支持 profile list、create 名称、use 名称、rename 原名 新名".into() ) ),
 		};
 		let profile = match result { Ok( value ) => value, Err( error ) => return Err( error ) };
 		let info = json!( { "name": profile.name, "agent_id": profile.agent_id, "directory": profile.home } );

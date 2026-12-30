@@ -1,5 +1,5 @@
 ﻿# AetherIsle · ND-Astralan · 2026-12-16
-# 从干净的目录组装便携版。只复制程序、说明和公开示例，不从现有档案提取内容。
+# 在新目录中打包 AetherIsle。只复制程序、说明和公开示例，不从现有档案提取内容。
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$Executable,
@@ -41,7 +41,7 @@ if ($Desktop) {
 Copy-PortableFile $manual.FullName (Join-Path $root 'README.md')
 Copy-PortableFile (Join-Path $repo 'LICENSE') (Join-Path $root 'LICENSE')
 Copy-PortableFile (Join-Path $repo 'assets/web/markdown-it.LICENSE') (Join-Path $root 'markdown-it.LICENSE')
-[IO.File]::WriteAllText((Join-Path $root 'AetherIsle.portable'), "AetherIsle portable mode. Keep this file beside AetherIsle.exe. See README.md.")
+[IO.File]::WriteAllText((Join-Path $root 'AetherIsle.portable'), "Keep this file beside AetherIsle.exe to use the data in this folder. See README.md.")
 # 直接从仓库安装，发行目录只保留 plugins 中的一份，初始状态为停用。
 & $exe --portable plugins install $example.DirectoryName
 if ($LASTEXITCODE -ne 0) { throw 'Could not install the example plugin.' }

@@ -32,6 +32,7 @@ const management = ( () => {
 			( page === "preferences" && el( "save-preferences" ).disabled );
 	}
 	function exitPage() {
+		if( page === "mcp" ) { closeServerForm(); }
 		if( page === "library" ) { profileUsage( false ); }
 		if( page === "model-picker" ) {
 			el( page ).cancelPending?.();
@@ -80,7 +81,7 @@ const management = ( () => {
 		target.append( line );
 		return line;
 	}
-	async function change( path, body ) {
+	async function change( path, body, onSaved ) {
 		if( locked() ) { return; }
 		pending = true;
 		message( body.action === "connect" ? "正在连接并读取工具列表…" : "正在保存…" );
@@ -101,7 +102,7 @@ const management = ( () => {
 				await loadProfiles();
 			} else {
 				info.revision = modelRevision = result.revision;
-				message();
+				if( onSaved ) { onSaved(); } else { message(); }
 				await loadExtensions();
 			}
 		} catch( error ) { message( error.message ); }
@@ -133,7 +134,7 @@ const management = ( () => {
 		const version = ++profileLoad, list = el( quick ? "quick-profile-list" : "profile-list" );
 		const current = () => version === profileLoad && ( quick ? el( "quick-profiles" ).open : page === "profiles" );
 		list.replaceChildren();
-		if( !currentProfileId ) { list.textContent = "此入口使用独立目录。多档案管理请从便携版打开。"; return; }
+		if( !currentProfileId ) { list.textContent = "当前使用独立数据目录，切换档案请从 AetherIsle 主程序打开。"; return; }
 		try {
 			const data = await ( await api( "/api/personal/profiles" ) ).json();
 			if( !current() ) { return; }
@@ -240,7 +241,94 @@ const management = ( () => {
 			}
 		}
 	}
+	let serverNames = new Set();
+	function serverType() {
+		const local = el( "server-type" ).value === "stdio";
+		el( "server-local" ).hidden = el( "server-local" ).disabled = !local;
+		el( "server-http" ).hidden = el( "server-http" ).disabled = local;
+	}
+	function closeServerForm() {
+		const form = el( "server-form" );
+		form.hidden = true;
+		form.reset();
+		serverType();
+		el( "new-server" ).setAttribute( "aria-expanded", "false" );
+	}
+	function serverPairs( field, http ) {
+		const pairs = Object.create( null ), seen = new Set();
+		for( const [ index, line ] of field.value.split( /\r?\n/ ).entries() ) {
+			if( !line.trim() ) { continue; }
+			// 只按首个等号拆分，错误提示不回显配置内容。
+			const at = line.indexOf( "=" ), key = line.slice( 0, at ).trim(), value = line.slice( at + 1 );
+			const label = ( http ? "请求头" : "环境变量" ) + "第 " + ( index + 1 ) + " 行";
+			const valid = http ? /^[!#$%&'*+.^_\x60|~0-9A-Za-z-]+$/ : /^[A-Za-z_][A-Za-z0-9_]*$/;
+			const reserved = http ? /^(?:(?:accept|content-type|host|content-length|mcp-(?:protocol-version|session-id|method|name))$|mcp-param-)/i : /^plugin_(root|data)$/i;
+			if( at < 1 || !valid.test( key ) ) { throw new Error( label + "请使用合法的 KEY=VALUE 格式。" ); }
+			if( reserved.test( key ) ) { throw new Error( label + "使用了保留名称。" ); }
+			if( seen.has( key.toLowerCase() ) ) { throw new Error( label + "名称重复。" ); }
+			if( http && /[\x00-\x08\x0a-\x1f\x7f]/.test( value ) ) { throw new Error( label + "含有非法控制字符。" ); }
+			seen.add( key.toLowerCase() );
+			pairs[key] = value;
+		}
+		return seen.size ? pairs : undefined;
+	}
+	function validServerUrl( value ) {
+		if( !/^https?:\/\/[^/\\]/i.test( value ) || /[\s#\\]/.test( value ) ) { return false; }
+		try {
+			const url = new URL( value );
+			const loopback = /^(localhost|127\.\d+\.\d+\.\d+|\[::1\])$/.test( url.hostname );
+			return !url.username && !url.password && ( url.protocol === "https:" || loopback );
+		} catch { return false; }
+	}
+	function initServerForm() {
+		const form = el( "server-form" ), open = el( "new-server" ), save = el( "server-save" );
+		open.onclick = () => {
+			if( locked() ) { return; }
+			form.hidden = false;
+			open.setAttribute( "aria-expanded", "true" );
+			el( "server-name" ).focus();
+		};
+		el( "server-type" ).onchange = serverType;
+		el( "server-cancel" ).onclick = () => {
+			if( locked() ) { return; }
+			closeServerForm();
+			message();
+			open.focus();
+		};
+		form.onsubmit = async event => {
+			event.preventDefault();
+			if( locked() || form.hidden || page !== "mcp" ) { return; }
+			const name = el( "server-name" ).value.trim(), entry = { type: el( "server-type" ).value };
+			if( !name || [...name].length > 256 || /\p{Cc}/u.test( name ) ) { message( "名称需为 1 至 256 个字符，不能含控制字符。" ); return; }
+			if( serverNames.has( name.toLowerCase() ) ) { message( "当前档案已有同名服务器，请换一个名称。" ); return; }
+			try {
+				if( entry.type === "stdio" ) {
+					entry.command = el( "server-command" ).value.trim();
+					if( !entry.command ) { message( "请填写启动命令。" ); return; }
+					const args = el( "server-args" ).value.split( /\r?\n/ ).filter( line => line.trim() );
+					if( args.length ) { entry.args = args; }
+					entry.cwd = el( "server-cwd" ).value.trim() || undefined;
+					entry.env = serverPairs( el( "server-env" ), false );
+				} else {
+					entry.url = el( "server-url" ).value.trim();
+					if( !validServerUrl( entry.url ) ) { message( "请使用 HTTPS 或本机回环 HTTP 地址，不能包含账号、密码或片段。" ); return; }
+					entry.headers = serverPairs( el( "server-headers" ), true );
+				}
+			} catch( error ) { message( error.message ); return; }
+			const document = JSON.stringify( { mcpServers: { [name]: entry } } );
+			if( new TextEncoder().encode( document ).length > 256 * 1024 ) { message( "配置超过 256 KiB。" ); return; }
+			form.inert = save.disabled = true;
+			try {
+				await change( "integrations", { action: "import", filename: "mcp.json", document }, () => {
+					closeServerForm();
+					open.focus();
+					message( "配置已保存，服务器已停用。启用后可接入会话。" );
+				} );
+			} finally { form.inert = save.disabled = false; }
+		};
+	}
 	function renderServers( servers ) {
+		serverNames = new Set( servers.map( server => server.name.toLowerCase() ) );
 		const list = el( "server-list" ), session = state.selected;
 		list.replaceChildren();
 		const target = state.sessions.find( item => item.id === session );
@@ -300,7 +388,7 @@ const management = ( () => {
 	function init( status ) {
 		info = status.personal;
 		el( "active-profile" ).textContent = status.profile === "default" ? "默认档案" : status.profile;
-		el( "settings-mode" ).textContent = currentProfileId ? "便携模式" : "个人模式";
+		initServerForm();
 		el( "return-chat" ).onclick = leave;
 		el( "nav-library" ).onclick = personalUI.library;
 		el( "manage-profiles" ).onclick = () => show( "profiles" );

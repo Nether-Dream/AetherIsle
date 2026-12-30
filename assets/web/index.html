@@ -143,7 +143,7 @@ Created Time  ->  2026-10-25 21:50:00 Sun
 				<button type="button" data-page="mcp" id="nav-mcp"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3v6m8-6v6M5 9h14v2a7 7 0 0 1-14 0zM12 18v4"/></svg>MCP 服务器</button>
 				<div id="extension-pages"></div>
 			</nav>
-			<footer><span class="connection-dot connected"></span>本机服务<span id="settings-mode"></span></footer>
+			<footer><span class="connection-dot connected"></span>本机服务</footer>
 		</aside>
 		<main class="settings-main">
 			<div id="management-note" role="status" hidden></div>
@@ -274,8 +274,32 @@ Created Time  ->  2026-10-25 21:50:00 Sun
 			</section>
 			<section id="mcp" class="settings-panel" hidden>
 				<h2>MCP 服务器</h2>
-				<p>选择 JSON 或 YAML 配置。导入和启用只保存配置，接入会话后才会启动本地程序或访问远程服务。</p>
-				<button id="import-server" class="secondary-button" type="button">＋ 导入服务配置</button>
+				<p>新建或导入 JSON、YAML 配置后，服务默认停用。启用并接入会话后才会启动程序或访问远程服务。</p>
+				<div class="server-actions">
+					<button id="new-server" class="primary-button" type="button" aria-controls="server-form" aria-expanded="false">＋ 新建配置</button>
+					<button id="import-server" class="secondary-button" type="button">导入服务配置</button>
+				</div>
+				<form id="server-form" aria-label="新建 MCP 服务器" autocomplete="off" spellcheck="false" hidden>
+					<small>配置以明文保存。建议用 <code>${VAR}</code> 引用环境变量，避免直接填写密钥。</small>
+					<div class="server-fields">
+						<label>服务器名称<input id="server-name" required placeholder="例如 本地文档"></label>
+						<label>连接方式<select id="server-type"><option value="stdio">本地程序（stdio）</option><option value="streamable-http">远程服务（Streamable HTTP）</option></select></label>
+					</div>
+					<fieldset id="server-local" aria-label="本地程序">
+						<label>启动命令<input id="server-command" required placeholder="程序名或路径，参数另填"></label>
+						<label>参数（可选，每行一项）<textarea id="server-args" rows="3"></textarea></label>
+						<label>工作目录（可选）<input id="server-cwd"></label>
+						<label>环境变量（可选，每行一个 KEY=VALUE）<textarea id="server-env" rows="2" placeholder="API_KEY=${VAR}"></textarea></label>
+					</fieldset>
+					<fieldset id="server-http" aria-label="远程服务" hidden disabled>
+						<label>服务地址（HTTPS 或本机回环 HTTP）<input id="server-url" type="url" required placeholder="https://example.com/mcp"></label>
+						<label>请求头（可选，每行一个 KEY=VALUE）<textarea id="server-headers" rows="3" placeholder="Authorization=Bearer ${VAR}"></textarea></label>
+					</fieldset>
+					<div class="server-actions">
+						<button id="server-save" class="primary-button" type="submit">保存配置</button>
+						<button id="server-cancel" class="secondary-button" type="button">取消</button>
+					</div>
+				</form>
 				<input type="file" id="server-file" accept=".json,.yaml,.yml" hidden>
 				<div id="mcp-target"></div>
 				<div id="server-list"></div>

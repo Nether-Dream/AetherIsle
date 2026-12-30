@@ -61,7 +61,7 @@
 - **258 项 Rust 测试、32 项前端测试、check、严格 Clippy 与 release 构建通过**。Modal 采用本机 HTTP/2 gRPC 夹具，覆盖丢失响应、不重复执行、资源恢复、输入偏移和快照失败；Google WIF 使用独立签名向量和实际受控子进程；上下文超限验证正常恢复、再次拒绝和无可压缩历史。
 - 实际 WebUI 导出面板默认勾选脱敏；下载 JSON/HTML 后检查敏感值及附件原文被省略，取消勾选下载原始 Markdown，原会话保持不变。截图为 `outputs/verification/webui-migration-5-redaction.png`，回读证据在 `outputs/verification/migration-5-ui/`。
 - 本批新增付费模型请求 **0**、真实收费云实例 **0**。NeuTTS 无授权权重，按用户要求注明实测缺口；完整原版 NeuCodec encoder checkpoint 直接加载仍是代码缺项，不能写成仅差权重。
-- 新便携包在 PATH 仅含 Windows 系统目录时，通过版本、帮助、文件工具筛选、会话读取、脱敏与原始导出；脱敏消息和实际浏览器下载逐项一致。测试数量不代表完整迁移比例，文件哈希见 `outputs/verification/migration-5-release.json`；第四批结果是此前产物的历史证据。
+- 新程序包在 PATH 仅含 Windows 系统目录时，通过版本、帮助、文件工具筛选、会话读取、脱敏与原始导出；脱敏消息和实际浏览器下载逐项一致。测试数量不代表完整迁移比例，文件哈希见 `outputs/verification/migration-5-release.json`；第四批结果是此前产物的历史证据。
 
 ## 第四批验证记录（2026-10-26）
 

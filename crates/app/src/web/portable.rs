@@ -75,7 +75,7 @@ struct Change { action: String, name: String, id: Option< Uuid > }
 async fn change( State( host ): State< Arc< Portal > >, headers: HeaderMap, Json( request ): Json< Change > ) -> Result< Json< serde_json::Value >, ApiError > {
 	let mut current = host.0.write().await;
 	if let Err( error ) = current.check( &headers ) { return Err( error ); }
-	if current.id.is_none() { return Err( ApiError( AgentError::InvalidInput( "请从便携入口管理档案".into() ) ) ); }
+	if current.id.is_none() { return Err( ApiError( AgentError::InvalidInput( "请使用 --portable 启动后管理档案".into() ) ) ); }
 	if request.action == "create" {
 		return match PortableProfile::create( &current.root, &request.name ) {
 			Ok( profile ) => Ok( Json( json!( { "created": profile.agent_id } ) ) ),
