@@ -1,88 +1,123 @@
-// ND-Astralan · 在全新的测试目录打开真实桌面入口，验证配置、回复和页面恢复。
-window.addEventListener('load', async ()=>{
- const el=id=>document.getElementById(id);
- const post=msg=>window.ipc.postMessage(msg);
- async function preview(name){
-  await new Promise(resolve=>setTimeout(resolve,450));
-  post('preview-'+name);
-  await new Promise(resolve=>setTimeout(resolve,name==='chat'?2200:600));
- }
- async function until(test,name){
-  for(let n=0;n<400;n++){
-   if(test())return;
-   await new Promise(resolve=>setTimeout(resolve,50));
-  }
-  throw Error(name+' '+(el('picker-status')?.textContent||''));
- }
- try{
-  if(el('setup'))return;
-  await until(()=>window.restoreDraft && !el('prompt').disabled,'boot');
-  const input=el('prompt');
-  if(window.checkReopen){
-   await until(()=>el('session-title').textContent==='桌面验收','selected');
-   if(input.value!=='' || !el('messages').querySelector('.assistant .message-body')?.textContent.includes('星图回声'))throw Error('resume');
-   el('personal-settings').click();
-   if(!el('ctrl-enter').checked)throw Error('preferences');
-   post('check:ok');
-   return;
-  }
-  if(location.hash){
-   await until(()=>input.value==='恢复草稿' && !el('manage-session').disabled,'draft');
-   if(!el('messages').querySelector('.assistant .message-body')?.textContent.includes('星图回声'))throw Error('history');
-   el('manage-session').click();
-   el('rename-title').value='桌面验收';
-   el('rename-form').requestSubmit();
-   await until(()=>el('session-title').textContent==='桌面验收','rename');
-   el('close-manage').click();
-   await preview('chat');
-   // 在本地临时撑长页面来测滚动位置，不向模型发送长篇测试内容。
-   for(let n=0;n<40;n++)el('messages').appendChild(document.createElement('p')).textContent='阅读位置';
-   el('conversation-scroll').scrollTop=320;
-   await new Promise(resolve=>setTimeout(resolve,500));
-   post('check:ok');
-   return;
-  }
-  if(el('model-name').textContent!=='选择模型')throw Error('offline');
-  await preview('setup');
-  input.value='先写草稿，不发送';
-  input.dispatchEvent(new Event('input'));
-  if(!el('send').disabled || el('open-sessions').disabled || el('new-session').disabled)throw Error('offline controls');
-  el('model-name').click();
-  await until(()=>el('provider-list').children.length>5,'providers');
-  el('provider-filter').value='deepseek';el('provider-filter').dispatchEvent(new Event('input'));
-  if(!el('provider-list').textContent.includes('DeepSeek'))throw Error('filter');
-  el('provider-list').querySelector('button').click();
-  if(!el('picker-status').textContent.includes('DEEPSEEK_API_KEY')||el('confirm-service').hidden)throw Error('cloud routing');
-  el('provider-filter').value='';el('provider-filter').dispatchEvent(new Event('input'));
-  el('provider-list').querySelector('button').click();
-  const changePort=value=>{el('local-port').value=value;el('local-port').dispatchEvent(new Event('input'))};
-  changePort('1');
-  el('fetch-models').click();
-  await until(()=>el('picker-status').textContent.includes('无法读取'),'offline port');
-  el('picker-close').click();
-  if(input.value!=='先写草稿，不发送'||!el('send').disabled)throw Error('draft lost');
-  el('model-name').click();
-  changePort('8081');
-  el('fetch-models').click();
-  await until(()=>el('model-list').querySelector('button'),'model list');
-  el('model-list').querySelector('button').click();
-  await preview('models');
-  el('use-model').click();
-  await until(()=>!el('model-picker').open,'connect');
-  if(el('send').disabled || input.value!=='先写草稿，不发送')throw Error('lost after connect');
-  input.value='';input.dispatchEvent(new Event('input'));
-  await preview('welcome');
-  el('personal-settings').click();
-  el('probe-model').click();
-  await until(()=>el('probe-result').textContent.includes('连接正常'),'probe');
-  await preview('settings');
-  el('ctrl-enter').click();el('save-preferences').click();
-  await until(()=>!el('preferences').open,'save');
-  input.value='只回复这四个字：星图回声';
-  input.dispatchEvent(new Event('input'));
-  el('send').click();
-  await until(()=>location.hash && input.value==='' && !input.disabled,'submit');
-  input.value='恢复草稿';input.dispatchEvent(new Event('input'));
-  post('check-render');
- }catch(error){post('check:'+error.message)}
+// ND-Astralan · 仅在隔离的 WebView2 测试窗口中使用本机模拟服务。
+window.addEventListener( "load", async () => {
+	const el = id => document.getElementById( id );
+	if( !el( "composer" ) || location.hostname !== "127.0.0.1" ) { return; }
+	const post = message => window.ipc.postMessage( message );
+	const pause = ms => new Promise( resolve => setTimeout( resolve, ms ) );
+	const check = ( ok, name ) => { if( !ok ) { throw Error( name ); } };
+	async function until( test, name ) {
+		for( let n = 0; n < 240; n++ ) {
+			if( test() ) { return; }
+			await pause( 50 );
+		}
+		throw Error( name + " " + el( "notice" ).textContent + " " + el( "picker-status" ).textContent );
+	}
+	function type( id, value ) {
+		el( id ).value = value;
+		el( id ).dispatchEvent( new Event( "input", { bubbles: true } ) );
+	}
+	async function preview( name ) {
+		await pause( 450 );
+		post( "preview-" + name );
+		await pause( 600 );
+	}
+	const input = el( "prompt" );
+	const answered = () => el( "messages" ).querySelector( ".assistant .message-body" )?.textContent === "星图回声";
+	try {
+		await until( () => window.restoreDraft && !input.disabled, "加载桌面" );
+		const width = () => document.querySelector( ".sidebar" ).getBoundingClientRect().width;
+		await until( () => el( "sidebar-resize" ), "侧栏加载" );
+		if( window.checkReopen ) {
+			await until( () => Math.abs( width() - 247 ) < 1, "跨端口恢复侧栏宽度" );
+			await until( () => el( "session-title" ).textContent === "桌面验收" && answered(), "重开会话和历史" );
+			await until( () => input.value === "恢复草稿", "重开后恢复草稿" );
+			check( el( "model-name" ).textContent === "fixture", "模型未恢复" );
+			el( "personal-settings" ).click();
+			check( el( "ctrl-enter" ).checked, "偏好未恢复" );
+			post( "check:ok" );
+			return;
+		}
+		if( location.hash ) {
+			await until( () => input.value === "恢复草稿" && !el( "manage-session" ).disabled && answered(), "渲染进程恢复草稿与历史" );
+			el( "manage-session" ).click();
+			el( "rename-title" ).value = "桌面验收";
+			el( "rename-form" ).requestSubmit();
+			await until( () => el( "session-title" ).textContent === "桌面验收" && el( "session-list" ).textContent.includes( "桌面验收" ), "重命名" );
+			el( "close-manage" ).click();
+			post( "check:ok" );
+			return;
+		}
+		check( el( "model-name" ).textContent === "选择模型", "首次启动已有模型" );
+		// 用分隔条键盘操作设定固定宽度，避开不同窗口尺寸的默认值。
+		for( const key of [ "Home", "ArrowRight" ] ) {
+			el( "sidebar-resize" ).dispatchEvent( new KeyboardEvent( "keydown", { key, shiftKey: true, cancelable: true } ) );
+		}
+		await until( () => Math.abs( width() - 247 ) < 1, "手调侧栏宽度" );
+		await preview( "setup" );
+		type( "prompt", "先写草稿，不发送" );
+		check( el( "send" ).disabled && !el( "new-session" ).disabled, "无模型发送与新建" );
+		el( "open-sessions" ).click();
+		check( el( "sessions-dialog" ).open, "无模型浏览会话" );
+		el( "close-sessions" ).click();
+		el( "model-library" ).click();
+		await until( () => el( "provider-list" ).children.length > 5, "服务商目录" );
+		// 点击已配置的服务商可能自动联网，只验证筛选，保持初始本机来源。
+		type( "provider-filter", "deepseek" );
+		check( el( "provider-list" ).textContent.includes( "DeepSeek" ), "服务商筛选" );
+		type( "provider-filter", "" );
+		type( "local-port", "0" );
+		check( el( "fetch-models" ).disabled, "无效端口未拦截" );
+		el( "picker-close" ).click();
+		check( input.value === "先写草稿，不发送" && el( "send" ).disabled, "取消配置丢失草稿" );
+		el( "model-library" ).click();
+		type( "local-port", String( window.checkPort ) );
+		check( el( "provider-url" ).textContent === "http://127.0.0.1:" + window.checkPort + "/v1", "模拟服务地址" );
+		el( "fetch-models" ).click();
+		await until( () => el( "model-list" ).querySelector( "button" ), "获取模型" );
+		el( "model-list" ).querySelector( "button" ).click();
+		await preview( "models" );
+		el( "use-model" ).click();
+		await until( () => el( "management" ).hidden && el( "model-name" ).textContent === "fixture", "保存模型" );
+		check( !el( "send" ).disabled && input.value === "先写草稿，不发送", "配置后草稿或发送不可用" );
+		type( "prompt", "" );
+		await preview( "welcome" );
+		el( "model-library" ).click();
+		el( "probe-model" ).click();
+		await until( () => el( "probe-result" ).textContent.includes( "连接正常" ), "检测连接" );
+		el( "return-chat" ).click();
+		el( "personal-settings" ).click();
+		await preview( "settings" );
+		el( "ctrl-enter" ).click();
+		el( "save-preferences" ).click();
+		await until( () => el( "preferences-result" ).textContent === "已保存到当前档案", "保存偏好" );
+		el( "return-chat" ).click();
+		type( "prompt", "只回复这四个字：星图回声" );
+		el( "send" ).click();
+		await until( () => location.hash && !input.value && !el( "new-session" ).disabled && answered(), "问答" );
+		await preview( "chat" );
+		// 撑长本地页面，核对桌面宿主保存的非末尾阅读位置。
+		const spacer = document.createElement( "div" );
+		spacer.style.minHeight = "2200px";
+		el( "messages" ).appendChild( spacer );
+		const box = el( "conversation-scroll" );
+		box.scrollTop = 320;
+		await pause( 500 );
+		check( Math.abs( box.scrollTop - 320 ) < 0.5 && box.scrollHeight - box.clientHeight > 325, "阅读位置 " + box.scrollTop + "/" + box.scrollHeight );
+		// 隐藏窗口可能延迟原生滚动事件，按实际布局触发页面监听器。
+		box.dispatchEvent( new Event( "scroll" ) );
+		await pause( 250 );
+		type( "prompt", "恢复草稿" );
+		// 等待服务端实际写入后再模拟渲染进程退出。
+		const status = await ( await fetch( "/api/status" ) ).json();
+		const endpoint = "/api/personal/drafts/" + status.selected;
+		for( let n = 0; n < 60; n++ ) {
+			const response = await fetch( endpoint, { headers: { "x-aetherisle-profile": status.personal.agent_id } } );
+			if( response.ok && ( await response.json() ).text === input.value ) {
+				post( "check-render" );
+				return;
+			}
+			await pause( 100 );
+		}
+		throw Error( "会话草稿未写入" );
+	} catch( error ) { post( "check:" + error.message ); }
 });

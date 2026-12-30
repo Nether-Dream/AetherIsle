@@ -5,7 +5,7 @@ Created Time  ->  2026-12-30
 */
 "use strict";
 
-function bindSidebar() {
+async function bindSidebar() {
 	const root = document.documentElement;
 	if( root.dataset.mode !== "personal" || document.getElementById( "sidebar-toggle" ) ) { return; }
 	const shell = document.querySelector( ".shell" );
@@ -13,11 +13,14 @@ function bindSidebar() {
 	const crumb = shell?.querySelector( ".topbar .breadcrumb" );
 	if( !sidebar || !crumb ) { return; }
 
+	const desktopSidebar = window.aetherisleSidebar;
 	const storageKey = "AetherIsle.sidebar";
 	const minimum = 215, maximum = 440, mainMinimum = 436;
 	let preferred = null, collapsed = false;
 	try {
-		const saved = JSON.parse( window.localStorage?.getItem( storageKey ) || "null" );
+		const saved = desktopSidebar
+			? await desktopSidebar()
+			: JSON.parse( window.localStorage?.getItem( storageKey ) || "null" );
 		if( Number.isInteger( saved?.width ) && saved.width >= minimum && saved.width <= maximum ) {
 			preferred = saved.width;
 		}
@@ -26,7 +29,9 @@ function bindSidebar() {
 
 	function save() {
 		try {
-			window.localStorage?.setItem( storageKey, JSON.stringify( { width: preferred, collapsed } ) );
+			const data = JSON.stringify( { width: preferred, collapsed } );
+			if( desktopSidebar ) { window.ipc.postMessage( "sidebar:" + data ); }
+			else { window.localStorage?.setItem( storageKey, data ); }
 		} catch { /* 禁用存储时，仅在当前页面保留选择。 */ }
 	}
 

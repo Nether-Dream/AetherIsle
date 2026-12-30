@@ -122,6 +122,15 @@ impl Engine {
 		Self { models: ModelRegistry::new( model ), tools: None, store, lifecycle: None, sessions: EngineSessions::default() }
 	}
 
+	// ND-Astralan · 临时选择模型时只隔离模型配置，继续共用会话互斥、存储和工具。
+	// 调用者只在主引擎上执行 shutdown，避免关闭其它会话共用的工具。
+	pub fn for_model( &self, model: EngineModel ) -> Self {
+		Self {
+			models: ModelRegistry::new( model ), tools: self.tools.clone(), store: self.store.clone(),
+			lifecycle: self.lifecycle.clone(), sessions: self.sessions.clone(),
+		}
+	}
+
 	pub fn with_context_provider( mut self, context: Arc< dyn ContextProvider > ) -> Self {
 		self.models.initial_mut().context = Some( context );
 		self

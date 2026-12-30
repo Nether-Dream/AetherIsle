@@ -95,17 +95,7 @@ impl SqliteStore {
 	}
 
 	pub async fn restore_revision_copy( &self, id: SessionId, revision: uuid::Uuid, workspace: &str, title: &str ) -> Result< Session, AgentError > {
-		let result = self.run( move |connection| {
-			let sql = "SELECT body FROM session_revisions WHERE session_id=?1 AND id=?2";
-			match connection.query_row( sql, params![id.to_string(), revision.to_string()], |row| row.get::< _, String >( 0 ) ) {
-				Ok( raw ) => match serde_json::from_str::< Vec< Message > >( &raw ) {
-					Ok( messages ) => Ok( messages ), Err( _ ) => Err( AgentError::Storage( "无法读取历史版本".into() ) ),
-				},
-				Err( rusqlite::Error::QueryReturnedNoRows ) => Err( AgentError::NotFound( "未找到属于此会话的版本".into() ) ),
-				Err( error ) => Err( db::failure( error ) ),
-			}
-		} ).await;
-		match result { Ok( messages ) => self.import_session( workspace, title, messages ).await, Err( error ) => Err( error ) }
+		self.copy_history( workspace, title, HistorySource::Revision( id, revision ) ).await
 	}
 
 	pub async fn session_revisions( &self, id: SessionId ) -> Result< Value, AgentError > {
@@ -128,16 +118,35 @@ impl SqliteStore {
 	}
 
 	pub async fn import_session( &self, workspace: &str, title: &str, messages: Vec< Message > ) -> Result< Session, AgentError > {
-		if workspace.is_empty() || title.trim().is_empty() || title.chars().count() > 120 || messages.len() > 100_000 { return Err( AgentError::InvalidInput( "导入工作区、标题或消息数量无效".into() ) ); }
-		match sessions::pending_calls( &messages ) { Ok( pending ) if pending.is_empty() => {}, Ok( _ ) => return Err( AgentError::InvalidInput( "导入历史包含未配对的工具调用".into() ) ), Err( error ) => return Err( error ) }
-		let body = match serde_json::to_vec( &messages ) { Ok( body ) => body, Err( error ) => return Err( AgentError::InvalidInput( error.to_string() ) ) };
-		if body.len() > 64 * 1024 * 1024 { return Err( AgentError::LimitExceeded( "单会话导入最多64MiB".into() ) ); }
+		self.copy_history( workspace, title, HistorySource::External( messages ) ).await
+	}
+
+	async fn copy_history( &self, workspace: &str, title: &str, source: HistorySource ) -> Result< Session, AgentError > {
 		let workspace = workspace.to_owned(); let title = title.to_owned();
 		self.run( move |connection| {
 			let transaction = match connection.transaction_with_behavior( TransactionBehavior::Immediate ) { Ok( transaction ) => transaction, Err( error ) => return Err( db::failure( error ) ) };
+			let ( messages, parent ) = match source {
+				HistorySource::External( messages ) => ( messages, None ),
+				HistorySource::Revision( id, revision ) => {
+					let sql = "SELECT body FROM session_revisions WHERE session_id=?1 AND id=?2";
+					let messages = match transaction.query_row( sql, params![id.to_string(), revision.to_string()], |row| row.get::< _, String >( 0 ) ) {
+						Ok( raw ) => match serde_json::from_str::< Vec< Message > >( &raw ) {
+							Ok( messages ) => messages, Err( _ ) => return Err( AgentError::Storage( "无法读取历史版本".into() ) ),
+						},
+						Err( rusqlite::Error::QueryReturnedNoRows ) => return Err( AgentError::NotFound( "未找到属于此会话的版本".into() ) ),
+						Err( error ) => return Err( db::failure( error ) ),
+					};
+					( messages, Some( id ) )
+				},
+			};
+			if workspace.is_empty() || title.trim().is_empty() || title.chars().count() > 120 || messages.len() > 100_000 { return Err( AgentError::InvalidInput( "导入工作区、标题或消息数量无效".into() ) ); }
+			match sessions::pending_calls( &messages ) { Ok( pending ) if pending.is_empty() => {}, Ok( _ ) => return Err( AgentError::InvalidInput( "导入历史包含未配对的工具调用".into() ) ), Err( error ) => return Err( error ) }
+			let body = match serde_json::to_vec( &messages ) { Ok( body ) => body, Err( error ) => return Err( AgentError::InvalidInput( error.to_string() ) ) };
+			if body.len() > 64 * 1024 * 1024 { return Err( AgentError::LimitExceeded( "单会话导入最多64MiB".into() ) ); }
 			let now = match db::now() { Ok( now ) => now, Err( error ) => return Err( error ) };
 			let session = Session { id: SessionId::new(), title, workspace, created_at: now, updated_at: now };
 			if let Err( error ) = transaction.execute( "INSERT INTO sessions(id,title,workspace,created_at,updated_at) VALUES (?1,?2,?3,?4,?4)", params![ session.id.to_string(), session.title, session.workspace, now ] ) { return Err( db::failure( error ) ); }
+			if let Some( id ) = parent && let Err( error ) = crate::session_model::inherit( &transaction, id, session.id ) { return Err( error ); }
 			if !messages.is_empty() {
 				let turn = TurnId::new();
 				let status = match messages.last() { Some( Message::Assistant { tool_calls, .. } | Message::AssistantRich { tool_calls, .. } ) if tool_calls.is_empty() => "completed", _ => "interrupted" };
@@ -151,4 +160,9 @@ impl SqliteStore {
 			Ok( session )
 		} ).await
 	}
+}
+
+enum HistorySource {
+	External( Vec< Message > ),
+	Revision( SessionId, uuid::Uuid ),
 }

@@ -20,7 +20,7 @@ pub trait SessionLifecycle: Send + Sync {
 #[ derive( Default ) ]
 struct State { running: HashSet< SessionId >, touched: HashSet< SessionId >, stopping: bool }
 
-#[ derive( Default ) ]
+#[ derive( Clone, Default ) ]
 pub(crate) struct EngineSessions { state: Arc< Mutex< State > > }
 
 pub(crate) struct SessionGuard { state: Arc< Mutex< State > >, session: SessionId }

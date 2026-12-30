@@ -7,6 +7,7 @@ mod limits;
 #[cfg(windows)]
 mod process;
 mod reading;
+mod sidebar;
 use std::{
     cell::Cell,
     io::{BufRead, BufReader},
@@ -136,6 +137,14 @@ fn run(root: PathBuf) {
             }
         })
         .with_url("start://localhost/")
+        .with_initialization_script(
+            r#"if (window === window.top && location.hostname === "127.0.0.1") {
+                window.aetherisleSidebar = () => new Promise(resolve => {
+                    window.restoreSidebar = resolve;
+                    window.ipc.postMessage("sidebar-load");
+                });
+            }"#,
+        )
         .with_ipc_handler(move |msg| {
             let _sent = pages.send_event(UiEvent::Page(msg.body().to_owned()));
         });
@@ -149,8 +158,15 @@ fn run(root: PathBuf) {
             include_str!("../tests/desktop.attachments.js")
         ))
     } else {
+        let Ok(port) = std::env::var("AETHERISLE_LIVE_TEST_PORT") else {
+            panic!("缺少隔离模拟服务端口")
+        };
+        let Ok(port) = port.parse::<u16>() else {
+            panic!("无效的模拟服务端口")
+        };
+        assert!(port != 0 && port != 8081);
         view.with_initialization_script(&format!(
-            "window.checkReopen={};\n{}",
+            "window.checkPort={port};window.checkReopen={};\n{}",
             root.join("config/personal.json").is_file(),
             include_str!("../tests/desktop.live.js")
         ))
@@ -191,6 +207,9 @@ fn run(root: PathBuf) {
     let mut discard_warned = false;
     let location = root.join("config/reading.json");
     let mut reading = reading::Reading::load(&location);
+    let sidebar_path = root.join("config/sidebar-v1.json");
+    let initial_sidebar = sidebar::Sidebar::load(&sidebar_path);
+    let mut sidebar = None;
     #[cfg(all(test, windows))]
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(90);
     #[cfg(all(test, windows))]
@@ -331,6 +350,14 @@ fn run(root: PathBuf) {
                     window.set_title("AetherIsle · 草稿未保存，再次关闭将放弃未保存的修改");
                 } else if let Some(text) = msg.strip_prefix("draft:") {
                     draft = text.to_owned();
+                } else if msg == "sidebar-load" {
+                    let saved = serde_json::json!(sidebar.as_ref().or(initial_sidebar.as_ref()));
+                    let _restored =
+                        view.evaluate_script(&format!("window.restoreSidebar?.({saved})"));
+                } else if let Some(text) = msg.strip_prefix("sidebar:") {
+                    if let Some(next) = sidebar::Sidebar::parse(text) {
+                        sidebar = Some(next);
+                    }
                 } else if let Some(text) = msg.strip_prefix("position:") {
                     reading.update(text);
                 } else if msg == "ready" {
@@ -359,6 +386,9 @@ fn run(root: PathBuf) {
     });
     if pipe.is_some() {
         reading.save(&location);
+        if let Some(sidebar) = sidebar {
+            sidebar.save(&sidebar_path, initial_sidebar.as_ref());
+        }
     }
     drop(pipe);
     #[cfg(all(test, windows))]

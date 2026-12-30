@@ -27,6 +27,10 @@ pub(crate) fn require_turn( connection: &Connection, session: SessionId, turn: T
 
 impl SqliteStore {
 	pub async fn create_session_with_draft( &self, workspace: &str, title: &str, draft: Option< Uuid > ) -> Result< Session, AgentError > {
+		self.create_session_with_draft_and_model( workspace, title, draft, None ).await
+	}
+
+	pub async fn create_session_with_draft_and_model( &self, workspace: &str, title: &str, draft: Option< Uuid >, model: Option< crate::SessionModel > ) -> Result< Session, AgentError > {
 		if workspace.trim().is_empty() { return Err( AgentError::InvalidInput( "工作区不能为空".into() ) ); }
 		let workspace = workspace.to_owned();
 		let title = title.to_owned();
@@ -36,6 +40,7 @@ impl SqliteStore {
 			let tx = match connection.transaction() { Ok( tx ) => tx, Err( error ) => return Err( db::failure( error ) ) };
 			if let Err( error ) = tx.execute( "INSERT INTO sessions(id, title, workspace, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?4)", params![ session.id.to_string(), session.title, session.workspace, timestamp ] ) { return Err( db::failure( error ) ); }
 			if let Some( revision ) = draft && let Err( error ) = crate::drafts::transfer( &tx, session.id, revision, true ) { return Err( error ); }
+			if let Some( model ) = model && let Err( error ) = crate::session_model::insert( &tx, session.id, &model ) { return Err( error ); }
 			match tx.commit() { Ok( () ) => Ok( session ), Err( error ) => Err( db::failure( error ) ) }
 		} ).await
 	}

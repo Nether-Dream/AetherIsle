@@ -41,6 +41,116 @@ fn call( id: &str ) -> ToolCall { ToolCall { id: id.into(), name: "read_file".in
 #[ path = "session_ops_tests.rs" ]
 mod session_ops;
 
+// ND-Astralan · 用临时库核对升级前后的真实数据，备份只读打开。
+fn schema_version( db: &Connection ) -> i32 {
+	match db.pragma_query_value( None, "user_version", |row| row.get( 0 ) ) {
+		Ok( version ) => version,
+		Err( error ) => panic!( "{error}" ),
+	}
+}
+
+fn test_model( endpoint: &str, effort: Option< &str > ) -> crate::SessionModel {
+	crate::SessionModel {
+		provider: "local".into(), endpoint: endpoint.into(), protocol: "chat_completions".into(),
+		model: "fixture".into(), effort: effort.map( String::from ), version: Uuid::new_v4(),
+	}
+}
+
+#[ tokio::test ]
+async fn v5_upgrade_preserves_history_and_readable_original_backup() {
+	let Ok( directory ) = TestDirectory::new() else { panic!( "临时目录" ); };
+	let path = directory.database();
+	let Ok( store ) = SqliteStore::open( &path ) else { panic!( "新建数据库" ); };
+	let Ok( chat ) = store.create_session( ".", "原会话" ).await else { panic!( "创建会话" ); };
+	let turn = TurnId::new();
+	assert!( store.begin_turn( chat.id, turn, "升级前的消息" ).await.is_ok() );
+	assert!( store.finish_turn( chat.id, turn, TurnStatus::Completed ).await.is_ok() );
+	drop( store );
+	// v5 与 v6 的差异为选型表，移除后再让真实打开流程执行迁移。
+	let Ok( db ) = Connection::open( &path ) else { panic!( "读取新库" ); };
+	assert_eq!( schema_version( &db ), crate::db::SCHEMA_VERSION );
+	assert!( db.execute_batch( "DROP TABLE session_models; PRAGMA user_version=5;" ).is_ok() );
+	assert_eq!( schema_version( &db ), 5 );
+	drop( db );
+
+	let Ok( store ) = SqliteStore::open( &path ) else { panic!( "升级 v5" ); };
+	assert!( matches!( store.session_model( chat.id ).await, Ok( None ) ) );
+	assert!( matches!( store.load_messages( chat.id ).await, Ok( rows ) if rows.len() == 1 && rows[0].text() == "升级前的消息" ) );
+	let model = test_model( "http://127.0.0.1:32101/v1", None );
+	assert!( store.set_session_model( chat.id, None, Some( model.clone() ) ).await.is_ok() );
+	assert!( store.rename_session( chat.id, "升级后" ).await.is_ok() );
+	drop( store );
+	let Ok( store ) = SqliteStore::open( &path ) else { panic!( "重开 v6" ); };
+	assert!( matches!( store.session_model( chat.id ).await, Ok( Some( saved ) ) if saved == model ) );
+	drop( store );
+	let Ok( db ) = Connection::open_with_flags( &path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY ) else { panic!( "读取升级库" ); };
+	assert_eq!( schema_version( &db ), crate::db::SCHEMA_VERSION );
+	let Ok( entries ) = directory.path.read_dir() else { panic!( "列出备份" ); };
+	let mut backups = Vec::new();
+	for entry in entries {
+		let Ok( item ) = entry else { panic!( "读取目录项" ); };
+		if item.path().extension().is_some_and( |ext| ext == "bak" ) { backups.push( item.path() ); }
+	}
+	let [ backup ] = backups.as_slice() else { panic!( "应只备份一次" ); };
+	let Ok( original ) = Connection::open_with_flags( backup, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY ) else { panic!( "只读打开备份" ); };
+	assert_eq!( schema_version( &original ), 5 );
+	let sql = "SELECT s.title,m.body FROM sessions s JOIN messages m ON s.id=m.session_id WHERE s.id=?1";
+	let Ok( ( title, body ) ) = original.query_row( sql, [ chat.id.to_string() ], |row| {
+		match ( row.get::< _, String >( 0 ), row.get::< _, String >( 1 ) ) {
+			( Ok( title ), Ok( body ) ) => Ok( ( title, body ) ),
+			( Err( error ), _ ) | ( _, Err( error ) ) => Err( error ),
+		}
+	} ) else { panic!( "备份原会话" ); };
+	assert_eq!( title, "原会话" );
+	assert!( matches!( serde_json::from_str::< Message >( &body ), Ok( message ) if message.text() == "升级前的消息" ) );
+}
+
+#[ tokio::test ]
+async fn session_model_atomic_draft_cas_and_independent_copies() {
+	let Ok( directory ) = TestDirectory::new() else { panic!( "临时目录" ); };
+	let Ok( store ) = SqliteStore::open( directory.database() ) else { panic!( "打开测试库" ); };
+	let a = test_model( "http://127.0.0.1:32101/v1", None );
+	let b = test_model( "http://127.0.0.1:32102/v1", Some( "none" ) );
+	let mut invalid = json!( a );
+	invalid["api_key"] = json!( "fixture" );
+	assert!( serde_json::from_value::< crate::SessionModel >( invalid ).is_err() );
+	let Ok( Some( draft ) ) = store.save_draft( None, None, "原草稿".into(), None ).await else { panic!( "写草稿" ); };
+	assert!( matches!( store.create_session_with_draft_and_model( ".", "过期", Some( Uuid::new_v4() ), Some( a.clone() ) ).await, Err( AgentError::Busy( _ ) ) ) );
+	assert!( matches!( store.list_sessions().await, Ok( list ) if list.is_empty() ) );
+	let Ok( first ) = store.create_session_with_draft_and_model( ".", "甲", Some( draft ), Some( a.clone() ) ).await else { panic!( "绑定会话" ); };
+	assert!( matches!( store.load_draft( Some( first.id ) ).await, Ok( saved ) if saved.text == "原草稿" ) );
+	let Ok( second ) = store.create_session( ".", "乙" ).await else { panic!( "新会话" ); };
+	let next = test_model( &a.endpoint, Some( "high" ) );
+	let ( left, right ) = tokio::join!(
+		store.set_session_model( first.id, Some( a.version ), Some( next.clone() ) ),
+		store.set_session_model( second.id, None, Some( b.clone() ) )
+	);
+	assert!( left.is_ok() && right.is_ok() );
+	assert!( matches!( store.set_session_model( first.id, Some( a.version ), None ).await, Err( AgentError::Busy( _ ) ) ) );
+	assert!( matches!( store.session_model( first.id ).await, Ok( Some( saved ) ) if saved == next ) );
+	assert!( matches!( store.session_model( second.id ).await, Ok( Some( saved ) ) if saved == b ) );
+	let turn = TurnId::new();
+	assert!( store.begin_turn( first.id, turn, "可恢复" ).await.is_ok() );
+	assert!( store.finish_turn( first.id, turn, TurnStatus::Completed ).await.is_ok() );
+	let Ok( child ) = store.fork_session( first.id, None, "分支" ).await else { panic!( "分支" ); };
+	let Ok( undo ) = store.undo_session( first.id, 1 ).await else { panic!( "撤销" ); };
+	let Ok( revision ) = serde_json::from_value::< Uuid >( undo["revision"].clone() ) else { panic!( "修订号" ); };
+	let Ok( restored ) = store.restore_revision_copy( first.id, revision, ".", "恢复" ).await else { panic!( "恢复" ); };
+	let mut versions = vec![ next.version ];
+	for id in [ child.id, restored.id ] {
+		let Ok( Some( saved ) ) = store.session_model( id ).await else { panic!( "副本缺少选型" ); };
+		assert!( !versions.contains( &saved.version ) );
+		versions.push( saved.version );
+		assert_eq!( saved, crate::SessionModel { version: saved.version, ..next.clone() } );
+	}
+	let ( clear, change ) = tokio::join!(
+		store.set_session_model( first.id, Some( next.version ), None ),
+		store.set_session_model( first.id, Some( next.version ), Some( a.clone() ) )
+	);
+	assert!( matches!( ( clear, change ), ( Ok( () ), Err( AgentError::Busy( _ ) ) ) | ( Err( AgentError::Busy( _ ) ), Ok( () ) ) ) );
+	assert!( matches!( store.session_model( second.id ).await, Ok( Some( saved ) ) if saved == b ) );
+}
+
 #[ tokio::test ]
 async fn draft_moves_once_survives_restart_and_is_consumed_only_with_a_message() {
 	let Ok( directory ) = TestDirectory::new() else { panic!( "临时目录" ); };

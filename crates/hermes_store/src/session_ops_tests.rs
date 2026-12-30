@@ -13,7 +13,7 @@ async fn state_snapshot_is_consistent_preserves_queue_and_never_overwrites() -> 
 	if let Err( error ) = store.finish_turn( session, turn, TurnStatus::Completed ).await { return Err( error ); }
 	if let Err( error ) = store.queue_add( session, Message::User { content: "待发消息".into() }, QueuedInputMode::Queue ).await { return Err( error ); }
 	let snapshot = directory.database().with_extension( "snapshot" ); let restored = directory.database().with_extension( "restored" );
-	let report = match store.create_snapshot( &snapshot ).await { Ok( value ) => value, Err( error ) => return Err( error ) }; assert_eq!( report[ "schema" ], 5 );
+	let report = match store.create_snapshot( &snapshot ).await { Ok( value ) => value, Err( error ) => return Err( error ) }; assert_eq!( report[ "schema" ], crate::db::SCHEMA_VERSION );
 	assert!( store.create_snapshot( &snapshot ).await.is_err() );
 	if let Err( error ) = store.rename_session( session, "快照后的新名称" ).await { return Err( error ); }
 	if let Err( error ) = store.queue_clear( session ).await { return Err( error ); }

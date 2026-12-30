@@ -535,6 +535,9 @@ async fn minimal_chat( cli: Cli ) -> Result< u8, AgentError > {
 		match hermes_runtime::PortableProfile::open( &home ) { Ok( value ) => Some( value ), Err( error ) => return Err( error ) }
 	} else { None };
 	let layout = crate::personal::Layout::new( home, portable.as_ref() );
+	let requested_model = cli.model.clone();
+	let explicit_endpoint = cli.base_url.is_some();
+	let local_mode = if cli.local || cli.minimal { Some( cli.local ) } else { None };
 	let ( config, personal ) = if cli.personal {
 		match crate::personal::Personal::open( &layout, web.is_some(), cli.workspace, cli.local, cli.minimal, cli.base_url, cli.model ).await {
 			Ok( ( config, saved ) ) => ( config, Some( saved ) ), Err( error ) => return Err( error ),
@@ -548,17 +551,57 @@ async fn minimal_chat( cli: Cli ) -> Result< u8, AgentError > {
 	let ( engine, store ) = match built { Ok( value ) => value, Err( error ) => return Err( error ) };
 	let result = match ( web, personal ) {
 		( Some( args ), Some( settings ) ) => return crate::web::serve( engine, store, crate::web::Mode::Personal( settings ), &config, &args ).await.map( |()| 0 ),
-		( _, settings ) => chat( engine.clone(), store, None, &config, match cli.resume { Some( id ) => Some( id ), None => cli.continue_session }, arguments, settings ).await,
+		( _, settings ) => chat( engine.clone(), store, None, &config, match cli.resume { Some( id ) => Some( id ), None => cli.continue_session }, arguments, settings.map( |settings| PersonalChat {
+			settings, requested_model, explicit_endpoint, local_mode,
+		} ) ).await,
 	};
 	if let Err( error ) = engine.shutdown().await { return Err( error ); }
 	result
 }
 
-async fn chat( engine: Arc< Engine >, store: Arc< SqliteStore >, services: Option< Arc< hermes_runtime::RuntimeServices > >, config: &RuntimeConfig, mut resume: Option< String >, mut arguments: ChatArgs, mut personal: Option< crate::personal::Personal > ) -> Result< u8, AgentError > {
+struct PersonalChat {
+	settings: crate::personal::Personal,
+	requested_model: Option< String >,
+	explicit_endpoint: bool,
+	local_mode: Option< bool >,
+}
+
+impl PersonalChat {
+	// ND-Astralan · 每次切换都从启动引擎派生。只有确认无绑定才能使用默认连接。
+	async fn select( &self, base: &Arc< Engine >, store: &Arc< SqliteStore >, workspace: &str, id: Option< SessionId > ) -> Result< Arc< Engine >, AgentError > {
+		let selection = if let Some( id ) = id {
+			match store.session_model( id ).await { Ok( value ) => value, Err( error ) => return Err( error ) }
+		} else { None };
+		let Some( binding ) = selection else {
+			if let Some( problem ) = &self.settings.problem { return Err( AgentError::InvalidInput( format!( "档案默认连接不可用：{problem}" ) ) ); }
+			return Ok( base.clone() );
+		};
+		if matches!( &self.requested_model, Some( name ) if name != &binding.model )
+			|| self.explicit_endpoint && self.settings.endpoint().trim_end_matches( '/' ) != binding.endpoint.trim_end_matches( '/' )
+			|| matches!( self.local_mode, Some( local ) if local != ( binding.provider == "local" ) ) {
+			return Err( AgentError::InvalidInput( "命令行连接参数与会话绑定冲突，请去掉覆盖参数后续聊".into() ) );
+		}
+		self.settings.engine_for_selection( base, store, workspace, Some( &binding ) )
+	}
+}
+
+fn show_connection( engine: &Engine, id: SessionId ) -> Result< (), AgentError > {
+	let info = match engine.runtime_info() { Ok( info ) => info, Err( error ) => return Err( error ) };
+	let ( Some( model ), Some( endpoint ) ) = ( info[ "model" ].as_str(), info[ "base_url" ].as_str() ) else {
+		return Err( AgentError::InvalidInput( "无法确认会话模型和地址".into() ) );
+	};
+	eprintln!( "AetherIsle 个人模式 · {model} · {endpoint}\n会话 {id}" );
+	Ok( () )
+}
+
+async fn chat( base: Arc< Engine >, store: Arc< SqliteStore >, services: Option< Arc< hermes_runtime::RuntimeServices > >, config: &RuntimeConfig, mut resume: Option< String >, mut arguments: ChatArgs, mut personal: Option< PersonalChat > ) -> Result< u8, AgentError > {
 	let interactions = match &services { Some( services ) => services.interactions.clone(), None => Arc::new( hermes_runtime::InteractionHub::default() ) };
-	let attachments = match crate::attachments::load( &arguments.attach, &engine ).await { Ok( attachments ) => attachments, Err( error ) => return Err( error ) };
+	let mut attachments = Vec::new();
+	if personal.is_none() {
+		attachments = match crate::attachments::load( &arguments.attach, &base ).await { Ok( value ) => value, Err( error ) => return Err( error ) };
+	}
 	let mut query = match read_query( &mut arguments ).await { Ok( query ) => query, Err( error ) => return Err( error ) };
-	if query.is_none() && !attachments.is_empty() { query = Some( String::new() ); }
+	if query.is_none() && !arguments.attach.is_empty() { query = Some( String::new() ); }
 	let terminal = std::io::stdin().is_terminal();
 	if !terminal && query.is_none() {
 		let mut text = String::new();
@@ -572,18 +615,46 @@ async fn chat( engine: Arc< Engine >, store: Arc< SqliteStore >, services: Optio
 	let _attached = if interactive { Some( interactions.attach() ) } else { None };
 	let mut input = BufReader::new( tokio::io::stdin() );
 	let workspace = config.workspace.to_string_lossy().into_owned();
-	if interactive && resume.is_none() && let Some( settings ) = &personal && let Some( id ) = settings.session {
+	if interactive && resume.is_none() && let Some( chat ) = &personal && let Some( id ) = chat.settings.session {
 		resume = Some( id.to_string() );
 	}
-	let mut session = match select_session( &store, &workspace, resume, query.as_deref() ).await { Ok( session ) => session, Err( error ) => return Err( error ) };
+	let mut engine = base.clone();
+	let mut blocked = false;
+	let mut session = if let Some( chat ) = &personal {
+		let existing = if resume.is_some() {
+			match select_session( &store, &workspace, resume, None ).await { Ok( value ) => Some( value ), Err( error ) => return Err( error ) }
+		} else { None };
+		match chat.select( &base, &store, &workspace, existing.as_ref().map( |session| session.id ) ).await {
+			Ok( selected ) => engine = selected,
+			Err( error ) if interactive && query.is_none() && existing.is_some() && arguments.mcp_server.is_empty() => {
+				eprintln!( "{error}，已暂停发送。可用 /sessions、/resume ID、/new 或 /exit" );
+				blocked = true;
+			},
+			Err( error ) => return Err( error ),
+		}
+		// 新会话先校验附件，避免无效输入留下空记录。
+		if !arguments.attach.is_empty() {
+			attachments = match crate::attachments::load( &arguments.attach, &engine ).await { Ok( value ) => value, Err( error ) => return Err( error ) };
+			if let Some( text ) = &query && let Err( error ) = engine.validate_input( text, &attachments ) { return Err( error ); }
+		}
+		match existing {
+			Some( session ) => session,
+			None => match select_session( &store, &workspace, None, query.as_deref() ).await { Ok( value ) => value, Err( error ) => return Err( error ) },
+		}
+	} else {
+		match select_session( &store, &workspace, resume, query.as_deref() ).await { Ok( value ) => value, Err( error ) => return Err( error ) }
+	};
 	for name in &arguments.mcp_server {
-		let Some( settings ) = &personal else { return Err( AgentError::InvalidInput( "--mcp-server 仅供个人模式使用".into() ) ); };
-		if let Err( error ) = settings.tools.connect( session.id, &settings.profile, name ).await { return Err( error ); }
+		let Some( chat ) = &personal else { return Err( AgentError::InvalidInput( "--mcp-server 仅供个人模式使用".into() ) ); };
+		if let Err( error ) = chat.settings.tools.connect( session.id, &chat.settings.profile, name ).await { return Err( error ); }
 	}
 	if interactive {
-		if let Some( settings ) = &mut personal {
-			if let Err( error ) = settings.remember( session.id ) { return Err( error ); }
-			eprintln!( "AetherIsle 个人模式 · {} · {}\n档案 {} · 数据目录 {}\n会话 {} · /history 查看记录  /new 新会话  /sessions 列表  /resume ID 续聊  /exit 退出", config.model, config.base_url, config.profile_name, config.home.display(), session.id );
+		if let Some( chat ) = &mut personal {
+			if !blocked {
+				if let Err( error ) = show_connection( &engine, session.id ) { return Err( error ); }
+				if let Err( error ) = chat.settings.remember( session.id ) { return Err( error ); }
+				eprintln!( "档案 {} · 数据目录 {}\n/history 查看记录  /new 新会话  /sessions 列表  /resume ID 续聊  /exit 退出", config.profile_name, config.home.display() );
+			}
 		} else if services.is_none() {
 			eprintln!( "AetherIsle 最小模式 · {} · 会话 {}\n/new 新会话  /sessions 会话列表  /resume ID 续聊  /exit 退出", config.model, session.id );
 		} else { eprintln!( "AetherIsle · {}\n会话 {}\n/exit 退出  /new 新会话  /sessions 会话列表  /config 设置；Ctrl+C 停止当前回答", config.model, session.id ); }
@@ -610,6 +681,10 @@ async fn chat( engine: Arc< Engine >, store: Arc< SqliteStore >, services: Optio
 		};
 		match read { Ok( 0 ) => break, Ok( _ ) => {}, Err( error ) => return Err( AgentError::Io( error.to_string() ) ) }
 		if line.trim().is_empty() { continue; }
+		if blocked && !( line.starts_with( '/' ) && matches!( line.split_whitespace().next(), Some( "/new" | "/resume" | "/sessions" | "/exit" | "/quit" ) ) ) {
+			eprintln!( "发送已暂停，请用 /new 或 /resume ID 切换会话" );
+			continue;
+		}
 		if services.is_some() && let Some( initial ) = crate::composer::initial( &line ) {
 			match crate::composer::edit( &config.home, &config.workspace, initial ).await { Ok( Some( text ) ) => { if let Err( error ) = run_query( &engine, &interactions, &mut input, session.id, &text, &[], None, &config.model, arguments.format, true ).await { eprintln!( "{error}" ); } }, Ok( None ) => {}, Err( error ) => eprintln!( "{error}" ) } continue;
 		}
@@ -619,12 +694,23 @@ async fn chat( engine: Arc< Engine >, store: Arc< SqliteStore >, services: Optio
 		}
 		if line.starts_with( '/' ) {
 			let cancel = CancellationToken::new();
+			let id = session.id;
 			let result = {
-				let id = session.id;
 				crate::interaction::drive( Box::pin( crate::commands::run( &line, &engine, &store, match &services { Some( value ) => Some( value.models.as_ref() ), None => None }, config, &mut session, &cancel ) ), &interactions, id, &mut input, &cancel ).await
 			};
-			if let Some( settings ) = &mut personal && settings.session != Some( session.id )
-				&& let Err( error ) = settings.remember( session.id ) { return Err( error ); }
+			if let Some( chat ) = &mut personal && session.id != id {
+				match chat.select( &base, &store, &workspace, Some( session.id ) ).await {
+					Ok( selected ) => { engine = selected; blocked = false; },
+					Err( error ) => {
+						engine = base.clone();
+						blocked = true;
+						eprintln!( "会话 {}：{error}，已暂停发送。可用 /sessions、/resume ID、/new 或 /exit", session.id );
+						continue;
+					},
+				}
+				if let Err( error ) = show_connection( &engine, session.id ) { return Err( error ); }
+				if let Err( error ) = chat.settings.remember( session.id ) { return Err( error ); }
+			}
 			match result {
 				Ok( crate::commands::Outcome::Exit ) => break,
 				Ok( crate::commands::Outcome::Display( value ) ) => { if let Err( error ) = print_report( &value ) { eprintln!( "{error}" ); } },

@@ -75,6 +75,7 @@ impl SqliteStore {
 			let now = match db::now() { Ok( now ) => now, Err( error ) => return Err( error ) };
 			let child = Session { id: SessionId::new(), title, workspace, created_at: now, updated_at: now };
 			if let Err( error ) = transaction.execute( "INSERT INTO sessions(id,title,workspace,created_at,updated_at) VALUES (?1,?2,?3,?4,?4)", params![ child.id.to_string(), child.title, child.workspace, now ] ) { return Err( db::failure( error ) ); }
+			if let Err( error ) = crate::session_model::inherit( &transaction, parent, child.id ) { return Err( error ); }
 			if !messages.is_empty() {
 				let turn = TurnId::new();
 				let status = match messages.last() { Some( hermes_core::Message::Assistant { tool_calls, .. } | hermes_core::Message::AssistantRich { tool_calls, .. } ) if tool_calls.is_empty() => "completed", _ => "interrupted" };

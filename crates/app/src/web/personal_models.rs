@@ -14,6 +14,11 @@ pub(super) fn info( saved: &Personal, desktop: bool ) -> Value {
 	let services: Vec< _ > = saved.services.iter().map( |service| {
 		let mut item = json!( service );
 		item[ "key_ready" ] = json!( service.key.is_some() );
+		// 官方目录可从环境中重新取凭据。只告知是否可用，不把密钥传入页面。
+		item[ "env_ready" ] = json!( hermes_runtime::personal_providers().any( |preset|
+			preset.name == service.provider && preset.base_url == service.endpoint && preset.protocol == service.protocol
+				&& std::env::var( preset.key_env ).is_ok_and( |key| !key.trim().is_empty() )
+		) );
 		item
 	} ).collect();
 	json!( { "agent_id": saved.agent_id, "drafts": true, "default_core_prompt": hermes_runtime::TEXT_PROMPT,
@@ -224,7 +229,7 @@ mod tests {
 		assert_eq!( second[ "services" ][ 0 ][ "models" ][ 1 ][ "id" ], "a" );
 		let Ok( revision ) = serde_json::from_value( second[ "revision" ].clone() ) else { panic!( "版本" ) };
 		let input = TurnRequest { draft: None, text: "测试".into(), attachments: Vec::new(), revision };
-		let Ok( response ) = run_turn( State( state.clone() ), Path( session.id ), Json( input ) ).await else { panic!( "发送" ) };
+		let Ok( response ) = run_turn( State( state.clone() ), Path( session.id ), HeaderMap::new(), Json( input ) ).await else { panic!( "发送" ) };
 		let Ok( body ) = axum::body::to_bytes( response.into_response().into_body(), 65536 ).await else { panic!( "读取流" ) };
 		assert!( String::from_utf8_lossy( &body ).contains( "测试通过" ) );
 		let Some( personal ) = &state.personal else { panic!( "档案" ) };

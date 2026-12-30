@@ -35,6 +35,10 @@ pub fn presets() -> &'static [ Preset ] {
 	PRESETS.as_slice()
 }
 
+pub(super) fn has_presets( provider: &str ) -> bool {
+	presets().iter().any( |item| item.provider == provider )
+}
+
 fn valid_level( level: &str ) -> bool {
 	matches!( level, "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max" )
 }
@@ -45,7 +49,7 @@ pub fn apply( provider: &str, model: &Model, options: &mut ProviderOptions ) -> 
 		_ => &model.id,
 	};
 	let rules = presets().iter().filter( |item| item.provider == provider );
-	let official = rules.clone().next().is_some();
+	let official = has_presets( provider );
 	let preset = rules.into_iter().find( |item| item.models.iter().any( |name| name == id ) );
 	let settings = model.reasoning.as_ref();
 	let effort = model.effort.as_deref();

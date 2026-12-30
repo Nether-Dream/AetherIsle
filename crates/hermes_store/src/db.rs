@@ -10,7 +10,7 @@ use hermes_core::AgentError;
 use rusqlite::{ Connection, TransactionBehavior };
 
 pub(crate) const APPLICATION_ID: i32 = 0x48525354;
-pub(crate) const SCHEMA_VERSION: i32 = 5;
+pub(crate) const SCHEMA_VERSION: i32 = 6;
 
 pub(crate) fn failure( error: rusqlite::Error ) -> AgentError { AgentError::Storage( error.to_string() ) }
 
@@ -90,7 +90,7 @@ pub(crate) fn open( path: &Path ) -> Result< ( Connection, File ), AgentError > 
 	};
 	match ( application_id, schema_version ) {
 		( APPLICATION_ID, SCHEMA_VERSION ) => (),
-		( APPLICATION_ID, 1..=4 ) => {
+		( APPLICATION_ID, 1..=5 ) => {
 			let mut backup = path.as_os_str().to_os_string();
 			backup.push( format!( ".pre-v{SCHEMA_VERSION}-{}.bak", uuid::Uuid::new_v4() ) );
 			let backup = PathBuf::from( backup );
@@ -99,7 +99,8 @@ pub(crate) fn open( path: &Path ) -> Result< ( Connection, File ), AgentError > 
 			if schema_version == 1 && let Err( error ) = additional_schema( &transaction ) { return Err( error ); }
 			if schema_version < 3 && let Err( error ) = extension_schema( &transaction ) { return Err( error ); }
 			if schema_version < 4 && let Err( error ) = round_three_schema( &transaction ) { return Err( error ); }
-			if let Err( error ) = round_four_schema( &transaction ) { return Err( error ); }
+			if schema_version < 5 && let Err( error ) = round_four_schema( &transaction ) { return Err( error ); }
+			if let Err( error ) = transaction.execute_batch( crate::session_model::SCHEMA ) { return Err( failure( error ) ); }
 			if let Err( error ) = transaction.pragma_update( None, "user_version", SCHEMA_VERSION ) { return Err( failure( error ) ); }
 			if let Err( error ) = transaction.commit() { return Err( failure( error ) ); }
 		},
@@ -169,6 +170,7 @@ fn initialize( connection: &mut Connection ) -> Result< (), AgentError > {
 	if let Err( error ) = extension_schema( &transaction ) { return Err( error ); }
 	if let Err( error ) = round_three_schema( &transaction ) { return Err( error ); }
 	if let Err( error ) = round_four_schema( &transaction ) { return Err( error ); }
+	if let Err( error ) = transaction.execute_batch( crate::session_model::SCHEMA ) { return Err( failure( error ) ); }
 	if let Err( error ) = transaction.pragma_update( None, "application_id", APPLICATION_ID ) { return Err( failure( error ) ); }
 	if let Err( error ) = transaction.pragma_update( None, "user_version", SCHEMA_VERSION ) { return Err( failure( error ) ); }
 	match transaction.commit() {

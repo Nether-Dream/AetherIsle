@@ -9,6 +9,7 @@ use hermes_runtime::RuntimeConfig;
 use serde::{ Deserialize, Serialize };
 pub mod services;
 pub mod reasoning;
+mod selection;
 
 // ND-Astralan · 通用设置不能覆盖连接、档案 ID 或会话位置。
 #[ derive( Default, Clone, Serialize, Deserialize ) ]
@@ -167,6 +168,8 @@ impl Personal {
 			}
 			if saved.model.is_empty() != saved.base_url.is_empty() { return Err( invalid( "连接设置不完整，已保留原文件" ) ); }
 		}
+		// 终端命令中的 --model 只作用于本次调用，记录续聊位置时仍写回档案默认值。
+		let temporary_model = !web && model.is_some();
 		let bound = previous.as_ref().filter( |saved| !saved.model.is_empty() );
 		let provider = bound.and_then( |saved| saved.provider.clone() );
 		let offline = web && bound.is_none() && !local && !remote && base.is_none() && model.is_none();
@@ -218,8 +221,8 @@ impl Personal {
 		};
 		let mut config = match loaded {
 			Ok( value ) => value,
-			// 便携目录换电脑后可能缺少密钥，保留原绑定和档案，允许在设置中重新选择。
-			Err( error ) if web && bound.is_some() => {
+			// 档案默认密钥丢失时仍支持浏览。终端续聊也可能绑定另一套可用的服务。
+			Err( error ) if bound.is_some() => {
 				problem = Some( error.to_string() );
 				match hermes_runtime::offline_config( layout.profile.clone(), workspace ) {
 					Ok( value ) => value, Err( error ) => return Err( error ),
@@ -228,7 +231,7 @@ impl Personal {
 			Err( error ) => return Err( error ),
 		};
 		let ( base_url, model ) = match bound {
-			Some( saved ) if problem.is_some() => ( saved.base_url.clone(), saved.model.clone() ),
+			Some( saved ) if problem.is_some() || temporary_model => ( saved.base_url.clone(), saved.model.clone() ),
 			_ => ( config.base_url.clone(), config.model.clone() ),
 		};
 		let ( session, preferences ) = match previous {

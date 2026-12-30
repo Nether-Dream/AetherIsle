@@ -39,11 +39,13 @@ function modelButton( parent, text, active, action, subtitle ) {
 
 // 选中即切换，不发送草稿。服务变更在按钮旁明确显示，旧标签仍由后端 revision 拦截。
 async function applyModel( info, choice, onChange ) {
-	const body = JSON.stringify( { ...choice, revision: info.revision, confirm: true } );
+	const revision = info.revision;
+	const body = JSON.stringify( { ...choice, revision, confirm: true } );
 	const next = await ( await api( "/api/personal/connect", { method: "POST", body } ) ).json();
+	if( revision !== info.revision ) { throw Error( "档案已变化，请刷新后确认默认模型。" ); }
 	const changed = info.endpoint && info.endpoint !== next.endpoint;
 	onChange( next );
-	if( changed && state.messages.length ) { notice( "已切换至 " + next.endpoint + "。继续发送会附带本会话历史。", true ); }
+	if( changed && !state.selection && state.messages.length ) { notice( "已切换至 " + next.endpoint + "。继续发送会附带本会话历史。", true ); }
 }
 
 const effortNames = { none: "关闭", minimal: "极低", low: "低", medium: "中", high: "高", xhigh: "极高", max: "最大" };
@@ -131,10 +133,32 @@ function reasoningEditor( info, service, model ) {
 	};
 }
 
-// 快捷切换完全使用本地目录，不让打开菜单本身产生外部请求。
-function quickModels( info, onChange, strengthOnly = false ) {
+// 固定会话按完整服务地址和协议查目录。空强度表示由服务决定，不能继承档案强度。
+function chatModel( info, selection ) {
 	const services = info.services || [];
-	if( !services.length ) { openModelPicker( info, onChange ); return; }
+	const service = selection ? services.find( item => item.provider === selection.provider &&
+		item.endpoint === selection.endpoint && item.protocol === selection.protocol ) : services[0];
+	const id = selection ? selection.model : info.saved_model || "";
+	const entry = service?.models.find( item => item.id === id );
+	const effort = ( selection ? selection.effort : entry?.effort ) ?? null;
+	// 旧目录可能只有上次的强度，没有独立映射。
+	const rule = entry && reasoningFor( info, service, effort && !entry.reasoning ? { ...entry, effort } : entry );
+	let problem = info.problem;
+	if( selection ) {
+		problem = selection.problem;
+		if( !problem && ( !entry || !selection.version ) ) { problem = "会话模型不可用，请重新选择"; }
+		if( !problem && service.needs_key && !service.key_ready && !service.env_ready ) { problem = "请在设置中补充密钥"; }
+		if( !problem && effort && ( !rule.enabled || !rule.levels.includes( effort ) ) ) { problem = "原推理档位不可用，请重新选择模型"; }
+	}
+	const label = entry?.label || ( service?.provider === "local" || ( !selection && info.local_url ) ? id.split( /[\\/]/ ).pop() || id : id );
+	return { service, id, entry, label, effort, rule, problem, endpoint: selection ? selection.endpoint : info.endpoint };
+}
+
+// 只有空白页的快捷选择会修改档案默认。
+function quickModels( info, onChange, strengthOnly = false, session = null ) {
+	const services = info.services || [];
+	if( !services.length && !session ) { openModelPicker( info, onChange ); return; }
+	const activeModel = chatModel( info, session?.selection );
 	const dialog = byId( "quick-models" );
 	const list = byId( "quick-list" ), search = byId( "quick-search" ), status = byId( "quick-status" );
 	let pending = false;
@@ -145,7 +169,13 @@ function quickModels( info, onChange, strengthOnly = false ) {
 		dialog.inert = true;
 		status.textContent = "正在切换…";
 		try {
-			await applyModel( info, { source: modelSource( service ), model: model.id, options: model }, onChange );
+			if( session ) {
+				// 只发送选型字段，不带目录参数或密钥。
+				await session.save( service ? { provider: service.provider, endpoint: service.endpoint,
+					protocol: service.protocol, model: model.id, effort: model.effort ?? null } : null );
+			} else {
+				await applyModel( info, { source: modelSource( service ), model: model.id, options: model }, onChange );
+			}
 			dialog.close();
 		} catch( error ) {
 			status.textContent = error.message;
@@ -154,43 +184,54 @@ function quickModels( info, onChange, strengthOnly = false ) {
 	function render() {
 		list.replaceChildren();
 		const term = search.value.trim().toLowerCase();
-		const current = services[0].models.find( entry => entry.id === info.saved_model );
+		const { entry: current, rule, service: source } = activeModel;
 		if( strengthOnly && current ) {
-			const rule = reasoningFor( info, services[0], current );
 			if( !rule.enabled ) { return; }
 			for( const value of [ null, ...rule.levels ] ) {
-				const active = ( current.effort ?? null ) === value;
-				const off = value === "none" && ( rule.deepseek || services[0].provider === "deepseek" );
+				const active = activeModel.effort === value;
+				const off = value === "none" && ( rule.deepseek || source.provider === "deepseek" );
 				const subtitle = off ? "停止思考" : value ? rule.mapping?.[value] || value : "由服务决定";
 				const button = modelButton( list, effortNames[value] || "默认", active, () => {
-					if( active ) { dialog.close(); return; }
+					if( active && ( !session || session.selection ) ) { dialog.close(); return; }
 					const reasoning = rule.preset ? { enabled: true } : { enabled: true, mapping: rule.mapping, deepseek: rule.deepseek };
-					choose( services[0], { ...current, effort: value, reasoning } );
+					choose( source, { ...current, effort: value, reasoning } );
 				}, subtitle );
 				button.dataset.level = value || "default";
 			}
 			return;
+		}
+		if( session && !term ) {
+			modelButton( list, "跟随档案默认", !session.selection, () => {
+				if( session.selection ) { choose( null ); } else { dialog.close(); }
+			}, info.saved_model || "尚未配置" );
 		}
 		for( const service of services ) {
 			const title = serviceTitle( service );
 			const matches = service.models.filter( m => [ title, service.endpoint, m.id, m.label ].join( " " ).toLowerCase().includes( term ) );
 			if( !matches.length ) { continue; }
 			const group = document.createElement( "small" );
-			group.textContent = title + ( service === services[0] ? "" : " · " + service.endpoint );
+			group.textContent = title + ( session || service !== services[0] ? " · " + service.endpoint : "" );
 			group.title = service.endpoint;
 			list.append( group );
 			for( const model of matches ) {
-				const active = service === services[0] && model.id === info.saved_model && !info.problem;
+				const same = service === source && model.id === activeModel.id;
+				const retry = same && session?.selection && activeModel.problem;
+				const active = same && !activeModel.problem && ( !session || Boolean( session.selection ) );
 				modelButton( list, model.label || model.id, active, () => {
 					if( active ) { dialog.close(); }
-					else if( service.needs_key && !service.key_ready ) { configure( service ); }
-					else { choose( service, model ); }
-				}, model.label ? model.id : "" );
+					else if( service.needs_key && !service.key_ready && !service.env_ready ) { configure( service ); }
+					else if( retry ) {
+						// 修复密钥或目录后重新校验原选型，尽量保留会话强度，包括服务默认和关闭。
+						const { effort, rule } = activeModel;
+						const supported = effort === null || ( rule.enabled && rule.levels.includes( effort ) );
+						choose( service, { ...model, effort: supported ? effort : model.effort } );
+					} else { choose( service, model ); }
+				}, retry ? "重新选择 · " + model.id : model.label ? model.id : "" );
 			}
 		}
 		if( !list.childElementCount ) { list.textContent = "没有匹配的模型"; }
 	}
-	const title = strengthOnly ? "推理强度" : "切换模型";
+	const title = ( strengthOnly ? "推理强度" : "切换模型" ) + ( session ? " · 仅本会话" : " · 档案默认" );
 	dialog.querySelector( "h2" ).textContent = title;
 	dialog.setAttribute( "aria-label", title );
 	dialog.classList.toggle( "effort-list", strengthOnly );
@@ -204,7 +245,7 @@ function quickModels( info, onChange, strengthOnly = false ) {
 	search.value = "";
 	search.hidden = byId( "quick-manage" ).hidden = strengthOnly;
 	search.oninput = render;
-	status.textContent = "";
+	status.textContent = activeModel.problem || "";
 	render();
 	dialog.showModal();
 	const anchor = strengthOnly ? byId( "quick-effort" ) : document.querySelector( ".model-pill" );

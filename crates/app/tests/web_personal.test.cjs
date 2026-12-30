@@ -494,6 +494,91 @@ test( "预设支持直接输入密钥，读取列表后选用，无额外勾选�
 	assert.equal( elements.send.disabled, false );
 } );
 
+// ND-Astralan · 同名模型必须按服务区分，档案与会话分别校验版本。
+test( "已选会话快捷切换同名模型和强度，设置页仅改默认，切换会话不串版本", async () => {
+	const service = ( port, label ) => ( { provider: "local", endpoint: "http://127.0.0.1:" + port + "/v1", protocol: "chat_completions",
+		models: [ { id: "fixture", label, effort: "high", reasoning: { enabled: true, mapping: { high: "high", none: "none" } } } ] } );
+	const a = service( 32101, "甲" ), b = service( 32102, "乙" );
+	const defaults = { services: [ a, b ], saved_model: "fixture", endpoint: a.endpoint, revision: "r0" };
+	const writes = [], versions = [ "48111470-c172-40e3-98ff-1c2946856091", "48111470-c172-40e3-98ff-1c2946856092" ];
+	let binding = null, settings;
+	const page = await startPage( defaults, ( url, body ) => {
+		if( url.endsWith( "/select" ) ) {
+			return json( { messages: [ { role: "user", content: "历史" } ], selection: url.includes( "/test/" ) ? binding : null } );
+		}
+		if( url === "/api/sessions/test/model" ) {
+			writes.push( body );
+			binding = { ...body.selection, version: versions[writes.length - 1], problem: null };
+			return json( { selection: binding } );
+		}
+		if( url.endsWith( "/connect" ) ) {
+			settings = body;
+			return json( { ...defaults, revision: "r1", saved_model: "new", services: [ { ...a, models: [ { id: "new" } ] }, b ] } );
+		}
+	} );
+	const { id, document, state } = page;
+	await page.selectSession( "test" );
+	document.querySelector( ".model-pill" ).click();
+	const buttons = Array.from( id( "quick-list" ).querySelectorAll( "button" ) );
+	buttons.find( item => item.textContent.startsWith( "乙" ) ).click();
+	await tick();
+	const choice = { provider: b.provider, protocol: b.protocol, endpoint: b.endpoint, model: "fixture", effort: "high" };
+	assert.deepEqual( writes[0], { revision: "r0", version: null, selection: choice } );
+	assert.equal( id( "model-name" ).textContent, "乙" );
+	assert.equal( settings, undefined );
+	await id( "model-library" ).onclick();
+	id( "model-id" ).value = "new";
+	id( "model-id" ).dispatchEvent( new page.window.Event( "input" ) );
+	await id( "use-model" ).onclick();
+	assert.equal( settings.revision, "r0" );
+	assert.equal( settings.model, "new" );
+	assert.equal( id( "model-name" ).textContent, "乙" );
+	id( "quick-effort" ).click();
+	id( "quick-list" ).querySelector( '[data-level="none"]' ).click();
+	await tick();
+	assert.deepEqual( writes[1], { revision: "r1", version: versions[0], selection: { ...choice, effort: "none" } } );
+	await page.selectSession( "other" );
+	assert.equal( state.selection, null );
+	assert.equal( id( "model-name" ).textContent, "new" );
+	await page.selectSession( "test" );
+	assert.equal( state.selection.version, versions[1] );
+	assert.equal( id( "model-name" ).textContent, "乙" );
+	binding.problem = "模型已移除";
+	await page.selectSession( "test" );
+	typePrompt( page, "不可回退到默认" );
+	assert.ok( id( "messages" ).textContent.includes( "历史" ) && id( "send" ).disabled );
+	assert.equal( writes.length, 2 );
+} );
+
+test( "首发绑定档案版本，直发使用独立会话版本，409 后不自动重投", async () => {
+	const endpoint = "http://127.0.0.1:32101/v1", version = "48111470-c172-40e3-98ff-1c2946856093";
+	const service = { provider: "local", endpoint, protocol: "chat_completions" };
+	let create;
+	const sent = [];
+	const page = await startPage( { services: [ { ...service, models: [ { id: "fixture" } ] } ], saved_model: "fixture", revision: "profile" }, ( url, body, headers ) => {
+		if( url === "/api/sessions" && body ) {
+			create = body;
+			return json( { id: "test", title: "新会话", selection: { ...service, model: "fixture", effort: null, version, problem: null } } );
+		}
+		if( url.endsWith( "/turns" ) ) {
+			sent.push( { url, body, headers } );
+			return new Response( "版本已变化", { status: 409 } );
+		}
+		if( url.endsWith( "/messages" ) ) { return json( { messages: [], running: false } ); }
+	} );
+	typePrompt( page, "首发" );
+	page.elements.form.dispatchEvent( new page.window.Event( "submit", { cancelable: true } ) );
+	await tick();
+	await tick();
+	assert.equal( create.pin, true );
+	assert.equal( create.revision, "profile" );
+	assert.equal( sent.length, 1 );
+	assert.equal( sent[0].url, "/api/sessions/test/turns" );
+	assert.equal( sent[0].headers["x-aetherisle-selection"], version );
+	assert.equal( sent[0].body.revision, "profile" );
+	assert.equal( page.elements.prompt.value, "首发" );
+} );
+
 async function strengthPage( provider, model, protocol = "chat_completions" ) {
 	const changes = [];
 	const service = { provider, protocol, endpoint: "https://example.invalid/v1", models: [ model ] };

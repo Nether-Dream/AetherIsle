@@ -17,7 +17,14 @@ const root = fs.mkdtempSync( path.join( os.tmpdir(), "aetherisle-check-" ) );
 const requests = [], methods = [];
 // 只含 word/document.xml 的最小 ZIP 样本。正文含实体转义，用来区分真实解析和直接转发。
 const docx = { type: "text", name: "项目进展.docx", data: "UEsDBBQAAAAIAAG1mF0QKkSjmgAAAK4AAAARAAAAd29yZC9kb2N1bWVudC54bWyyKbdKyU8uzU3NK1GoyM3JK7Yqt1XKKCkpsNLXL07OSM1NLNbLL0jNq8jNScsvyk0sKdbLL0rXL88vSikoyk9OLS7OzEvPzdE3MjAw089NzMxTsrMpt0rKT6kE0QUgoghElNg9mzH/2Y71z6a1P1u4+NnW7hfrpyqoJeYWWCs4Ojnb6INUgMgiMFkAJiGm6CNcaAcAAAD//wMAUEsBAhQAFAAAAAgAAbWYXRAqRKOaAAAArgAAABEAAAAAAAAAAAAAAAAAAAAAAHdvcmQvZG9jdW1lbnQueG1sUEsFBgAAAAABAAEAPwAAAMkAAAAAAA==" };
+let catalogs = 0;
 const fixture = http.createServer( async ( req, res ) => {
+	if( req.method === "GET" && req.url === "/v1/models" ) {
+		catalogs++;
+		res.setHeader( "Content-Type", "application/json" );
+		res.end( JSON.stringify( { data: [ { id: "fixture" } ] } ) );
+		return;
+	}
 	const chunks = [];
 	for await ( const chunk of req ) { chunks.push( chunk ); }
 	const body = JSON.parse( Buffer.concat( chunks ) );
@@ -37,8 +44,9 @@ const fixture = http.createServer( async ( req, res ) => {
 		await new Promise( resolve => setTimeout( resolve, 1100 ) );
 	}
 	const call = body.tools?.length && body.messages.at( -1 ).role === "user";
+	const reply = body.messages.at( -1 ).content === "只回复这四个字：星图回声" ? "星图回声" : "完成";
 	const delta = call ? { tool_calls: [ { index: 0, id: "fixture", type: "function",
-		function: { name: "mcp__demo__echo", arguments: JSON.stringify( { text: "夜空" } ) } } ] } : { content: "完成" };
+		function: { name: "mcp__demo__echo", arguments: JSON.stringify( { text: "夜空" } ) } } ] } : { content: reply };
 	const part = ( delta, finish_reason ) => "data: " + JSON.stringify( { choices: [ { index: 0, delta, finish_reason } ],
 		usage: finish_reason ? { prompt_tokens: 12, completion_tokens: 3, total_tokens: 15 } : undefined } ) + "\n\n";
 	res.setHeader( "Content-Type", "text/event-stream" );
@@ -95,7 +103,33 @@ async function checkPresets( embedded ) {
 }
 
 // 可选的第三个参数为 cargo test --no-run 构建的桌面测试程序。使用新目录，保留预览供人工核对。
+async function runDesktop( binary, folder, port, name ) {
+	const env = { ...process.env, AETHERISLE_DESKTOP_CHECK_DIR: folder, WEBVIEW2_USER_DATA_FOLDER: path.join( folder, "webview" ) };
+	delete env.AETHERISLE_ATTACHMENT_TEST_PORT;
+	delete env.AETHERISLE_LIVE_TEST_PORT;
+	env[ name === "desktop_attachments" ? "AETHERISLE_ATTACHMENT_TEST_PORT" : "AETHERISLE_LIVE_TEST_PORT" ] = String( port );
+	const { stdout } = await require( "node:util" ).promisify( execFile )( fs.realpathSync( binary ),
+		[ "--ignored", "--exact", "tests::" + name, "--nocapture" ], { windowsHide: true, encoding: "utf8", timeout: 105000, env } );
+	assert.match( stdout, /test result: ok\. 1 passed/ );
+	console.log( "通过", name );
+}
+
+async function checkLive( binary, port ) {
+	const folder = fs.mkdtempSync( path.join( os.tmpdir(), "aetherisle-desktop-live-" ) );
+	console.log( "桌面恢复测试目录", folder );
+	fs.copyFileSync( exe, path.join( folder, "AetherIsle.exe" ) );
+	const before = requests.length, reads = catalogs;
+	await runDesktop( binary, folder, port, "desktop_live" );
+	assert.ok( catalogs >= reads + 2, "获取列表和检测连接均应访问模拟服务" );
+	assert.equal( requests.length, before + 1 );
+	assert.equal( requests.at( -1 ).model, "fixture" );
+	assert.equal( requests.at( -1 ).messages.at( -1 ).content, "只回复这四个字：星图回声" );
+	await runDesktop( binary, folder, port, "desktop_reopen" );
+	assert.equal( requests.length, before + 1, "重开不得重发消息" );
+}
+
 async function checkDesktop( binary, port ) {
+	await checkLive( binary, port );
 	const folder = fs.mkdtempSync( path.join( os.tmpdir(), "aetherisle-desktop-drop-" ) );
 	console.log( "桌面测试目录", folder );
 	fs.copyFileSync( exe, path.join( folder, "AetherIsle.exe" ) );
@@ -104,10 +138,7 @@ async function checkDesktop( binary, port ) {
 	fs.writeFileSync( path.join( folder, docx.name ), Buffer.from( docx.data, "base64" ) );
 	fs.writeFileSync( path.join( folder, "观测笔记.md" ), "桌面拖入的资料" );
 	const before = requests.length;
-	await require( "node:util" ).promisify( execFile )( fs.realpathSync( binary ), [ "--ignored", "--exact", "tests::desktop_attachments", "--nocapture" ], {
-		windowsHide: true, encoding: "utf8", timeout: 105000,
-		env: { ...process.env, AETHERISLE_DESKTOP_CHECK_DIR: folder, WEBVIEW2_USER_DATA_FOLDER: path.join( folder, "webview" ), AETHERISLE_ATTACHMENT_TEST_PORT: String( port ) },
-	} );
+	await runDesktop( binary, folder, port, "desktop_attachments" );
 	const reopened = spawn( exe, [ "--portable", "--home", folder, "web", "--desktop-stdio", "--port", "0" ],
 		{ windowsHide: true, stdio: [ "pipe", "pipe", "inherit" ] } );
 	const stopped = once( reopened, "exit" );
@@ -145,6 +176,7 @@ async function check() {
 	fixture.listen( 0, "127.0.0.1" );
 	await once( fixture, "listening" );
 	const port = fixture.address().port;
+	if( process.argv[4] === "--desktop-only" ) { return checkDesktop( process.argv[3], port ); }
 	const child = spawn( exe, [ "--portable", "--home", root, "web", "--desktop-stdio", "--port", "0" ],
 		{ windowsHide: true, stdio: [ "pipe", "pipe", "inherit" ] } );
 	const exited = once( child, "exit" );

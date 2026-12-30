@@ -9,6 +9,19 @@ const personal = document.documentElement.dataset.mode === "personal";
 let ctrlEnter = false;
 let modelSelected = !personal;
 let modelRevision = null;
+let renderChatModel = null;
+
+// 档案修订号和会话版本独立校验，旧会话没有会话版本。
+function modelHeaders() {
+	const headers = personal && modelRevision ? { "x-aetherisle-revision": modelRevision } : {};
+	if( personal && state.selection ) { headers["x-aetherisle-selection"] = state.selection.version; }
+	return headers;
+}
+
+function setSelection( selection ) {
+	state.selection = selection ?? null;
+	renderChatModel?.();
+}
 let currentProfileId = null;
 let drafts = null;
 let desktop = false;
@@ -23,7 +36,7 @@ const elements = {
 	openSessions: byId( "open-sessions" ), sessionsDialog: byId( "sessions-dialog" ), mobileSearch: byId( "search-mobile-sessions" ), mobileList: byId( "mobile-session-list" ),
 	manage: byId( "manage-session" ), manageDialog: byId( "manage-dialog" ), showArchived: byId( "show-archived" ), attach: byId( "attach-files" ), attachmentSummary: byId( "attachment-summary" ), queue: byId( "queue-input" ), steer: byId( "steer-input" ),
 };
-const state = { sessions: [], archived: new Set(), links: [], messages: [], attachments: [], attachmentLoading: false, managing: false, selected: null, controller: null, remoteRunning: false, ready: false, loading: false, assistant: null, tools: new Map() };
+const state = { sessions: [], archived: new Set(), links: [], messages: [], attachments: [], attachmentLoading: false, managing: false, selected: null, selection: null, controller: null, remoteRunning: false, ready: false, loading: false, assistant: null, tools: new Map() };
 const assistantViews = new Set();
 const queuedSessions = new Map();
 let queuePosting = false;
@@ -56,7 +69,7 @@ function controls() {
 	}
 	// 服务端确认收件后，模型生成期间也能给下一条消息准备附件。
 	elements.attach.disabled = !state.ready || locked || submitting || queuePosting;
-	for( const button of [ elements.queue, elements.steer ] ) { button.hidden = !running; button.disabled = submitting || queuePosting || locked || !state.selected || ( !elements.prompt.value.trim() && !state.attachments.length ); }
+	for( const button of [ elements.queue, elements.steer ] ) { button.hidden = !running; button.disabled = !modelSelected || submitting || queuePosting || locked || !state.selected || ( !elements.prompt.value.trim() && !state.attachments.length ); }
 	for( const list of [ elements.list, elements.mobileList ] ) {
 		for( const button of list.querySelectorAll( "button" ) ) { button.disabled = running || locked; }
 	}
@@ -328,7 +341,7 @@ async function selectSession( id, fromManagement = false ) {
 		const body = await response.json();
 		if( personal ) { switchDraft( id, record ); }
 		state.selected = id;
-		if( personal ) { management.toolsLabel( body.tool_count ); }
+		if( personal ) { setSelection( body.selection ); management.toolsLabel( body.tool_count ); }
 		state.remoteRunning = body.running;
 		const session = state.sessions.find( ( item ) => item.id === id );
 		elements.title.textContent = session ? session.title : "会话";
@@ -348,12 +361,13 @@ async function createSession( title, duplicate = false ) {
 	if( drafts && !duplicate ) { await drafts.flush(); }
 	if( state.selected && !duplicate ) { await api( "/api/sessions/" + encodeURIComponent( state.selected ) + "/close", { method: "POST", body: "{}" } ); }
 	const draft = !state.selected && !duplicate ? drafts?.revision() : undefined;
-	const response = await api( "/api/sessions", { method: "POST", body: JSON.stringify( { title, draft } ) } );
+	const request = personal ? { title, draft, pin: true, revision: modelRevision } : { title, draft };
+	const response = await api( "/api/sessions", { method: "POST", body: JSON.stringify( request ) } );
 	const session = await response.json();
 	if( personal && !state.selected ) { draftBySession.delete( null ); draftAttachments.delete( null ); }
 	state.selected = session.id;
 	drafts?.created( duplicate );
-	if( personal ) { management.toolsLabel(); }
+	if( personal ) { setSelection( session.selection ); management.toolsLabel(); }
 	state.remoteRunning = false;
 	elements.title.textContent = session.title;
 	history.replaceState( null, "", "#" + session.id );
@@ -419,7 +433,7 @@ async function sendMessage( event, queued = null ) {
 	event.preventDefault();
 	if( personal && !queued && isComposerCommand() ) { return; }
 	if( busy() || state.loading || state.managing || state.attachmentLoading || queuePosting || !state.ready ) { return; }
-	if( !modelSelected ) { byId( "choose-model" ).click(); return; }
+	if( !modelSelected ) { document.querySelector( ".model-pill" ).click(); return; }
 	const text = queued ? queued.text : elements.prompt.value;
 	const attachments = queued ? [] : state.attachments;
 	if( !text.trim() && !attachments.length && !( queued && queued.has_attachments ) ) { return; }
@@ -429,6 +443,7 @@ async function sendMessage( event, queued = null ) {
 	let completed = false;
 	let selected = state.selected;
 	const revision = modelRevision;
+	let selection = state.selection;
 	// 服务端的 started 表示回合已开始，不能据此断言模型已经加载完毕。
 	const waiting = document.createElement( "div" );
 	waiting.className = "model-wait";
@@ -437,7 +452,11 @@ async function sendMessage( event, queued = null ) {
 	elements.form.prepend( waiting );
 	try {
 		const input = queued ? {} : drafts ? await drafts.submit() : { text, attachments };
-		if( !selected ) { selected = ( await createSession( text.trim().slice( 0, 40 ) || "附件会话" ) ).id; }
+		if( !selected ) {
+			selected = ( await createSession( text.trim().slice( 0, 40 ) || "附件会话" ) ).id;
+			selection = state.selection;
+		}
+		if( selected !== state.selected || selection !== state.selection || revision !== modelRevision || !modelSelected ) { throw Error( "请确认当前会话模型后再发送。" ); }
 		const controller = new AbortController();
 		state.controller = controller;
 		submitting = true;
@@ -450,7 +469,7 @@ async function sendMessage( event, queued = null ) {
 		controls();
 		scrollToEnd();
 		const endpoint = queued ? "/queue/" + encodeURIComponent( queued.id ) + "/run" : "/turns";
-		const response = await api( "/api/sessions/" + encodeURIComponent( selected ) + endpoint, { method: "POST", headers: personal && modelRevision ? { "x-aetherisle-revision": modelRevision } : {}, body: JSON.stringify( queued ? {} : { ...input, revision: personal ? modelRevision : undefined } ), signal: controller.signal } );
+		const response = await api( "/api/sessions/" + encodeURIComponent( selected ) + endpoint, { method: "POST", headers: modelHeaders(), body: JSON.stringify( queued ? {} : { ...input, revision: personal ? modelRevision : undefined } ), signal: controller.signal } );
 		function accepted() {
 			submitting = false;
 			if( !queued ) { clearAccepted( text, attachments ); } else { controls(); }
@@ -558,9 +577,9 @@ async function sendMessage( event, queued = null ) {
 	const batch = queuedSessions.get( selected );
 	if( !batch ) { return; }
 	try {
-		if( !completed || busy() || selected !== state.selected ) { return; }
+		if( !completed || busy() || selected !== state.selected || ( personal && byId( "quick-models" ).open ) ) { return; }
 		const pending = await ( await api( "/api/sessions/" + encodeURIComponent( selected ) + "/queue" ) ).json();
-		if( !pending.length || selected !== state.selected || revision !== modelRevision || busy() || state.loading || state.managing ) { return; }
+		if( !pending.length || selected !== state.selected || selection !== state.selection || revision !== modelRevision || busy() || state.loading || state.managing ) { return; }
 		if( !batch.has( pending[0].id ) ) {
 			notice( "还有之前的待发消息，请在会话菜单中查看队列。", true );
 			return;
@@ -572,13 +591,14 @@ async function sendMessage( event, queued = null ) {
 
 async function queueMessage( mode ) {
 	if( personal && isComposerCommand() ) { return; }
-	if( submitting || queuePosting || !busy() || state.loading || state.managing || state.attachmentLoading || !state.selected ) { return; }
+	if( !modelSelected || submitting || queuePosting || !busy() || state.loading || state.managing || state.attachmentLoading || !state.selected ) { return; }
 	const text = elements.prompt.value, attachments = state.attachments, session = state.selected;
+	const headers = modelHeaders();
 	if( !text.trim() && !attachments.length ) { return; } queuePosting = true; controls();
 	try {
 		const input = drafts ? await drafts.submit() : { text, attachments };
 		const response = await api( "/api/sessions/" + encodeURIComponent( session ) + "/queue", {
-			method: "POST", headers: personal && modelRevision ? { "x-aetherisle-revision": modelRevision } : {},
+			method: "POST", headers,
 			body: JSON.stringify( { ...input, mode } ),
 		} );
 		const entry = await response.json();
@@ -750,6 +770,7 @@ elements.newButton.addEventListener( "click", async () => {
 			finally { state.loading = false; controls(); }
 		} else { switchDraft( null ); }
 		state.selected = null;
+		setSelection( null );
 		management.toolsLabel();
 		elements.title.textContent = "新会话";
 		history.replaceState( null, "", location.pathname + location.search + ( drafts ? "#new" : "" ) );
@@ -1019,10 +1040,33 @@ function connectionSettings( status ) {
 	pill.setAttribute( "role", "button" );
 	pill.setAttribute( "aria-haspopup", "dialog" );
 	pill.tabIndex = 0;
-	pill.onclick = () => quickModels( info, changed );
+	function quick( strengthOnly ) {
+		if( byId( "quick-effort" ).disabled || state.closing ) { return; }
+		const id = state.selected, selection = state.selection, revision = modelRevision;
+		async function save( choice ) {
+			const current = () => id === state.selected && selection === state.selection && revision === modelRevision;
+			if( !current() || busy() || state.loading || state.managing || queuePosting ) { throw Error( "请重新打开模型列表。" ); }
+			state.loading = true;
+			controls();
+			try {
+				const previous = chatModel( info, selection ).endpoint;
+				const body = JSON.stringify( { revision, version: selection?.version ?? null, selection: choice } );
+				const response = await api( sessionPath( "model" ), { method: "POST", body } );
+				const next = await response.json();
+				if( !current() ) { return; }
+				setSelection( next.selection );
+				const endpoint = chatModel( info, state.selection ).endpoint;
+				if( previous && endpoint && previous !== endpoint && state.messages.length ) {
+					notice( "已切换至 " + endpoint + "。继续发送会附带本会话历史。", true );
+				}
+			} finally { state.loading = false; controls(); }
+		}
+		quickModels( info, changed, strengthOnly, id ? { selection, save } : null );
+	}
+	pill.onclick = () => quick( false );
 	const strength = byId( "quick-effort" );
 	pill.after( strength );
-	strength.onclick = () => { if( !strength.hidden && !strength.disabled ) { quickModels( info, changed, true ); } };
+	strength.onclick = () => { if( !strength.hidden && !strength.disabled ) { quick( true ); } };
 	pill.onkeydown = ( event ) => {
 		if( event.key === "Enter" || event.key === " " ) { event.preventDefault(); pill.click(); }
 	};
@@ -1037,30 +1081,36 @@ function connectionSettings( status ) {
 		document.querySelector( ".keyboard-hint" ).textContent = ctrlEnter ? "Ctrl + Enter 发送 · Enter 换行" : "Enter 发送 · Shift + Enter 换行";
 	};
 	apply( info.preferences );
+	// 聊天区显示会话实际选型，设置页和连接检测始终读取档案默认。
+	renderChatModel = () => {
+		const { id, label, effort, rule, endpoint, problem } = chatModel( info, state.selection );
+		modelSelected = Boolean( id && !problem );
+		const scope = state.selection ? "本会话固定" : state.selected ? "跟随档案默认" : "档案默认";
+		strength.hidden = !modelSelected || !rule?.enabled;
+		strength.textContent = "推理 · " + ( effortNames[effort] || "默认" );
+		strength.title = ( state.selected ? "仅本会话" : "档案默认" ) + " · 调整 " + label + " 的推理强度";
+		byId( "model-name" ).textContent = problem ? "⚠ " + ( label || "检查模型设置" ) : label || "选择模型";
+		pill.title = [ scope, endpoint, id, problem ].filter( Boolean ).join( " · " );
+		byId( "model-name" ).title = pill.title;
+		dot.dataset.probe = problem ? "warning" : state.selection ? "" : probeState;
+		dot.title = problem || ( state.selection ? pill.title : result.textContent || "尚未检测连接" );
+		document.querySelector( ".welcome-description" ).textContent = modelSelected ? "今天，想从哪里开始？" : "可以先写草稿，准备好后再选模型。";
+		elements.prompt.placeholder = "写下你的想法，输入 / 查看快捷操作…";
+		elements.send.title = problem || ( modelSelected ? "发送" : "请先选择模型" );
+		controls();
+	};
+	let probeState = "";
 	function displayModel() {
-		modelSelected = Boolean( info.saved_model && !info.problem );
-		modelRevision = info.revision;
-		const id = info.saved_model || "";
-		const entry = info.services?.[0]?.models.find( model => model.id === id );
-		const label = entry?.label || ( info.local_url ? id.split( /[\\/]/ ).pop() || id : id );
-		const level = effortNames[entry?.effort] || "默认";
-		strength.hidden = !modelSelected || !entry || !reasoningFor( info, info.services[0], entry ).enabled;
-		strength.textContent = "推理 · " + level;
-		strength.title = "调整 " + label + " 的推理强度";
-		byId( "model-name" ).textContent = modelSelected ? label : info.problem ? "检查模型设置" : "选择模型";
-		pill.title = info.problem || ( info.endpoint ? info.endpoint + " · " + id : "添加本机模型或 API" );
-		byId( "model-name" ).title = info.problem || id || "未配置模型，仍可查看和管理会话";
-		byId( "saved-model" ).textContent = label ? label + ( strength.hidden ? "" : " · " + strength.textContent ) : "尚未配置模型";
+		modelRevision = info.revision ?? null;
+		const { label, id, rule, effort } = chatModel( info, null );
+		const level = rule?.enabled ? " · 推理 · " + ( effortNames[effort] || "默认" ) : "";
+		byId( "saved-model" ).textContent = label ? label + level : "尚未配置模型";
 		byId( "saved-model" ).title = id;
 		byId( "saved-url" ).textContent = info.problem || info.endpoint || "可以先浏览会话，发送前再选择模型。";
 		probe.hidden = !info.local_url || Boolean( info.services?.[0]?.needs_key );
 		result.textContent = "";
-		dot.dataset.probe = info.problem ? "warning" : "";
-		dot.title = modelSelected ? "已配置模型，尚未检测连接" : "未连接模型";
-		document.querySelector( ".welcome-description" ).textContent = modelSelected ? "今天，想从哪里开始？" : "可以先写草稿，准备好后再选模型。";
-		elements.prompt.placeholder = "写下你的想法，输入 / 查看快捷操作…";
-		elements.send.title = modelSelected ? "发送" : "请先选择模型";
-		controls();
+		probeState = "";
+		renderChatModel();
 	}
 	displayModel();
 	function changed( next ) {
@@ -1071,15 +1121,15 @@ function connectionSettings( status ) {
 	probe.onclick = async () => {
 		probe.disabled = true;
 		const revision = modelRevision;
-		dot.dataset.probe = "pending";
+		if( !state.selection ) { dot.dataset.probe = "pending"; }
 		result.textContent = "正在读取本机模型列表…";
 		try {
 			const data = await ( await api( "/api/personal/probe", { method: "POST" } ) ).json();
 			if( modelRevision !== revision ) { return; }
-			dot.dataset.probe = data.matches ? "ok" : "warning";
+			probeState = data.matches ? "ok" : "warning";
 			result.textContent = data.matches ? "连接正常，模型与配置一致。" : "服务正常，但列表中没有当前模型，请重新选择。";
-		} catch( error ) { if( revision === modelRevision ) { result.textContent = error.message; dot.dataset.probe = "warning"; } }
-		finally { probe.disabled = false; if( revision === modelRevision ) { dot.title = "上次检测 · " + result.textContent; } }
+		} catch( error ) { if( revision === modelRevision ) { result.textContent = error.message; probeState = "warning"; } }
+		finally { probe.disabled = false; if( revision === modelRevision ) { renderChatModel(); } }
 	};
 	const settings = byId( "personal-settings" );
 	settings.hidden = false;
@@ -1177,7 +1227,7 @@ async function start() {
 		}
 		byId( "connection-dot" ).classList.add( "connected" );
 		byId( "connection-dot" ).title = "已连接本机服务";
-		if( !drafts ) { state.ready = !status.shutting_down; }
+		if( !personal ) { state.ready = !status.shutting_down; }
 		await refreshSessions();
 		const requested = location.hash.slice( 1 ) || ( personal && status.selected );
 		if( requested && state.sessions.some( ( session ) => session.id === requested ) ) { await selectSession( requested ); }
@@ -1192,6 +1242,7 @@ async function start() {
 	}
 }
 document.addEventListener( "aetherisle-model-changed", async () => {
+	if( personal ) { return; }
 	try { const response = await api( "/api/status" ); const status = await response.json(); byId( "model-name" ).textContent = status.model; } catch( error ) { showError( error ); }
 } );
 start();

@@ -10,9 +10,10 @@ const personalUI = ( () => {
 	const el = id => document.getElementById( id );
 	const path = ( id, op ) => "/api/sessions/" + encodeURIComponent( id ) + "/" + op;
 	const get = async url => ( await api( url ) ).json();
-	const post = async ( url, data, signal ) => ( await api( url, {
+	const revisionHeaders = () => modelRevision ? { "x-aetherisle-revision": modelRevision } : {};
+	const post = async ( url, data, signal, headers = revisionHeaders() ) => ( await api( url, {
 		method: "POST", body: JSON.stringify( data ), signal,
-		headers: modelRevision ? { "x-aetherisle-revision": modelRevision } : {},
+		headers,
 	} ) ).json();
 	function node( tag, text, css ) {
 		const item = document.createElement( tag );
@@ -420,19 +421,29 @@ const personalUI = ( () => {
 					add( title, async () => { await exportChat( id, format, check.checked ); dialog.close(); } );
 				}
 			} else if( op === "上下文" ) {
+				// 压缩沿用打开预览时的档案版本和目标会话选型，不能借用聊天区的版本。
+				const revision = modelRevision, headers = revisionHeaders();
+				const current = id === state.selected;
+				const fallback = current ? state.selection?.version : null;
 				const data = await get( url( "context" ) );
 				if( stale() ) { return; }
 				body.append( node( "p", data.messages + " 条消息 · 原文约 " + data.raw_estimated_tokens + " token · " + data.tool_count + " 个工具" ),
 					node( "p", "当前配置预览，不含未发出的草稿。估算未扣除摘要覆盖部分。" ), node( "strong", "本轮系统提示" ),
 					node( "pre", data.system_messages.map( m => m.content ).join( "\n" ) || "无" ) );
 				if( data.checkpoint ) { body.append( node( "strong", "已保存摘要" ), node( "pre", data.checkpoint.summary ) ); }
-				if( data.budget && modelSelected ) {
-					body.append( node( "p", "输入预算 " + data.budget + " · 触发阈值 " + data.trigger + "。手动压缩可能额外调用当前模型，保留全部原文。" ) );
-					add( "使用当前模型压缩", async () => {
+				const selectionVersion = data.selection_version === undefined ? fallback : data.selection_version;
+				if( selectionVersion ) { headers["x-aetherisle-selection"] = selectionVersion; }
+				const available = data.model_id === undefined ? modelSelected : data.model_id && ( !current || modelSelected );
+				if( data.budget && available ) {
+					body.append( node( "p", "输入预算 " + data.budget + " · 触发阈值 " + data.trigger + "。手动压缩可能额外调用此会话的模型，保留全部原文。" ) );
+					add( data.model_id ? "使用 " + data.model_id + " 压缩" : "使用当前模型压缩", async () => {
+						if( revision !== modelRevision ) { throw Error( "档案已更新，请重新打开上下文。" ); }
 						controller = new AbortController();
 						try {
-							const result = await post( url( "compact" ), {}, controller.signal );
+							const result = await post( url( "compact" ), {}, controller.signal, headers );
+							if( stale() ) { return; }
 							await action( session, op );
+							if( version + 1 !== actionVersion || !dialog.open ) { return; }
 							note.textContent = result.checkpoint?.source_digest !== data.checkpoint?.source_digest ? "摘要已保存" : "没有新的可压缩历史";
 							if( id === state.selected ) { refreshUsage(); }
 						} finally { controller = null; }
@@ -462,23 +473,33 @@ const personalUI = ( () => {
 			} else if( op === "待发队列" ) {
 				const entries = await get( url( "queue" ) );
 				if( stale() ) { return; }
-				body.append( node( "p", entries.length ? "发送时使用当前模型。移除只影响待发内容。" : "没有待发消息。回复生成时可以选择「稍后发送」或「追加要求」。" ) );
+				body.append( node( "p", entries.length ? "保存只更新文字。发送时使用此会话的模型。" : "没有待发消息。回复生成时可以选择「稍后发送」或「追加要求」。" ) );
+				// 编辑待发文字不调用模型。仅发送需要切换并确认目标会话。
+				const canSend = id === state.selected && modelSelected;
+				const edits = [];
+				if( entries.length && id !== state.selected ) {
+					add( "切换到此会话确认发送", async () => {
+						if( edits.some( ({ box, entry }) => box.value !== entry.text ) ) { throw Error( "请先保存修改" ); }
+						await go( id );
+						if( id === state.selected ) { await action( session, op ); }
+					} );
+				} else if( entries.length && !canSend ) { body.append( node( "p", "请先选择可用模型再发送。" ) ); }
 				for( const [index,entry] of entries.entries() ) {
 					const prefix = url( "queue/" + encodeURIComponent( entry.id ) + "/" );
 					const change = async ( name, payload ) => { await post( prefix + name, payload ); await action( session, op ); };
 					body.append( node( "strong", ( index + 1 ) + ( entry.mode === "steer" ? " · 追加要求" : " · 排队" ) + ( entry.has_attachments ? " · 含附件" : "" ) ) );
 					const box = node( "textarea" );
 					box.value = entry.text;
+					edits.push( { box, entry } );
 					box.setAttribute( "aria-label", "待发正文" );
 					body.append( box );
 					const buttons = node( "div", null, "library-actions" );
 					buttons.append( add( "保存", () => change( "edit", { text: box.value, expected_text: entry.text } ) ) );
 					if( index ) { buttons.append( add( "上移", () => change( "move", { position: index } ) ) ); }
 					buttons.append( add( "移除", () => change( "remove", {} ) ) );
-					if( modelSelected ) { buttons.append( add( "发送", async () => {
+					if( canSend ) { buttons.append( add( "发送", async () => {
 						if( box.value !== entry.text ) { throw Error( "请先保存修改" ); }
-						if( id !== state.selected ) { await go( id ); }
-						if( state.selected !== id ) { return; }
+						if( state.selected !== id || !modelSelected ) { throw Error( "请重新确认会话和模型。" ); }
 						closeLists();
 						queuedSessions.delete( id );
 						await sendMessage( { preventDefault() {} }, entry );
