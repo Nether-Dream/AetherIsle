@@ -767,18 +767,39 @@ async fn select_session( State( state ): State< Arc< ChatState > >, Path( id ): 
 }
 
 async fn messages( State( state ): State< Arc< ChatState > >, Path( id ): Path< SessionId > ) -> Result< Json< serde_json::Value >, ApiError > {
-	match state.store.load_messages( id ).await {
+	match state.store.message_previews( id ).await {
 		Ok( messages ) => Ok( Json( json!( { "messages": display_messages( messages ), "running": state.active.lock().await.contains_key( &id ), "tool_count": state.engine.session_tools( id ).len() } ) ) ),
 		Err( error ) => Err( ApiError( error ) ),
 	}
 }
 
 // 撤销或恢复后，同一位置可能已换图。标记只用于发现过期预览，档案检查仍由路由负责。
-fn image_tag( data: &str ) -> String {
-	use std::hash::{ DefaultHasher, Hash, Hasher };
-	let mut hasher = DefaultHasher::new();
-	data.hash( &mut hasher );
-	format!( "{:016x}", hasher.finish() )
+use hermes_store::preview_tag as image_tag;
+
+// 工具的图文块按原顺序交给页面。历史只有预览标记，实时事件只带当前结果。
+fn tool_parts( media: hermes_core::ToolMedia, live: bool ) -> Vec< serde_json::Value > {
+	let mut parts = Vec::new();
+	for part in media.parts {
+		match part {
+			hermes_core::ToolPart::Text( text ) => parts.push( json!( { "type": "text", "text": text } ) ),
+			hermes_core::ToolPart::Image( InputAttachment::Image { mime_type, data } ) => {
+				let mut image = json!( { "type": "image", "mime_type": mime_type } );
+				if live { image["data"] = json!( data ); } else { image["tag"] = json!( image_tag( &data ) ); }
+				parts.push( image );
+			},
+			_ => (),
+		}
+	}
+	parts
+}
+
+fn web_event( event: &AgentEvent ) -> Result< String, serde_json::Error > {
+	if let AgentEvent::ToolFinished { call_id, name, output } = event
+		&& let Some( media ) = hermes_core::ToolMedia::parse( &output.content ) {
+		return serde_json::to_string( &json!( { "type": "tool_finished", "call_id": call_id, "name": name,
+			"output": { "is_error": output.is_error, "content": media.text(), "parts": tool_parts( media, true ) } } ) );
+	}
+	serde_json::to_string( event )
 }
 
 async fn session_image(
@@ -789,10 +810,18 @@ async fn session_image(
 		Ok( message ) => message,
 		Err( error ) => return Err( ApiError( error ) ),
 	};
-	if let hermes_core::Message::UserRich { attachments, .. } = message
-		&& let Some( InputAttachment::Image { mime_type, data } ) = attachments.get( slot )
+	let media;
+	let attachment = match &message {
+		hermes_core::Message::UserRich { attachments, .. } => attachments.get( slot ),
+		hermes_core::Message::Tool { content, .. } => {
+			media = hermes_core::ToolMedia::parse( content );
+			media.as_ref().and_then( |value| value.images().nth( slot ) )
+		},
+		_ => None,
+	};
+	if let Some( InputAttachment::Image { mime_type, data } ) = attachment
 		&& matches!( mime_type.as_str(), "image/png" | "image/jpeg" | "image/webp" | "image/gif" )
-		&& !data.is_empty() && data.len() <= 3 * 1024 * 1024 && image_tag( data ) == tag {
+		&& !data.is_empty() && data.len() <= 12 * 1024 * 1024 && !data.starts_with( "sha256:" ) && image_tag( data ) == tag {
 		return Ok( Json( json!( { "mime_type": mime_type, "data": data } ) ) );
 	}
 	Err( ApiError( AgentError::NotFound( "图片不可用或会话内容已变化".into() ) ) )
@@ -810,6 +839,14 @@ fn display_messages( messages: Vec< hermes_core::Message > ) -> Vec< serde_json:
 				InputAttachment::Document { mime_type, name, .. } => json!( { "type": "document", "mime_type": mime_type, "name": name } ),
 			} ).collect();
 			json!( { "role": "user_rich", "content": content, "attachments": attachments } )
+		},
+		hermes_core::Message::Tool { tool_call_id, name, content, is_error } => {
+			let mut item = json!( { "role": "tool", "name": name, "tool_call_id": tool_call_id, "is_error": is_error } );
+			if let Some( media ) = hermes_core::ToolMedia::parse( &content ) {
+				item["content"] = json!( media.text() );
+				item["parts"] = json!( tool_parts( media, false ) );
+			} else { item["content"] = json!( content ); }
+			item
 		},
 		other => json!( other ),
 	} ).collect()
@@ -881,7 +918,7 @@ impl Stream for EventStream {
 	fn poll_next( mut self: Pin< &mut Self >, context: &mut Context< '_ > ) -> Poll< Option< Self::Item > > {
 		match Pin::new( &mut self.incoming ).poll_next( context ) {
 			Poll::Ready( Some( event ) ) => {
-				let data = match serde_json::to_string( &event ) {
+				let data = match web_event( &event ) {
 					Ok( data ) => data,
 					Err( _ ) => {
 						self.cancel.cancel();

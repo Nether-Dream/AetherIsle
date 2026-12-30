@@ -116,8 +116,7 @@ impl SqliteStore {
 					let status = if( projection.repairs > 0 || !matches!( projection.messages.last(), Some( Message::Assistant { tool_calls, .. } ) if tool_calls.is_empty() ) ) { "interrupted" } else { "completed" };
 					if let Err( error ) = destination.execute( "INSERT INTO turns(id, session_id, status, started_at, finished_at) VALUES (?1, ?2, ?3, ?4, ?5)", params![ turn.to_string(), session.to_string(), status, started_at, updated_at ] ) { return Err( db::failure( error ) ); }
 					for message in &projection.messages {
-						let body = match serde_json::to_string( message ) { Ok( body ) => body, Err( error ) => return Err( AgentError::Storage( error.to_string() ) ) };
-						if let Err( error ) = destination.execute( "INSERT INTO messages(session_id, turn_id, body) VALUES (?1, ?2, ?3)", params![ session.to_string(), turn.to_string(), body ] ) { return Err( db::failure( error ) ); }
+						if let Err( error ) = crate::sessions::insert_message( &destination, session, turn, message ) { return Err( error ); }
 					}
 				}
 				let imported_at = match db::now() { Ok( value ) => value, Err( error ) => return Err( error ) };

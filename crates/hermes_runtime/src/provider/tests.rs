@@ -61,6 +61,59 @@ async fn fixture( protocol: ProviderProtocol, replies: Vec< Reply > ) -> ( OpenA
 	( OpenAiProvider { client, endpoint: format!( "http://{address}/v1/{suffix}" ), model: "fixture-model".into(), api_key: Some( "fixture-not-a-real-key".into() ), auth_problem: None, timeout: Duration::from_secs( 3 ), options, base_url: format!( "http://{address}/v1" ), cache_dir: std::env::temp_dir().join( format!( "hermes-catalog-{}", uuid::Uuid::new_v4() ) ), auth: auth::AuthRuntime::default(), bedrock_anthropic: false }, state, task )
 }
 
+// 同一回合并行返回两张图，兼容接口必须等两个 tool 都配对后再发图。
+#[ tokio::test ]
+async fn media_projection_preserves_parallel_results_and_hides_disabled_bytes() {
+	let ( mut provider, _, task ) = fixture( ProviderProtocol::ChatCompletions, vec![] ).await;
+	task.abort();
+	let calls = [ "first", "second" ].map( |id| ToolCall { id: id.into(), name: "read_image".into(), arguments: json!( {} ) } );
+	let mut history = vec![ Message::User { content: "看图".into() }, Message::Assistant { content: String::new(), tool_calls: calls.to_vec() } ];
+	for ( call, data ) in calls.into_iter().zip( [ "Zmlyc3Q=", "c2Vjb25k" ] ) {
+		let content = json!( { "content": [ { "type": "text", "text": "图前" }, { "type": "image", "mimeType": "image/png", "data": data }, { "type": "text", "text": "图后" } ] } ).to_string();
+		history.push( Message::Tool { tool_call_id: call.id, name: call.name, content, is_error: false } );
+	}
+	let original = history.clone();
+	let summary = hermes_core::summary_projection( &history );
+	assert!( summary[2].text().contains( "图前" ) && !summary[2].text().contains( "Zmlyc3Q=" ) );
+	for capability in [ None, Some( false ), Some( true ) ] {
+		provider.options.capabilities.image = capability;
+		provider.model = "gemini-3-fixture".into();
+		let Ok( chat ) = chat::request( &provider, &history, &[] ) else { panic!( "chat" ); };
+		let Ok( responses ) = responses::request( &provider, &history, &[] ) else { panic!( "responses" ); };
+		let Ok( bedrock ) = bedrock::request( &provider, &history, &[] ) else { panic!( "bedrock" ); };
+		let Ok( anthropic ) = anthropic::request( &provider, &history, &[] ) else { panic!( "anthropic" ); };
+		let Ok( gemini ) = gemini::request( &provider, &history, &[] ) else { panic!( "gemini" ); };
+		for body in [ &chat, &responses, &bedrock, &anthropic, &gemini ] {
+			let raw = body.to_string();
+			assert!( raw.contains( "图前" ) && raw.contains( "图后" ) );
+			for bytes in [ "Zmlyc3Q=", "c2Vjb25k" ] { assert_eq!( raw.matches( bytes ).count(), usize::from( capability == Some( true ) ) ); }
+		}
+		if capability == Some( true ) {
+			let messages = &chat["messages"];
+			assert_eq!( messages[2]["tool_call_id"], "first" );
+			assert_eq!( messages[3]["tool_call_id"], "second" );
+			assert_eq!( messages[4]["content"][1]["type"], "image_url" );
+			assert_eq!( messages[4]["content"][3]["image_url"]["url"], "data:image/png;base64,c2Vjb25k" );
+			let Some( results ) = responses["input"].as_array() else { panic!( "缺少请求项" ); };
+			let Some( first ) = results.iter().find( |part| part["type"] == "function_call_output" && part["call_id"] == "first" ) else { panic!( "未配对工具结果" ); };
+			assert_eq!( first["output"][1]["type"], "input_image" );
+			assert_eq!( bedrock["messages"][2]["content"][0]["toolResult"]["content"][1]["image"]["source"]["bytes"], "Zmlyc3Q=" );
+			assert_eq!( anthropic["messages"][2]["content"][1]["content"][1]["source"]["data"], "c2Vjb25k" );
+			assert_eq!( gemini["contents"][2]["parts"][1]["functionResponse"]["parts"][0]["inlineData"]["data"], "c2Vjb25k" );
+		}
+	}
+	assert_eq!( original, history );
+}
+
+#[ test ]
+fn media_projection_keeps_recent_images_without_modifying_originals() {
+	let messages = ( 0..10 ).map( |n| Message::UserRich { content: n.to_string(), attachments: vec![ InputAttachment::Image { mime_type: "image/png".into(), data: "YWJj".into() } ] } ).collect::< Vec< _ > >();
+	let visible = media::history( &messages, Some( true ) ).map( |( row, _ )| row.into_owned() ).collect::< Vec< _ > >();
+	assert!( matches!( &visible[1], Message::User { content } if content.starts_with( '1' ) ) );
+	assert_eq!( visible[2..], messages[2..] );
+	assert!( media::history( &messages, Some( false ) ).all( |( row, _ )| matches!( row.as_ref(), Message::User { .. } ) ) );
+}
+
 async fn complete( provider: &OpenAiProvider, messages: &[ Message ] ) -> ( Result< ModelResponse, AgentError >, String ) {
 	let ( tx, mut rx ) = mpsc::channel( 256 );
 	let cancel = CancellationToken::new();

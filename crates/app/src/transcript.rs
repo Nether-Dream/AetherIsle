@@ -34,7 +34,12 @@ pub fn render( archive: &Value, format: Format ) -> Result< Vec< u8 >, AgentErro
 	if redacted { let notice = "此副本已按已知规则隐藏密钥，并省略附件原文；自定义秘密和个人信息仍需自行检查。"; document.push_str( &if html { format!( "<p>{notice}</p>\n" ) } else { format!( "{notice}\n\n" ) } ); }
 	for message in &messages {
 		let role = match message { Message::User { .. } | Message::UserRich { .. } => "你", Message::Assistant { .. } | Message::AssistantRich { .. } => "Hermes", Message::Tool { name, .. } => name, Message::System { .. } => "系统资料" };
-		let mut text = message.text().to_string();
+		let mut text = match message {
+			Message::Tool { content, .. } => match hermes_core::ToolMedia::parse( content ) {
+				Some( media ) => media.text(), None => content.clone(),
+			},
+			_ => message.text().to_string(),
+		};
 		match message {
 			Message::UserRich { attachments, .. } => {
 				use hermes_core::InputAttachment;

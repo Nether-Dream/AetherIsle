@@ -45,6 +45,16 @@ impl SqliteStore {
 		} ).await
 	}
 
+	// 此视图只用于界面。列表不读附件文件，个别图片不可用也能继续浏览文字。
+	pub async fn message_previews( &self, session: SessionId ) -> Result< Vec< Message >, AgentError > {
+		self.run( move |connection| {
+			if let Err( error ) = require_session( connection, session ) { return Err( error ); }
+			let rows = match read_rows( connection, session, None, true ) { Ok( rows ) => rows, Err( error ) => return Err( error ) };
+			if let Err( error ) = pending_calls( &rows ) { return Err( error ); }
+			Ok( rows )
+		} ).await
+	}
+
 	// 预览按历史列表中的位置取单条消息，避免每张图片都反序列化整段历史。
 	pub async fn message_at( &self, session: SessionId, index: u32 ) -> Result< Message, AgentError > {
 		self.run( move |connection| {
@@ -56,7 +66,7 @@ impl SqliteStore {
 				Err( rusqlite::Error::QueryReturnedNoRows ) => return Err( AgentError::NotFound( "消息不存在".into() ) ),
 				Err( error ) => return Err( db::failure( error ) ),
 			};
-			match serde_json::from_str( &body ) {
+			match crate::objects::decode( connection, &body ) {
 				Ok( message ) => Ok( message ),
 				Err( error ) => Err( AgentError::Storage( format!( "消息格式无效：{error}" ) ) ),
 			}
@@ -65,6 +75,10 @@ impl SqliteStore {
 }
 
 pub(crate) fn read_messages( connection: &Connection, session: SessionId, turn: Option< TurnId > ) -> Result< Vec< Message >, AgentError > {
+	read_rows( connection, session, turn, false )
+}
+
+fn read_rows( connection: &Connection, session: SessionId, turn: Option< TurnId >, preview: bool ) -> Result< Vec< Message >, AgentError > {
 	let turn = match turn {
 		Some( turn ) => Some( turn.to_string() ),
 		None => None,
@@ -88,7 +102,14 @@ pub(crate) fn read_messages( connection: &Connection, session: SessionId, turn: 
 			Ok( body ) => body,
 			Err( error ) => return Err( db::failure( error ) ),
 		};
-		let message = match serde_json::from_str( &body ) {
+		if preview {
+			match serde_json::from_str( &body ) {
+				Ok( message ) => messages.push( message ),
+				Err( error ) => return Err( AgentError::Storage( format!( "无法显示消息：{error}" ) ) ),
+			}
+			continue;
+		}
+		let message = match crate::objects::decode( connection, &body ) {
 			Ok( message ) => message,
 			Err( error ) => return Err( AgentError::Storage( format!( "消息格式无效：{error}" ) ) ),
 		};
@@ -98,7 +119,7 @@ pub(crate) fn read_messages( connection: &Connection, session: SessionId, turn: 
 }
 
 pub(crate) fn insert_message( connection: &Connection, session: SessionId, turn: TurnId, message: &Message ) -> Result< (), AgentError > {
-	let body = match serde_json::to_string( message ) {
+	let body = match crate::objects::encode( connection, message ) {
 		Ok( body ) => body,
 		Err( error ) => return Err( AgentError::Storage( format!( "消息序列化失败：{error}" ) ) ),
 	};

@@ -9,7 +9,8 @@ use super::{ OpenAiProvider, ProviderProtocol, wire };
 
 pub fn request( provider: &OpenAiProvider, messages: &[ Message ], tools: &[ ToolSpec ] ) -> Result< Value, AgentError > {
 	let mut system = Vec::new(); let mut output = Vec::< Value >::new();
-	for message in messages {
+	for ( row, media ) in super::media::history( messages, provider.options.capabilities.image ) {
+		let message = row.as_ref();
 		let ( role, blocks ) = match message {
 			Message::System { content } => { system.push( json!( { "text": content } ) ); continue; },
 			Message::User { content } => ( "user", vec![ json!( { "text": content } ) ] ),
@@ -19,7 +20,7 @@ pub fn request( provider: &OpenAiProvider, messages: &[ Message ], tools: &[ Too
 				if let Message::AssistantRich { reasoning, .. } = message { for block in reasoning { match block { ReasoningBlock::Native { issuer, model, protocol, blocks: native } if protocol == "bedrock_converse" => { if let Err( error ) = wire::bound( issuer, model, provider ) { return Err( error ); } blocks.extend( native.clone() ); }, _ => return Err( wire::error( "其他协议的推理块不能转发到 Bedrock" ) ) } } }
 				if !content.is_empty() { blocks.push( json!( { "text": content } ) ); } for call in tool_calls { blocks.push( json!( { "toolUse": { "toolUseId": call.id, "name": call.name, "input": call.arguments } } ) ); } ( "assistant", blocks )
 			},
-			Message::Tool { tool_call_id, content, is_error, .. } => ( "user", vec![ json!( { "toolResult": { "toolUseId": tool_call_id, "content": [ { "text": content } ], "status": if *is_error { "error" } else { "success" } } } ) ] ),
+			Message::Tool { tool_call_id, content, is_error, .. } => ( "user", vec![ json!( { "toolResult": { "toolUseId": tool_call_id, "content": super::media::native( content, media, ProviderProtocol::BedrockConverse ), "status": if *is_error { "error" } else { "success" } } } ) ] ),
 		};
 		if let Some( previous ) = output.last_mut() && previous[ "role" ] == role && let Some( content ) = previous[ "content" ].as_array_mut() { content.extend( blocks ); } else { output.push( json!( { "role": role, "content": blocks } ) ); }
 	}

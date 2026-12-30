@@ -263,7 +263,7 @@ async function openModelPicker( info, onChange, initial = info.services?.[0] ) {
 	const filter = byId( "provider-filter" ), models = byId( "model-list" ), search = byId( "model-filter" );
 	const input = byId( "model-id" ), read = byId( "fetch-models" ), save = byId( "use-model" ), close = byId( "picker-close" );
 	const url = byId( "service-url" ), key = byId( "service-key" ), protocol = byId( "service-protocol" ), name = byId( "service-name" );
-	const label = byId( "model-label" ), max = byId( "max-output" );
+	const label = byId( "model-label" ), max = byId( "max-output" ), images = byId( "model-images" );
 	let readReasoning;
 	const local = { provider: "local", name: "", protocol: "chat_completions", aliases: [ "localhost", "ollama", "llama.cpp" ] };
 	const custom = { provider: "custom", name: "", protocol: "chat_completions" };
@@ -321,6 +321,7 @@ async function openModelPicker( info, onChange, initial = info.services?.[0] ) {
 		const model = sameSource && selected.models?.find( m => m.id === id );
 		label.value = model?.label || "";
 		max.value = model?.max_output_tokens || "";
+		images.value = model?.image === true ? "yes" : model?.image === false ? "no" : "";
 		const policy = model?.compression;
 		const mode = byId( "compression-mode" );
 		mode.value = policy ? ( policy.self_review ? "review" : "direct" ) : "";
@@ -449,7 +450,7 @@ async function openModelPicker( info, onChange, initial = info.services?.[0] ) {
 		try {
 			await applyModel( info, {
 				source: source(), model: input.value.trim(), catalog: [ ...checked ],
-				options: { label: label.value.trim(), ...readReasoning(), max_output_tokens: max.value ? Number( max.value ) : null,
+				options: { label: label.value.trim(), ...readReasoning(), image: images.value ? images.value === "yes" : null, max_output_tokens: max.value ? Number( max.value ) : null,
 					compression: byId( "compression-mode" ).value ? {
 						budget: Number( byId( "compression-budget" ).value ), trigger: Number( byId( "compression-trigger" ).value ),
 						keep: Number( byId( "compression-keep" ).value ), self_review: byId( "compression-mode" ).value === "review"

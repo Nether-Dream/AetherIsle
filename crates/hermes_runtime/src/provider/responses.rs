@@ -9,7 +9,8 @@ use super::{ OpenAiProvider, ProviderProtocol, wire };
 
 pub fn request( provider: &OpenAiProvider, messages: &[ Message ], tools: &[ ToolSpec ] ) -> Result< Value, AgentError > {
 	let mut input = Vec::new();
-	for message in messages {
+	for ( row, media ) in super::media::history( messages, provider.options.capabilities.image ) {
+		let message = row.as_ref();
 		match message {
 			Message::System { content } => input.push( json!( { "type": "message", "role": "system", "content": [ { "type": "input_text", "text": content } ] } ) ),
 			Message::User { content } => input.push( json!( { "type": "message", "role": "user", "content": [ { "type": "input_text", "text": content } ] } ) ),
@@ -38,7 +39,7 @@ pub fn request( provider: &OpenAiProvider, messages: &[ Message ], tools: &[ Too
 				if !content.is_empty() { input.push( json!( { "type": "message", "role": "assistant", "status": "completed", "content": [ { "type": "output_text", "text": content, "annotations": [] } ] } ) ); }
 				for call in message.tool_calls() { input.push( json!( { "type": "function_call", "call_id": call.id, "name": call.name, "arguments": call.arguments.to_string() } ) ); }
 			},
-			Message::Tool { tool_call_id, content, .. } => input.push( json!( { "type": "function_call_output", "call_id": tool_call_id, "output": content } ) ),
+			Message::Tool { tool_call_id, content, .. } => input.push( json!( { "type": "function_call_output", "call_id": tool_call_id, "output": super::media::native( content, media, ProviderProtocol::Responses ) } ) ),
 		}
 	}
 	let mut body = json!( { "model": provider.model, "input": input, "stream": true, "store": false, "include": [ "reasoning.encrypted_content" ], "max_output_tokens": provider.options.max_output_tokens } );

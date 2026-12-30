@@ -8,6 +8,8 @@ mod engine;
 mod compression;
 mod injection;
 mod lifecycle;
+mod tool_media;
+pub use tool_media::{ ToolMedia, ToolPart };
 
 use async_trait::async_trait;
 use serde::{ Deserialize, Serialize };

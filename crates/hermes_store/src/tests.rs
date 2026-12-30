@@ -41,7 +41,39 @@ fn call( id: &str ) -> ToolCall { ToolCall { id: id.into(), name: "read_file".in
 #[ path = "session_ops_tests.rs" ]
 mod session_ops;
 
-// ND-Astralan · 用临时库核对升级前后的真实数据，备份只读打开。
+// ND-Astralan · 用户附件和工具图片共用对象，恢复不依赖原档案。
+#[ tokio::test ]
+async fn media_objects_deduplicate_and_snapshots_travel_without_original_directory() {
+	let Ok( dir ) = TestDirectory::new() else { panic!( "临时目录" ); };
+	let Ok( copy ) = TestDirectory::new() else { panic!( "独立恢复目录" ); };
+	let Ok( store ) = SqliteStore::open( dir.database() ) else { panic!( "新建数据库" ); };
+	let tool = r#"{ "content": [ {"type":"text","text":"前 🐟 YWJj"},{"type":"image", "data" : "YWJj","mimeType":"image/png"}, {"type":"image","mime_type":"image/png","data":"YWJj"} ], "isError": false }"#;
+	let history = vec![
+		Message::UserRich { content: "查看".into(), attachments: vec![ hermes_core::InputAttachment::Image { mime_type: "image/png".into(), data: "YWJj".into() } ] },
+		Message::Assistant { content: String::new(), tool_calls: vec![ call( "one" ) ] },
+		Message::Tool { tool_call_id: "one".into(), name: "read_file".into(), content: tool.into(), is_error: false },
+	];
+	let Ok( session ) = store.import_session( ".", "原件", history.clone() ).await else { panic!( "导入" ); };
+	let folder = dir.path.join( "attachments/objects/ba" );
+	let object = folder.join( "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad" );
+	assert!( matches!( folder.read_dir().map( |entries| entries.count() ), Ok( 1 ) ) );
+	assert!( matches!( store.load_messages( session.id ).await, Ok( rows ) if rows == history ) );
+	let snapshot = copy.path.join( "state.snapshot" );
+	assert!( store.create_snapshot( &snapshot ).await.is_ok() );
+	assert!( SqliteStore::restore_snapshot( &snapshot, &copy.database() ).is_ok() );
+	let Ok( restored ) = SqliteStore::open( copy.database() ) else { panic!( "独立打开快照" ); };
+	assert!( !copy.path.join( "attachments" ).exists() );
+	assert!( matches!( restored.load_messages( session.id ).await, Ok( rows ) if rows == history ) );
+	// 同样长度的错误内容也必须被发现。测试只修改自己新建的临时对象。
+	assert!( std::fs::write( &object, b"xyz" ).is_ok() );
+	assert!( store.load_messages( session.id ).await.is_err() );
+	assert!( store.message_previews( session.id ).await.is_ok() );
+	assert!( store.import_session( ".", "拒绝覆盖", history ).await.is_err() );
+	let bad = copy.path.join( "bad.snapshot" );
+	assert!( store.create_snapshot( &bad ).await.is_err() && !bad.exists() );
+	assert!( matches!( std::fs::read( object ), Ok( data ) if data == b"xyz" ) );
+}
+
 fn schema_version( db: &Connection ) -> i32 {
 	match db.pragma_query_value( None, "user_version", |row| row.get( 0 ) ) {
 		Ok( version ) => version,

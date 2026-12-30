@@ -10,7 +10,7 @@ use hermes_core::AgentError;
 use rusqlite::{ Connection, TransactionBehavior };
 
 pub(crate) const APPLICATION_ID: i32 = 0x48525354;
-pub(crate) const SCHEMA_VERSION: i32 = 6;
+pub(crate) const SCHEMA_VERSION: i32 = 7;
 
 pub(crate) fn failure( error: rusqlite::Error ) -> AgentError { AgentError::Storage( error.to_string() ) }
 
@@ -90,7 +90,7 @@ pub(crate) fn open( path: &Path ) -> Result< ( Connection, File ), AgentError > 
 	};
 	match ( application_id, schema_version ) {
 		( APPLICATION_ID, SCHEMA_VERSION ) => (),
-		( APPLICATION_ID, 1..=5 ) => {
+		( APPLICATION_ID, 1..=6 ) => {
 			let mut backup = path.as_os_str().to_os_string();
 			backup.push( format!( ".pre-v{SCHEMA_VERSION}-{}.bak", uuid::Uuid::new_v4() ) );
 			let backup = PathBuf::from( backup );
@@ -100,7 +100,8 @@ pub(crate) fn open( path: &Path ) -> Result< ( Connection, File ), AgentError > 
 			if schema_version < 3 && let Err( error ) = extension_schema( &transaction ) { return Err( error ); }
 			if schema_version < 4 && let Err( error ) = round_three_schema( &transaction ) { return Err( error ); }
 			if schema_version < 5 && let Err( error ) = round_four_schema( &transaction ) { return Err( error ); }
-			if let Err( error ) = transaction.execute_batch( crate::session_model::SCHEMA ) { return Err( failure( error ) ); }
+			// v7 兼容旧的内联附件，打开档案时不批量改写历史。
+			if schema_version < 6 && let Err( error ) = transaction.execute_batch( crate::session_model::SCHEMA ) { return Err( failure( error ) ); }
 			if let Err( error ) = transaction.pragma_update( None, "user_version", SCHEMA_VERSION ) { return Err( failure( error ) ); }
 			if let Err( error ) = transaction.commit() { return Err( failure( error ) ); }
 		},

@@ -10,7 +10,8 @@ use super::{ CacheTtl, OpenAiProvider, ProviderProtocol, MAX_TOOL_ARGUMENT_BYTES
 pub fn request( provider: &OpenAiProvider, messages: &[ Message ], tools: &[ ToolSpec ] ) -> Result< Value, AgentError > {
 	let mut system = Vec::new();
 	let mut output: Vec< Value > = Vec::new();
-	for message in messages {
+	for ( row, media ) in super::media::history( messages, provider.options.capabilities.image ) {
+		let message = row.as_ref();
 		let ( role, mut parts ) = match message {
 			Message::System { content } => { if !content.is_empty() { system.push( json!( { "type": "text", "text": content } ) ); } continue; },
 			Message::User { content } => ( "user", vec![ json!( { "type": "text", "text": content } ) ] ),
@@ -36,7 +37,7 @@ pub fn request( provider: &OpenAiProvider, messages: &[ Message ], tools: &[ Too
 				for call in message.tool_calls() { parts.push( json!( { "type": "tool_use", "id": call.id, "name": call.name, "input": call.arguments } ) ); }
 				( "assistant", parts )
 			},
-			Message::Tool { tool_call_id, content, is_error, .. } => ( "user", vec![ json!( { "type": "tool_result", "tool_use_id": tool_call_id, "content": content, "is_error": is_error } ) ] ),
+			Message::Tool { tool_call_id, content, is_error, .. } => ( "user", vec![ json!( { "type": "tool_result", "tool_use_id": tool_call_id, "content": super::media::native( content, media, ProviderProtocol::Anthropic ), "is_error": is_error } ) ] ),
 		};
 		if let Some( last ) = output.last_mut() && last[ "role" ].as_str() == Some( role ) && let Some( content ) = last[ "content" ].as_array_mut() { content.append( &mut parts ); continue; }
 		output.push( json!( { "role": role, "content": parts } ) );

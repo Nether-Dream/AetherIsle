@@ -14,6 +14,9 @@ pub struct Model {
 	pub effort: Option< String >,
 	#[ serde( skip_serializing_if = "Option::is_none" ) ]
 	pub reasoning: Option< super::reasoning::Settings >,
+	// 未指定时沿用后端能力，工具图只在明确支持图片的模型上启用。
+	#[ serde( skip_serializing_if = "Option::is_none" ) ]
+	pub image: Option< bool >,
 	pub max_output_tokens: Option< u64 >,
 	pub compression: Option< Compression >,
 }
@@ -100,6 +103,7 @@ impl Service {
 			config.compression = Some( options );
 			config.compression_self_review = policy.self_review;
 		}
+		if let Some( enabled ) = model.image { config.provider.capabilities.image = Some( enabled ); }
 		if let Some( limit ) = model.max_output_tokens { config.provider.max_output_tokens = limit; }
 		match config.provider.validate() { Ok( () ) => Ok( config ), Err( error ) => Err( error ) }
 	}

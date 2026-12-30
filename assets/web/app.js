@@ -124,12 +124,13 @@ function message( role, text, attachments = [], index = null ) {
 
 // ND-Astralan · 只预览用户主动添加的本地位图。历史列表保留描述，接近可视区再取原图。
 let imageObserver;
-function renderAttachments( parent, attachments, index = null ) {
+function renderAttachments( parent, attachments, index = null, start = 0 ) {
 	const draft = parent === elements.attachmentSummary;
 	const strip = document.createElement( "div" );
 	strip.className = "attachment-strip";
 	parent.append( strip );
-	attachments.forEach( ( file, slot ) => {
+	attachments.forEach( ( file, offset ) => {
+		const slot = start + offset;
 		const tile = document.createElement( "div" );
 		tile.className = "attachment-tile";
 		strip.append( tile );
@@ -231,7 +232,7 @@ function toolStarted( call ) {
 	state.tools.set( key, { detail, status, content } );
 }
 
-function toolFinished( id, name, output, isError ) {
+function toolFinished( id, name, output, isError, parts, index = null ) {
 	let tool = state.tools.get( id );
 	if( !tool ) {
 		toolStarted( { id, name, arguments: {} } );
@@ -239,7 +240,19 @@ function toolFinished( id, name, output, isError ) {
 	}
 	tool.status.textContent = isError ? "执行失败" : "已完成";
 	tool.detail.classList.toggle( "error", isError );
-	tool.content.textContent += "\n\n结果\n" + output;
+	if( !parts?.length ) { tool.content.textContent += "\n\n结果\n" + output; return; }
+	// 工具正文按纯文本显示，图片沿用聊天附件的懒加载和放大预览。序号只计算图片。
+	let slot = 0;
+	for( const part of parts ) {
+		if( part.type === "image" ) {
+			renderAttachments( tool.detail, [ part ], index, slot++ );
+		} else if( part.type === "text" && part.text ) {
+			const text = document.createElement( "pre" );
+			text.textContent = part.text;
+			tool.detail.append( text );
+		}
+	}
+	if( slot ) { tool.status.textContent += " · " + slot + " 张图片"; }
 }
 
 function renderMessages( messages ) {
@@ -259,7 +272,7 @@ function renderMessages( messages ) {
 			if( item.content ) { message( "assistant", item.content ); }
 			for( const call of item.tool_calls || [] ) { toolStarted( call ); }
 		} else if( item.role === "tool" ) {
-			toolFinished( item.tool_call_id, item.name, item.content, item.is_error );
+			toolFinished( item.tool_call_id, item.name, item.content, item.is_error, item.parts, index );
 		}
 	}
 	for( const tool of state.tools.values() ) {
@@ -506,7 +519,7 @@ async function sendMessage( event, queued = null ) {
 					elements.messages.append( waiting );
 					break;
 				case "tool_finished":
-					toolFinished( item.call_id, item.name, item.output.content, item.output.is_error );
+					toolFinished( item.call_id, item.name, item.output.content, item.output.is_error, item.output.parts );
 					elements.status.textContent = "继续处理…";
 					waiting.textContent = "等待模型继续回复…";
 					elements.messages.append( waiting );

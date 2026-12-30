@@ -39,7 +39,7 @@ impl CompressionStore for SqliteStore {
 				loop {
 					let row = match rows.next() { Ok( Some( row ) ) => row, Ok( None ) => break, Err( error ) => return Err( db::failure( error ) ) };
 					let body: String = match row.get( 0 ) { Ok( body ) => body, Err( error ) => return Err( db::failure( error ) ) };
-					let message = match serde_json::from_str( &body ) { Ok( message ) => message, Err( error ) => return Err( AgentError::Storage( format!( "压缩来源消息格式无效：{error}" ) ) ) };
+					let message = match crate::objects::decode( &transaction, &body ) { Ok( message ) => message, Err( error ) => return Err( AgentError::Storage( format!( "压缩来源消息格式无效：{error}" ) ) ) };
 					messages.push( message );
 				}
 				messages

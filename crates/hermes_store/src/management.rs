@@ -81,8 +81,7 @@ impl SqliteStore {
 				let status = match messages.last() { Some( hermes_core::Message::Assistant { tool_calls, .. } | hermes_core::Message::AssistantRich { tool_calls, .. } ) if tool_calls.is_empty() => "completed", _ => "interrupted" };
 				if let Err( error ) = transaction.execute( "INSERT INTO turns(id,session_id,status,started_at,finished_at) VALUES (?1,?2,?3,?4,?4)", params![ turn.to_string(), child.id.to_string(), status, now ] ) { return Err( db::failure( error ) ); }
 				for message in &messages {
-					let body = match serde_json::to_string( message ) { Ok( body ) => body, Err( error ) => return Err( AgentError::Storage( error.to_string() ) ) };
-					if let Err( error ) = transaction.execute( "INSERT INTO messages(session_id,turn_id,body) VALUES (?1,?2,?3)", params![ child.id.to_string(), turn.to_string(), body ] ) { return Err( db::failure( error ) ); }
+					if let Err( error ) = crate::sessions::insert_message( &transaction, child.id, turn, message ) { return Err( error ); }
 				}
 			}
 			let count = match i64::try_from( count ) { Ok( count ) => count, Err( _ ) => return Err( AgentError::LimitExceeded( "分支消息数量溢出".into() ) ) };

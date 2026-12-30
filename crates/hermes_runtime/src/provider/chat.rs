@@ -2,6 +2,7 @@
 //! ::  Created User  ->  Studio :: Ep
 //! ::  Created Time  ->  2026-10-26 02:15:00 Mon
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use hermes_core::{ AgentError, Message, ModelResponse, ModelUsage, ReasoningBlock, ToolSpec };
 use serde_json::{ Value, json };
@@ -9,7 +10,12 @@ use super::{ OpenAiProvider, ProviderProtocol, MAX_TOOL_ARGUMENT_BYTES, wire };
 
 pub fn request( provider: &OpenAiProvider, messages: &[ Message ], tools: &[ ToolSpec ] ) -> Result< Value, AgentError > {
 	let mut output = Vec::new();
-	for message in messages {
+	let mut images = Vec::new();
+	for ( row, media ) in super::media::history( messages, provider.options.capabilities.image ) {
+		let message = row.as_ref();
+		if !images.is_empty() && !matches!( message, Message::Tool { .. } ) {
+			output.push( json!( { "role": "user", "content": std::mem::take( &mut images ) } ) );
+		}
 		let mut item = match message {
 			Message::System { content } => json!( { "role": "system", "content": content } ),
 			Message::User { content } => json!( { "role": "user", "content": content } ),
@@ -19,7 +25,13 @@ pub fn request( provider: &OpenAiProvider, messages: &[ Message ], tools: &[ Too
 				json!( { "role": "user", "content": parts } )
 			},
 			Message::Assistant { content, .. } | Message::AssistantRich { content, .. } => json!( { "role": "assistant", "content": content } ),
-			Message::Tool { tool_call_id, content, .. } => json!( { "role": "tool", "tool_call_id": tool_call_id, "content": content } ),
+			Message::Tool { tool_call_id, content, .. } => {
+				let text = match media {
+					Some( result ) => Cow::Owned( super::media::split( result, ProviderProtocol::ChatCompletions, tool_call_id, &mut images ) ),
+					None => Cow::Borrowed( content.as_str() ),
+				};
+				json!( { "role": "tool", "tool_call_id": tool_call_id, "content": text } )
+			},
 		};
 		if !message.tool_calls().is_empty() { item[ "tool_calls" ] = Value::Array( message.tool_calls().iter().map( |call| json!( { "id": call.id, "type": "function", "function": { "name": call.name, "arguments": call.arguments.to_string() } } ) ).collect() ); }
 		if let Message::AssistantRich { reasoning, .. } = message {
@@ -29,6 +41,7 @@ pub fn request( provider: &OpenAiProvider, messages: &[ Message ], tools: &[ Too
 		}
 		output.push( item );
 	}
+	if !images.is_empty() { output.push( json!( { "role": "user", "content": images } ) ); }
 	let mut body = json!( { "model": provider.model, "messages": output, "stream": true } );
 	let limit_field = if provider.options.chat_max_completion_tokens { "max_completion_tokens" } else { "max_tokens" };
 	body[ limit_field ] = json!( provider.options.max_output_tokens );

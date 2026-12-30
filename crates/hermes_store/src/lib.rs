@@ -7,6 +7,8 @@
 mod aiws;
 mod compression;
 mod db;
+mod objects;
+pub use objects::preview_tag;
 mod drafts;
 mod feedback;
 mod legacy;

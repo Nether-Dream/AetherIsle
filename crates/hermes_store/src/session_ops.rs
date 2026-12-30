@@ -152,8 +152,7 @@ impl SqliteStore {
 				let status = match messages.last() { Some( Message::Assistant { tool_calls, .. } | Message::AssistantRich { tool_calls, .. } ) if tool_calls.is_empty() => "completed", _ => "interrupted" };
 				if let Err( error ) = transaction.execute( "INSERT INTO turns(id,session_id,status,started_at,finished_at) VALUES (?1,?2,?3,?4,?4)", params![ turn.to_string(), session.id.to_string(), status, now ] ) { return Err( db::failure( error ) ); }
 				for message in messages {
-					let body = match serde_json::to_string( &message ) { Ok( body ) => body, Err( error ) => return Err( AgentError::Storage( error.to_string() ) ) };
-					if let Err( error ) = transaction.execute( "INSERT INTO messages(session_id,turn_id,body) VALUES (?1,?2,?3)", params![ session.id.to_string(), turn.to_string(), body ] ) { return Err( db::failure( error ) ); }
+					if let Err( error ) = crate::sessions::insert_message( &transaction, session.id, turn, &message ) { return Err( error ); }
 				}
 			}
 			if let Err( error ) = transaction.commit() { return Err( db::failure( error ) ); }

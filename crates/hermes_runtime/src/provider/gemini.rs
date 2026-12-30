@@ -10,7 +10,8 @@ fn ids( model: &str ) -> bool { let model = model.trim_start_matches( "models/" 
 
 pub fn request( provider: &OpenAiProvider, messages: &[ Message ], tools: &[ ToolSpec ] ) -> Result< Value, AgentError > {
 	let mut system = Vec::new(); let mut contents = Vec::< Value >::new(); let include_ids = ids( &provider.model );
-	for message in messages {
+	for ( row, media ) in super::media::history( messages, provider.options.capabilities.image ) {
+		let message = row.as_ref();
 		let ( role, parts ) = match message {
 			Message::System { content } => { system.push( json!( { "text": content } ) ); continue; },
 			Message::User { content } => ( "user", vec![ json!( { "text": content } ) ] ),
@@ -33,8 +34,14 @@ pub fn request( provider: &OpenAiProvider, messages: &[ Message ], tools: &[ Too
 				} }; ( "model", parts )
 			},
 			Message::Tool { tool_call_id, name, content, is_error } => {
-				let output: Value = match serde_json::from_str( content ) { Ok( value ) => value, Err( _ ) => json!( content ) };
+				let mut files = Vec::new();
+				let output: Value = match media {
+					Some( result ) if include_ids => json!( super::media::split( result, ProviderProtocol::Gemini, tool_call_id, &mut files ) ),
+					Some( result ) => json!( result.text() ),
+					None => match serde_json::from_str( content ) { Ok( value ) => value, Err( _ ) => json!( content ) },
+				};
 				let mut response = json!( { "name": name, "response": { "result": output, "is_error": is_error } } ); if include_ids { response[ "id" ] = json!( tool_call_id ); }
+				if !files.is_empty() { response["parts"] = Value::Array( files ); }
 				let part = json!( { "functionResponse": response } );
 				if let Some( last ) = contents.last_mut() && last[ "role" ] == "user" && last[ "parts" ][ 0 ].get( "functionResponse" ).is_some() && let Some( parts ) = last[ "parts" ].as_array_mut() { parts.push( part ); continue; }
 				( "user", vec![ part ] )

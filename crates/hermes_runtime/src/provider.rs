@@ -4,6 +4,7 @@
 
 mod options;
 mod wire;
+mod media;
 mod chat;
 mod anthropic;
 mod responses;

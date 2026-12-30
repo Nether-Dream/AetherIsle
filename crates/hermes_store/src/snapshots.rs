@@ -26,6 +26,8 @@ fn inspect( path: &Path ) -> Result< Value, AgentError > {
 	let application: i32 = match connection.pragma_query_value( None, "application_id", |row| row.get( 0 ) ) { Ok( value ) => value, Err( error ) => return Err( db::failure( error ) ) };
 	let schema: i32 = match connection.pragma_query_value( None, "user_version", |row| row.get( 0 ) ) { Ok( value ) => value, Err( error ) => return Err( db::failure( error ) ) };
 	if application != db::APPLICATION_ID || !( 1..=db::SCHEMA_VERSION ).contains( &schema ) { return Err( AgentError::InvalidInput( "不是支持版本的Hermes Rust状态快照".into() ) ); }
+	let external: bool = match connection.query_row( "SELECT EXISTS(SELECT 1 FROM messages WHERE json_type(body,'$._objects_v1') IS NOT NULL)", [], |row| row.get( 0 ) ) { Ok( found ) => found, Err( error ) => return Err( db::failure( error ) ) };
+	if external { return Err( AgentError::InvalidInput( "此数据库仍引用档案附件，请先在原档案创建完整快照".into() ) ); }
 	let check: String = match connection.query_row( "PRAGMA quick_check", [], |row| row.get( 0 ) ) { Ok( value ) => value, Err( error ) => return Err( db::failure( error ) ) }; if check != "ok" { return Err( AgentError::Storage( "状态快照完整性检查失败".into() ) ); }
 	let broken: i64 = match connection.query_row( "SELECT COUNT(*) FROM pragma_foreign_key_check", [], |row| row.get( 0 ) ) { Ok( value ) => value, Err( error ) => return Err( db::failure( error ) ) }; if broken != 0 { return Err( AgentError::Storage( "状态快照包含断裂的记录关系".into() ) ); }
 	// ND-Astralan：从已检查的快照读取计数，恢复时不打开或修改正在使用的数据库。
@@ -39,13 +41,34 @@ fn inspect( path: &Path ) -> Result< Value, AgentError > {
 	drop( connection );
 	let mut file = match File::open( path ) { Ok( value ) => value, Err( error ) => return Err( failure( error ) ) }; let mut hash = Sha256::new(); let mut bytes = 0_u64; let mut buffer = [ 0_u8; 64 * 1024 ];
 	loop { let count = match file.read( &mut buffer ) { Ok( 0 ) => break, Ok( value ) => value, Err( error ) => return Err( failure( error ) ) }; bytes += count as u64; if bytes > LIMIT { return Err( AgentError::LimitExceeded( "状态快照超过1GiB".into() ) ); } hash.update( &buffer[ ..count ] ); }
-	Ok( json!( { "format": "hermes-rust-state-snapshot-v1", "schema": schema, "counts": counts, "bytes": bytes, "sha256": format!( "{:x}", hash.finalize() ), "scope": "SQLite中的会话、事实、反馈、资源账目与队列；不含配置、凭据文件、工作区或文件型记忆候选" } ) )
+	Ok( json!( { "format": "hermes-rust-state-snapshot-v1", "schema": schema, "counts": counts, "bytes": bytes, "sha256": format!( "{:x}", hash.finalize() ), "scope": "SQLite中的会话（含附件）、事实、反馈、资源账目与队列；不含配置、凭据文件、工作区或文件型记忆候选" } ) )
 }
 fn temporary( output: &Path ) -> Result< PathBuf, AgentError > {
 	if output.exists() { return Err( AgentError::InvalidInput( "目标文件已存在，不覆盖".into() ) ); }
 	let absolute = match std::path::absolute( output ) { Ok( value ) => value, Err( error ) => return Err( failure( error ) ) }; let parent = match absolute.parent() { Some( value ) => value, None => return Err( AgentError::InvalidInput( "目标目录无效".into() ) ) };
 	match std::fs::canonicalize( parent ) { Ok( parent ) if parent.is_dir() => Ok( parent.join( format!( ".state-{}.tmp", uuid::Uuid::new_v4() ) ) ), Ok( _ ) => Err( AgentError::InvalidInput( "目标目录无效".into() ) ), Err( error ) => Err( failure( error ) ) }
 }
+// 快照必须离开原档案也能恢复。只在临时副本中逐条还原附件，避免整库同时进入内存。
+fn embed_objects( original: &Connection, path: &Path, page_size: u32 ) -> Result< (), AgentError > {
+	let mut copy = match Connection::open( path ) { Ok( db ) => db, Err( error ) => return Err( db::failure( error ) ) };
+	let limit = LIMIT / u64::from( page_size.max( 1 ) );
+	if let Err( error ) = copy.execute_batch( &format!( "PRAGMA journal_mode=DELETE; PRAGMA max_page_count={limit};" ) ) { return Err( db::failure( error ) ); }
+	let tx = match copy.transaction() { Ok( tx ) => tx, Err( error ) => return Err( db::failure( error ) ) };
+	let mut last = 0_i64;
+	let sql = "SELECT sequence,body FROM messages WHERE sequence > ?1 AND json_type(body,'$._objects_v1') IS NOT NULL ORDER BY sequence LIMIT 1";
+	loop {
+		let body = match tx.query_row( sql, [ last ], |row| Ok( ( row.get::< _, i64 >( 0 ), row.get::< _, String >( 1 ) ) ) ) {
+			Ok( ( Ok( seq ), Ok( body ) ) ) => { last = seq; body },
+			Err( rusqlite::Error::QueryReturnedNoRows ) => break,
+			_ => return Err( AgentError::Storage( "无法读取快照中的附件引用".into() ) ),
+		};
+		let message = match crate::objects::decode( original, &body ) { Ok( message ) => message, Err( error ) => return Err( error ) };
+		let inline = match serde_json::to_string( &message ) { Ok( raw ) => raw, Err( error ) => return Err( AgentError::Storage( error.to_string() ) ) };
+		if let Err( error ) = tx.execute( "UPDATE messages SET body=?1 WHERE sequence=?2", rusqlite::params![ inline, last ] ) { return Err( db::failure( error ) ); }
+	}
+	tx.commit().map_err( db::failure )
+}
+
 fn publish( staged: &Path, output: &Path ) -> Result< Value, AgentError > {
 	let mut result = match inspect( staged ) { Ok( value ) => value, Err( error ) => return Err( error ) };
 	let file = match OpenOptions::new().write( true ).open( staged ) { Ok( value ) => value, Err( error ) => return Err( failure( error ) ) }; if let Err( error ) = file.sync_all() { return Err( failure( error ) ); } drop( file );
@@ -59,7 +82,7 @@ impl SqliteStore {
 			if u64::from( pages ).saturating_mul( u64::from( page_size ) ) > LIMIT { return Err( AgentError::LimitExceeded( "状态库超过1GiB，未开始快照".into() ) ); }
 			let temporary = match temporary( &output ) { Ok( value ) => value, Err( error ) => return Err( error ) };
 			let reserved = match OpenOptions::new().create_new( true ).write( true ).open( &temporary ) { Ok( value ) => value, Err( error ) => return Err( failure( error ) ) }; drop( reserved );
-			let result = match connection.execute( "VACUUM INTO ?1", [ temporary.to_string_lossy().as_ref() ] ) { Ok( _ ) => publish( &temporary, &output ), Err( error ) => Err( db::failure( error ) ) };
+			let result = match connection.execute( "VACUUM INTO ?1", [ temporary.to_string_lossy().as_ref() ] ) { Ok( _ ) => embed_objects( connection, &temporary, page_size ).and_then( |()| publish( &temporary, &output ) ), Err( error ) => Err( db::failure( error ) ) };
 			let _ = std::fs::remove_file( &temporary ); result
 		} ).await
 	}

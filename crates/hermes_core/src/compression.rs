@@ -147,6 +147,10 @@ pub fn summary_projection( messages: &[ Message ] ) -> Vec< Message > {
 			} ).collect();
 			Message::User { content: format!( "{content}\n[历史附件描述：{}；原始附件仍在会话中，此摘要输入不含二进制内容，不能据此推断附件内容。]", labels.join( "、" ) ) }
 		},
+		Message::Tool { tool_call_id, name, content, is_error } => match crate::ToolMedia::parse( content ) {
+			Some( media ) => Message::Tool { tool_call_id: tool_call_id.clone(), name: name.clone(), content: media.text(), is_error: *is_error },
+			None => message.clone(),
+		},
 		Message::AssistantRich { content, tool_calls, .. } => Message::Assistant { content: content.clone(), tool_calls: tool_calls.clone() },
 		other => other.clone(),
 	} ).collect()
