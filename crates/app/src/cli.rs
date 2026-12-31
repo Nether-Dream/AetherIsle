@@ -483,8 +483,8 @@ async fn minimal_chat( cli: Cli ) -> Result< u8, AgentError > {
 		let profile = match result { Ok( value ) => value, Err( error ) => return Err( error ) };
 		let info = json!( { "name": profile.name, "agent_id": profile.agent_id, "directory": profile.home } );
 		return match action {
-			crate::profiles::ProfileAction::List => match hermes_runtime::PortableProfile::list( &home ) {
-				Ok( entries ) => print_report( &json!( { "current": profile.name, "profiles": entries.into_iter().map( |( name, id )| json!( { "name": name, "agent_id": id, "directory": home.join( "profiles" ).join( &name ) } ) ).collect::< Vec< _ > >() } ) ),
+			crate::profiles::ProfileAction::List => match hermes_runtime::PortableProfile::directories( &home ) {
+				Ok( entries ) => print_report( &json!( { "current": profile.name, "profiles": entries.into_iter().map( |( name, id, directory )| json!( { "name": name, "agent_id": id, "directory": directory } ) ).collect::< Vec< _ > >() } ) ),
 				Err( error ) => Err( error ),
 			},
 			crate::profiles::ProfileAction::Use { .. } => match profile.activate() { Ok( () ) => print_report( &info ), Err( error ) => Err( error ) },

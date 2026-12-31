@@ -40,6 +40,7 @@ const SIDEBAR_CSS: &str = include_str!( concat!( env!( "OUT_DIR" ), "/sidebar.cs
 const ATTACHMENTS_JS: &str = include_str!( concat!( env!( "OUT_DIR" ), "/attachments.js" ) );
 const DRAFTS_JS: &str = include_str!( concat!( env!( "OUT_DIR" ), "/drafts.js" ) );
 const MODEL_PICKER: &str = include_str!( concat!( env!( "OUT_DIR" ), "/model-picker.js" ) );
+const PROFILE_IMPORT_JS: &str = include_str!( concat!( env!( "OUT_DIR" ), "/profile-import.js" ) );
 const MANAGEMENT_JS: &str = include_str!( concat!( env!( "OUT_DIR" ), "/management.js" ) );
 const PERSONAL_UI: &str = include_str!( concat!( env!( "OUT_DIR" ), "/personal-ui.js" ) );
 const WORKBENCH_JS: &str = include_str!( concat!( env!( "OUT_DIR" ), "/workbench.js" ) );
@@ -224,6 +225,7 @@ pub async fn serve( engine: Arc< Engine >, store: Arc< SqliteStore >, mode: Mode
 
 fn chat_routes( state: Arc< ChatState > ) -> Router {
 	let mut app = Router::new()
+		.route( "/profile-import.js", get( || async { ( [ ( header::CONTENT_TYPE, "text/javascript; charset=utf-8" ) ], PROFILE_IMPORT_JS ) } ) )
 		.route( "/management.js", get( || async { ( [ ( header::CONTENT_TYPE, "text/javascript; charset=utf-8" ) ], MANAGEMENT_JS ) } ) )
 		.route( "/personal-ui.js", get( || async { ( [ ( header::CONTENT_TYPE, "text/javascript; charset=utf-8" ) ], PERSONAL_UI ) } ) )
 		.route( "/icons.css", get( icons::get_icons ) )
@@ -241,6 +243,7 @@ fn chat_routes( state: Arc< ChatState > ) -> Router {
 		.route( "/markdown-it.js", get( || async { ( [ ( header::CONTENT_TYPE, "text/javascript; charset=utf-8" ) ], MARKDOWN_IT ) } ) )
 		.route( "/markdown-it.LICENSE", get( || async { ( [ ( header::CONTENT_TYPE, "text/plain; charset=utf-8" ) ], MARKDOWN_IT_LICENSE ) } ) )
 		.route( "/api/status", get( status ) )
+		.route( "/api/health", get( health ) )
 		// 两个入口共享会话能力。需要完整外部服务的接口仍在 routes 中注册。
 		.route( "/api/sessions/import", post( import_session ).layer( DefaultBodyLimit::max( 65 * 1024 * 1024 ) ) )
 		.route( "/api/sessions/search", post( search_sessions ) )
@@ -357,10 +360,19 @@ async fn protect_requests( State( policy ): State< RequestPolicy >, request: Req
 	response
 }
 
+// 只检测本地进程是否能响应，不触发模型请求，也不返回档案配置。
+async fn health( State( state ): State< Arc< ChatState > > ) -> Json< serde_json::Value > {
+	Json( json!( { "running": !state.shutdown.is_cancelled() } ) )
+}
+
 async fn status( State( state ): State< Arc< ChatState > > ) -> Json< serde_json::Value > {
+	let mut profile = state.profile_name.clone();
 	let ( selected, personal, model ) = match &state.personal {
 		Some( settings ) => {
 			let settings = settings.lock().await;
+			if settings.agent_id.is_some() && let Ok( current ) = hermes_runtime::PortableProfile::display_name( &settings.profile, &profile ) {
+				profile = current;
+			}
 			let model = if settings.problem.is_some() { String::new() } else { settings.model.clone() };
 			( settings.session, personal_models::info( &settings, state.desktop ), model )
 		},
@@ -370,7 +382,7 @@ async fn status( State( state ): State< Arc< ChatState > > ) -> Json< serde_json
 			( None, serde_json::Value::Null, model )
 		},
 	};
-	Json( json!( { "profile": state.profile_name, "selected": selected, "personal": personal, "model": model, "workspace": state.workspace, "active_sessions": state.active.lock().await.keys().collect::< Vec< _ > >(), "shutting_down": state.shutdown.is_cancelled() } ) )
+	Json( json!( { "profile": profile, "selected": selected, "personal": personal, "model": model, "workspace": state.workspace, "active_sessions": state.active.lock().await.keys().collect::< Vec< _ > >(), "shutting_down": state.shutdown.is_cancelled() } ) )
 }
 
 async fn save_preferences( State( state ): State< Arc< ChatState > >, headers: HeaderMap, Json( mut next ): Json< crate::personal::Preferences > ) -> Result< Response, ApiError > {

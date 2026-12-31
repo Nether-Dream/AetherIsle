@@ -1,4 +1,6 @@
-//! AetherIsle · ND-Astralan · 2026-12-30
+//! ::  Project Path  ->  AetherIsle :: crates/hermes_store/src/objects.rs
+//! ::  Created User  ->  ND-Astralan
+//! ::  Created Time  ->  2026-12-30
 //! 只有档案内的消息使用对象引用。跨档案导出、快照和模型接口始终拿到完整消息。
 use std::{ fs::{ self, File, OpenOptions }, io::{ Read, Write }, path::{ Path, PathBuf } };
 use base64::{ Engine, engine::general_purpose::STANDARD };
@@ -38,10 +40,14 @@ fn ordinary( meta: &fs::Metadata ) -> bool {
 }
 
 fn object_path( db: &Connection, digest: &str, create: bool ) -> Result< PathBuf, AgentError > {
+	let Some( parent ) = db.path().and_then( |name| Path::new( name ).parent() ) else { return Err( invalid( "未找到档案目录" ) ); };
+	object_at( parent, digest, create )
+}
+
+fn object_at( parent: &Path, digest: &str, create: bool ) -> Result< PathBuf, AgentError > {
 	if digest.len() != 64 || !digest.bytes().all( |b| b.is_ascii_digit() || ( b'a'..=b'f' ).contains( &b ) ) {
 		return Err( invalid( "无效的附件摘要" ) );
 	}
-	let Some( parent ) = db.path().and_then( |name| Path::new( name ).parent() ) else { return Err( invalid( "未找到档案目录" ) ); };
 	let mut path = parent.to_owned();
 	for part in [ "attachments", "objects", &digest[..2] ] {
 		path.push( part );
@@ -166,9 +172,16 @@ pub(crate) fn encode( db: &Connection, original: &Message ) -> Result< String, A
 }
 
 pub(crate) fn decode( db: &Connection, body: &str ) -> Result< Message, AgentError > {
+	decode_from( db, body, None )
+}
+
+// 普通读取和迁移共用同一次解析及位置检查。仅迁移时从原档案复制字节，再从副本读回校验。
+pub(crate) fn decode_from( db: &Connection, body: &str, source: Option< &Path > ) -> Result< Message, AgentError > {
 	if !body.contains( "\"_objects_v1\"" ) { return serde_json::from_str( body ).map_err( invalid ); }
 	let Record { _objects_v1: refs, mut message } = match serde_json::from_str( body ) {
-		Ok( record ) => record, Err( error ) => return Err( invalid( error ) ),
+		Ok( record ) => record,
+		// 老消息的正文或工具名也可能恰好为 _objects_v1，仍按普通消息校验。
+		Err( _ ) => return serde_json::from_str( body ).map_err( invalid ),
 	};
 	if refs.is_empty() || refs.len() > MAX_OBJECTS || refs.windows( 2 ).any( |w| w[0].position >= w[1].position ) {
 		return Err( invalid( "附件位置不正确" ) );
@@ -178,6 +191,12 @@ pub(crate) fn decode( db: &Connection, body: &str ) -> Result< Message, AgentErr
 	for object in refs.iter().rev() {
 		if object.bytes == 0 || object.bytes > budget { return Err( invalid( "附件大小超限" ) ); }
 		budget -= object.bytes;
+		if let Some( from ) = source {
+			// object_at 只接受十六进制摘要，消息不可以指定本机文件路径。
+			let path = match object_at( from, &object.sha256, false ) { Ok( path ) => path, Err( error ) => return Err( error ) };
+			let bytes = match verified( &path, object ) { Ok( bytes ) => bytes, Err( error ) => return Err( error ) };
+			if let Err( error ) = save( db, object, &bytes ) { return Err( error ); }
+		}
 		let path = match object_path( db, &object.sha256, false ) { Ok( path ) => path, Err( error ) => return Err( error ) };
 		let data = match verified( &path, object ) { Ok( bytes ) => STANDARD.encode( bytes ), Err( error ) => return Err( error ) };
 		let marker = format!( "sha256:{}", object.sha256 );

@@ -41,7 +41,9 @@ impl Portal {
 	pub(super) async fn new( state: Arc< ChatState > ) -> Arc< Self > { Arc::new( Self( RwLock::new( Instance::new( state ).await ) ) ) }
 
 	pub(super) fn routes( self: &Arc< Self > ) -> Router {
-		Router::new().route( "/api/personal/profiles", get( list ).post( change ) ).fallback( dispatch ).with_state( self.clone() )
+		Router::new().route( "/api/personal/profiles", get( list ).post( change ) )
+			.route( "/api/personal/profiles/import", get( previous ).post( import_profile ) )
+			.fallback( dispatch ).with_state( self.clone() )
 	}
 
 	pub(super) async fn shutdown( &self ) -> Result< (), AgentError > { self.0.read().await.chat.engine.shutdown().await }
@@ -70,12 +72,63 @@ async fn list( State( host ): State< Arc< Portal > >, headers: HeaderMap ) -> Re
 
 #[ derive( Deserialize ) ]
 #[ serde( deny_unknown_fields ) ]
-struct Change { action: String, name: String, id: Option< Uuid > }
+struct Change {
+	action: String,
+	name: String,
+	id: Option< Uuid >,
+	new_name: Option< String >,
+	#[ serde( default ) ]
+	confirmed: bool,
+}
+
+#[ derive( Deserialize ) ]
+#[ serde( tag = "action", rename_all = "snake_case", deny_unknown_fields ) ]
+enum ProfileImport {
+	Preview { source: std::path::PathBuf },
+	Copy { source: std::path::PathBuf, id: Uuid, name: String, new_name: String, confirmed: bool },
+}
+
+// 从本地独立目录导入，不复用会话 JSON 上传接口。响应中不返回配置、密钥或聊天原文。
+async fn previous( State( host ): State< Arc< Portal > >, headers: HeaderMap ) -> Result< Json< serde_json::Value >, ApiError > {
+	let current = host.0.read().await;
+	if let Err( error ) = current.check( &headers ) { return Err( error ); }
+	if current.id.is_none() { return Err( ApiError( AgentError::InvalidInput( "当前没有可管理的档案".into() ) ) ); }
+	let root = current.root.clone();
+	match tokio::task::spawn_blocking( move || PortableProfile::previous_installs( &root ) ).await {
+		Ok( locations ) => Ok( Json( json!( { "locations": locations } ) ) ),
+		Err( _ ) => Err( ApiError( AgentError::Io( "无法查找相邻的版本目录".into() ) ) ),
+	}
+}
+
+async fn import_profile( State( host ): State< Arc< Portal > >, headers: HeaderMap, Json( action ): Json< ProfileImport > ) -> Result< Json< serde_json::Value >, ApiError > {
+	let current = host.0.read().await;
+	if let Err( error ) = current.check( &headers ) { return Err( error ); }
+	if current.id.is_none() { return Err( ApiError( AgentError::InvalidInput( "当前没有可管理的档案".into() ) ) ); }
+	let root = current.root.clone();
+	let job = tokio::task::spawn_blocking( move || match action {
+		ProfileImport::Preview { source } => PortableProfile::preview_import( &root, &source ),
+		ProfileImport::Copy { source, id, name, new_name, confirmed: true } => {
+			PortableProfile::import_profile( &root, &source, id, &name, &new_name, Personal::validate_import )
+		},
+		_ => Err( AgentError::InvalidInput( "请确认来源档案与导入名称".into() ) ),
+	} );
+	match job.await {
+		Ok( result ) => result.map( Json ).map_err( ApiError ),
+		Err( _ ) => Err( ApiError( AgentError::Io( "旧档案导入未完成，请检查档案列表".into() ) ) ),
+	}
+}
 
 async fn change( State( host ): State< Arc< Portal > >, headers: HeaderMap, Json( request ): Json< Change > ) -> Result< Json< serde_json::Value >, ApiError > {
 	let mut current = host.0.write().await;
 	if let Err( error ) = current.check( &headers ) { return Err( error ); }
 	if current.id.is_none() { return Err( ApiError( AgentError::InvalidInput( "请使用 --portable 启动后管理档案".into() ) ) ); }
+	if request.action == "rename" {
+		let ( Some( id ), Some( new ), true ) = ( request.id, request.new_name.as_deref(), request.confirmed ) else {
+			return Err( ApiError( AgentError::InvalidInput( "请确认要更改的档案和新名称".into() ) ) );
+		};
+		if let Err( error ) = PortableProfile::rename_display( &current.root, id, &request.name, new ) { return Err( ApiError( error ) ); }
+		return Ok( Json( json!( { "renamed": id, "name": new } ) ) );
+	}
 	if request.action == "create" {
 		return match PortableProfile::create( &current.root, &request.name ) {
 			Ok( profile ) => Ok( Json( json!( { "created": profile.agent_id } ) ) ),

@@ -18,6 +18,7 @@ Created Time  ->  2026-10-25 21:50:00 Sun
 	<script src="/markdown.js" defer></script>
 	<script src="/model-picker.js" defer></script>
 	<script src="/personal-ui.js" defer></script>
+	<script src="/profile-import.js" defer></script>
 	<script src="/management.js" defer></script>
 	<script src="/attachments.js" defer></script>
 	<script src="/drafts.js" defer></script>
@@ -64,7 +65,6 @@ Created Time  ->  2026-10-25 21:50:00 Sun
 					<div class="welcome-emblem" aria-hidden="true" data-icon="star"></div>
 					<p class="eyebrow">YOUR LOCAL WORKSPACE</p>
 					<h1>今天，想从哪里开始？</h1>
-					<p class="welcome-description">从一个问题，到一项完成的工作。<br>在这里一起阅读、整理和构建。</p>
 					<div class="suggestions"><button type="button" data-prompt="请先查看当前工作区的文件，简要解释项目结构。"><span aria-hidden="true" data-icon="notes"></span><strong>读懂这个项目</strong><small>查看文件与项目结构</small></button><button type="button" data-prompt="请查看当前工作区，提出需要我确认的改进建议，先不要修改文件。"><span aria-hidden="true" data-icon="idea"></span><strong>梳理改进方向</strong><small>先观察，再一起决定</small></button><button type="button" data-prompt="帮我把接下来要做的任务拆解成清晰、可以验证的步骤。"><span aria-hidden="true" data-icon="plan"></span><strong>理清下一步</strong><small>让任务更容易开始</small></button></div>
 				</section>
 				<section class="messages" id="messages" aria-label="会话消息" aria-live="polite"></section>
@@ -112,6 +112,40 @@ Created Time  ->  2026-10-25 21:50:00 Sun
 		<p role="status" id="quick-profile-note" hidden></p>
 		<button type="button" id="quick-profile-manage">管理档案</button>
 	</dialog>
+	<dialog id="profile-import" aria-labelledby="profile-import-title">
+		<form id="profile-import-form">
+			<div class="dialog-heading"><h2 id="profile-import-title">导入旧档案</h2></div>
+			<label hidden>同目录的版本<select id="import-nearby"></select></label>
+			<label for="import-path">旧版程序或档案目录</label>
+			<div class="import-path-row">
+				<input id="import-path" placeholder="粘贴目录路径" autocomplete="off" required>
+				<button class="secondary-button" type="button" id="import-preview">读取档案</button>
+			</div>
+			<div id="import-details" hidden>
+				<label>来源档案<select id="import-source-profile"></select></label>
+				<p id="import-summary"></p>
+				<label>导入后的名称<input id="import-new-name" maxlength="64" autocomplete="off"></label>
+				<small>复制会话、附件和档案设置，包括 MCP 配置。保留原目录，不切换当前档案。</small>
+			</div>
+			<p id="profile-import-error" role="alert"></p>
+			<div class="dialog-actions">
+				<button class="secondary-button" type="button" id="import-cancel">取消</button>
+				<button class="primary-button" type="submit" id="import-submit" disabled>导入档案</button>
+			</div>
+		</form>
+	</dialog>
+	<dialog id="profile-rename" aria-labelledby="profile-rename-title">
+		<form id="profile-rename-form">
+			<div class="dialog-heading"><h2 id="profile-rename-title">重命名档案</h2></div>
+			<label>新名称<input id="profile-new-name" maxlength="64" required autocomplete="off"></label>
+			<p id="profile-rename-review" hidden></p>
+			<p id="profile-rename-note" role="alert"></p>
+			<div class="dialog-actions">
+				<button type="button" class="secondary-button" id="profile-rename-back">取消</button>
+				<button type="submit" class="primary-button" id="profile-rename-next">继续</button>
+			</div>
+		</form>
+	</dialog>
 	<dialog id="quick-models" aria-label="切换模型">
 		<div class="dialog-heading"><h2>切换模型</h2><button type="button" class="close-dialog" aria-label="关闭快捷切换" data-icon="close"></button></div>
 		<input id="quick-search" type="search" aria-label="搜索已添加的模型" placeholder="搜索模型或服务商" autocomplete="off">
@@ -142,7 +176,7 @@ Created Time  ->  2026-10-25 21:50:00 Sun
 				<button data-icon="mcp" type="button" data-page="mcp" id="nav-mcp">MCP 服务器</button>
 				<div id="extension-pages"></div>
 			</nav>
-			<footer><span class="connection-dot connected"></span>本机服务</footer>
+			<footer id="service-alert" hidden><button type="button" id="service-check" title="重新检查本机对话服务"><span class="connection-dot" aria-hidden="true"></span><span id="service-label" role="status"></span></button></footer>
 		</aside>
 		<main class="settings-main">
 			<div id="management-note" role="status" hidden></div>
@@ -152,7 +186,6 @@ Created Time  ->  2026-10-25 21:50:00 Sun
 					<h3>聊天界面</h3>
 					<label class="preference-option"><input id="sky" type="checkbox"> 显示星空背景</label>
 					<label class="preference-option"><input id="ctrl-enter" type="checkbox"> Ctrl + Enter 发送，Enter 换行</label>
-					<p class="hint">未发送的文字和附件会自动保存在当前档案的本机数据库中。清空输入框并移除附件即可清空这份草稿。</p>
 					<div class="prompt-heading">
 						<label for="core-prompt">核心提示</label>
 						<button type="button" id="reset-core-prompt">恢复默认</button>
@@ -255,14 +288,12 @@ Created Time  ->  2026-10-25 21:50:00 Sun
 				<div class="picker-footer"><span role="status" id="picker-status"></span><button class="primary-button" type="button" id="use-model" disabled>保存为档案默认</button></div>
 			</section>
 			<section id="profiles" class="settings-panel" hidden>
-				<h2>档案管理</h2>
-				<p>每个档案独立保存会话、称呼、模型配置和 MCP 服务器。切换后，这个服务的其他窗口需要刷新。</p>
+				<div class="dialog-heading"><h2>档案管理</h2><button id="open-profile-import" type="button" data-icon="import" class="secondary-button">导入旧档案</button></div>
 				<form id="profile-create">
 					<label for="profile-name">新档案名称</label><input id="profile-name" maxlength="64" required placeholder="输入档案名称" autocomplete="off">
 					<button type="submit" class="primary-button">新建档案</button>
 				</form>
 				<div id="profile-list"></div>
-				<small>需更改目录名时，退出应用后使用终端命令 <code>AetherIsle.exe profile rename 原名 新名</code>。修改聊天称呼请前往通用设置。</small>
 			</section>
 			<section id="plugins" class="settings-panel" hidden>
 				<h2>插件管理</h2>

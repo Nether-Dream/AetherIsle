@@ -8,7 +8,7 @@ Created Time  ->  2026-12-20
 // 管理页只切换可见区域。只有更换档案才重新加载整个应用，避免复用另一份档案的内存状态。
 const management = ( () => {
 	const el = id => document.getElementById( id );
-	let info, page = "", pending = false, generation = 0, scroll = 0, profileLoad = 0;
+	let info, statusInfo, page = "", pending = false, generation = 0, scroll = 0, profileLoad = 0;
 	const labels = new Map();
 	const text = ( tag, value ) => {
 		const node = document.createElement( tag );
@@ -110,6 +110,73 @@ const management = ( () => {
 		} catch( error ) { message( error.message ); }
 		finally { pending = false; }
 	}
+	function profileTitle( name ) { return name === "default" ? "默认档案" : name; }
+	function updateName( status, name ) {
+		status.profile = name;
+		const display = profileTitle( name );
+		el( "active-profile" ).textContent = display;
+		el( "workspace-name" ).textContent = display;
+		el( "profile-switcher" ).title = "切换档案，当前为" + display;
+		document.querySelector( ".workspace-label" ).textContent = display;
+		document.querySelector( ".welcome h1" ).textContent = assistantName || ( name === "default" ? "新会话" : name );
+	}
+
+	// 先编辑，再核对原名和新名。只有最后一步发请求，不重启当前会话。
+	function renameProfile( item ) {
+		if( locked() ) { return; }
+		const dialog = el( "profile-rename" ), form = el( "profile-rename-form" ), input = el( "profile-new-name" );
+		const review = el( "profile-rename-review" ), next = el( "profile-rename-next" ), back = el( "profile-rename-back" );
+		const note = el( "profile-rename-note" );
+		let reviewed = null;
+		const edit = () => {
+			reviewed = null;
+			review.hidden = true;
+			input.parentElement.hidden = false;
+			next.textContent = "继续";
+			back.textContent = "取消";
+			note.textContent = "";
+			if( dialog.open ) { input.focus(); input.select?.(); }
+		};
+		input.value = profileTitle( item.name );
+		edit();
+		dialog.oncancel = event => { if( pending ) { event.preventDefault(); } };
+		back.onclick = () => { if( !pending ) { if( review.hidden ) { dialog.close(); } else { edit(); } } };
+		form.onsubmit = async event => {
+			event.preventDefault();
+			if( locked() ) { return; }
+			const name = input.value.trim();
+			if( !name || name === profileTitle( item.name ) || name === item.name ) {
+				note.textContent = "请输入不同的新名称。"; return;
+			}
+			if( review.hidden || reviewed !== name ) {
+				reviewed = name;
+				review.textContent = "将「" + profileTitle( item.name ) + "」改为「" + name + "」？";
+				review.hidden = false;
+				input.parentElement.hidden = true;
+				next.textContent = "确认改名";
+				back.textContent = "返回修改";
+				note.textContent = "";
+				next.focus();
+				return;
+			}
+			pending = next.disabled = back.disabled = true;
+			try {
+				const result = await ( await api( "/api/personal/profiles", { method: "POST", body: JSON.stringify( {
+					action: "rename", id: item.id, name: item.name, new_name: name, confirmed: true,
+				} ) } ) ).json();
+				if( result.renamed !== item.id || result.name !== name ) { throw Error( "未能确认档案名，请刷新列表。" ); }
+				if( result.renamed === currentProfileId ) { updateName( statusInfo, name ); }
+				dialog.close();
+				message();
+				await loadProfiles();
+			} catch( error ) { edit(); note.textContent = error.message; }
+			finally { pending = next.disabled = back.disabled = false; }
+		};
+		dialog.showModal();
+		input.focus();
+		input.select?.();
+	}
+
 	function useProfile( item, line ) {
 		if( locked() || item.id === currentProfileId ) { return; }
 		if( busy() || state.loading || state.attachmentLoading || state.managing || state.closing || queuePosting || submitting ) {
@@ -144,7 +211,8 @@ const management = ( () => {
 			if( quick ) { message(); }
 			for( const item of data.profiles ) {
 				const active = item.id === data.current;
-				const title = item.name === "default" ? "默认档案" : item.name;
+				const title = profileTitle( item.name );
+				if( active && item.name !== statusInfo.profile ) { updateName( statusInfo, item.name ); }
 				const line = text( "div", "" );
 				line.className = quick ? "profile-row" : "settings-row profile-row";
 				const select = button( title, () => {
@@ -167,6 +235,7 @@ const management = ( () => {
 					if( locked() ) { return; }
 					const entries = active ? [ [ "通用设置", () => el( "nav-preferences" ).click() ] ] :
 						[ [ "切换到此档案", () => useProfile( item, line ) ] ];
+					entries.push( [ "重命名", () => renameProfile( item ) ] );
 					for( const [ label, value ] of [ [ "复制档案名称", item.name ], [ "复制档案 ID", item.id ] ] ) {
 						entries.push( [ label, async () => {
 							try { await navigator.clipboard.writeText( value ); message( "已复制" ); }
@@ -391,13 +460,19 @@ const management = ( () => {
 	}
 	function init( status ) {
 		info = status.personal;
-		el( "active-profile" ).textContent = status.profile === "default" ? "默认档案" : status.profile;
+		statusInfo = status;
+		updateName( status, status.profile );
 		initServerForm();
 		el( "return-chat" ).onclick = leave;
 		el( "nav-library" ).onclick = personalUI.library;
 		el( "manage-profiles" ).onclick = () => show( "profiles" );
 		profileSwitcher();
 		el( "profile-create" ).hidden = !currentProfileId;
+		el( "open-profile-import" ).hidden = !currentProfileId;
+		if( currentProfileId ) { bindProfileImport( async result => {
+			message( "已导入「" + result.name + "」 · " + result.sessions + " 个会话 · " + result.messages + " 条消息" );
+			await loadProfiles();
+		} ); }
 		el( "profile-create" ).onsubmit = event => {
 			event.preventDefault();
 			return change( "profiles", { action: "create", name: el( "profile-name" ).value.trim() } );

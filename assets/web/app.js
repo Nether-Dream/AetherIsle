@@ -76,9 +76,78 @@ function controls() {
 	if( personal ) { syncComposerActions(); }
 }
 
+// 正常时不显示指示灯。只检查本地对话服务，窗口隐藏时暂停，不占模型额度。
+const serviceStatus = ( () => {
+	let timer, checking = false, version = 0;
+	const labels = { connected: "已连接", failed: "未连接", stopping: "正在停止", stale: "档案已切换", checking: "检查中" };
+	function show( state ) {
+		const healthy = state === "connected";
+		const detail = state === "stale" ? "档案已切换，请刷新" : "本机服务 · " + labels[state];
+		byId( "service-alert" ).hidden = healthy;
+		for( const dot of document.querySelectorAll( ".connection-dot" ) ) {
+			dot.hidden = healthy;
+			dot.dataset.state = state;
+			dot.title = detail;
+		}
+		byId( "service-label" ).textContent = state === "failed" ? "本机服务未连接 · 重试" : detail;
+		byId( "service-check" ).title = state === "stale" ? "其他窗口已切换档案，请保留未发送的内容后刷新。" : "重新检查本机对话服务";
+		if( personal ) {
+			byId( "workspace-path" ).hidden = healthy;
+			byId( "workspace-path" ).textContent = healthy ? "" : detail;
+			byId( "workspace-path" ).removeAttribute( "title" );
+		}
+	}
+	function schedule( wait ) {
+		clearTimeout( timer );
+		if( document.visibilityState === "visible" ) { timer = setTimeout( check, wait ); }
+	}
+	function failed() {
+		version++;
+		show( "failed" );
+		schedule( 5000 );
+	}
+	async function check( manual = false ) {
+		if( checking ) { return; }
+		checking = true;
+		const token = ++version;
+		const controller = new AbortController();
+		const deadline = setTimeout( () => controller.abort(), 4000 );
+		if( manual ) { show( "checking" ); }
+		let state = "failed";
+		try {
+			const data = await ( await api( "/api/health", { signal: controller.signal, cache: "no-store" } ) ).json();
+			if( typeof data.running === "boolean" ) { state = data.running ? "connected" : "stopping"; }
+		} catch( error ) {
+			if( error.status === 409 ) { state = "stale"; }
+		} finally {
+			clearTimeout( deadline );
+			checking = false;
+			if( token === version ) {
+				show( state );
+				schedule( state === "failed" ? 5000 : 30000 );
+			}
+		}
+	}
+	function start( running ) {
+		show( running ? "connected" : "stopping" );
+		byId( "service-check" ).onclick = () => check( true );
+		document.addEventListener( "visibilitychange", () => schedule( 0 ) );
+		window.addEventListener( "focus", () => schedule( 250 ) );
+		schedule( 30000 );
+	}
+	return { start, failed };
+} )();
+
 async function api( path, options = {} ) {
-	const response = await fetch( path, { ...options, headers: { "Content-Type": "application/json", ...( currentProfileId ? { "x-aetherisle-profile": currentProfileId } : {} ), ...options.headers }, credentials: "same-origin" } );
+	let response;
+	try {
+		response = await fetch( path, { ...options, headers: { "Content-Type": "application/json", ...( currentProfileId ? { "x-aetherisle-profile": currentProfileId } : {} ), ...options.headers }, credentials: "same-origin" } );
+	} catch( error ) {
+		if( path !== "/api/health" && !options.signal?.aborted ) { serviceStatus.failed(); }
+		throw error;
+	}
 	if( !response.ok ) {
+		if( path === "/api/status" && response.status >= 500 ) { serviceStatus.failed(); }
 		let message = "请求失败（" + response.status + "）";
 		const contentType = response.headers.get( "content-type" ) || "";
 		if( contentType.includes( "application/json" ) ) {
@@ -1106,8 +1175,7 @@ function connectionSettings( status ) {
 		byId( "model-name" ).title = pill.title;
 		dot.dataset.probe = problem ? "warning" : state.selection ? "" : probeState;
 		dot.title = problem || ( state.selection ? pill.title : result.textContent || "尚未检测连接" );
-		document.querySelector( ".welcome-description" ).textContent = modelSelected ? "今天，想从哪里开始？" : "可以先写草稿，准备好后再选模型。";
-		elements.prompt.placeholder = "写下你的想法，输入 / 查看快捷操作…";
+		elements.prompt.placeholder = "写下你的想法…";
 		elements.send.title = problem || ( modelSelected ? "发送" : "请先选择模型" );
 		controls();
 	};
@@ -1231,14 +1299,8 @@ async function start() {
 				desktop = Boolean( status.personal.desktop && window.ipc );
 				if( status.personal.drafts ) { drafts = createDrafts(); }
 			}
-			const display = status.profile === "default" ? "默认档案" : status.profile;
-			byId( "workspace-name" ).textContent = display;
-			byId( "workspace-path" ).textContent = "本地服务已连接";
-			byId( "workspace-path" ).title = status.workspace;
-			document.querySelector( ".workspace-label" ).textContent = display;
 		}
-		byId( "connection-dot" ).classList.add( "connected" );
-		byId( "connection-dot" ).title = "已连接本机服务";
+		serviceStatus.start( !status.shutting_down );
 		if( !personal ) { state.ready = !status.shutting_down; }
 		await refreshSessions();
 		const requested = location.hash.slice( 1 ) || ( personal && status.selected );

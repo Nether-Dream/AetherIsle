@@ -62,6 +62,7 @@ async function startPage( override = {}, handler = () => {} ) {
 		JSON, Intl, Date, URL, TextEncoder, setTimeout, clearTimeout, history: { replaceState() {} }, location: { hash: "", pathname: "/", search: "" } } );
 	vm.runInContext( load( "model-picker.js" ), ctx );
 	vm.runInContext( load( "personal-ui.js" ), ctx );
+	vm.runInContext( load( "profile-import.js" ), ctx );
 	vm.runInContext( load( "management.js" ), ctx );
 	vm.runInContext( load( "attachments.js" ), ctx );
 	vm.runInContext( load( "drafts.js" ), ctx );
@@ -1089,6 +1090,112 @@ test( "左键切换档案，右键打开档案菜单，当前档案不会重复�
 	second.click();
 	await tick();
 	assert.deepEqual( posts, [ { action: "use", name: "乙", id: "second" } ] );
+} );
+
+test( "档案改名先核对，取消不写入，可连续改名且不切换会话", async () => {
+	const writes = [];
+	const item = { id: "first", name: "default" };
+	const { id, document, elements } = await startPage( { agent_id: item.id }, ( url, body ) => {
+		if( url !== "/api/personal/profiles" ) { return; }
+		if( !body ) { return json( { current: item.id, profiles: [ item ] } ); }
+		writes.push( body );
+		item.name = body.new_name;
+		return json( { renamed: item.id, name: item.name } );
+	} );
+	elements.prompt.value = "保留未发送的内容";
+	id( "personal-settings" ).click();
+	id( "manage-profiles" ).click();
+	await tick();
+	const open = () => {
+		id( "profile-list" ).querySelector( ".session-more" ).click();
+		Array.from( document.querySelectorAll( ".session-popup button" ) ).find( b => b.textContent === "重命名" ).click();
+	};
+	const submit = () => id( "profile-rename-form" ).onsubmit( { preventDefault() {} } );
+	open();
+	id( "profile-new-name" ).value = "放弃";
+	await submit();
+	id( "profile-rename-back" ).click();
+	id( "profile-rename-back" ).click();
+	assert.deepEqual( writes, [] );
+	for( const name of [ "甲", "乙", "甲" ] ) {
+		const old = item.name, count = writes.length;
+		open();
+		id( "profile-new-name" ).value = name;
+		await submit();
+		assert.equal( writes.length, count );
+		assert.match( id( "profile-rename-review" ).textContent, new RegExp( "改为「" + name + "」" ) );
+		await submit();
+		assert.deepEqual( writes.at( -1 ), { action: "rename", id: "first", name: old, new_name: name, confirmed: true } );
+		assert.equal( id( "active-profile" ).textContent, name );
+		assert.equal( id( "workspace-name" ).textContent, name );
+		assert.equal( elements.prompt.value, "保留未发送的内容" );
+	}
+} );
+
+test( "导入旧档案时只使用最后一次预览，已存在的 ID 不能重导，不自动切换", async () => {
+	const imports = [];
+	let finish;
+	const { id } = await startPage( { agent_id: "first" }, ( url, body ) => {
+		if( url === "/api/personal/profiles" ) { return json( { current: "first", profiles: [ { id: "first", name: "甲" } ] } ); }
+		if( url !== "/api/personal/profiles/import" ) { return; }
+		if( !body ) { return json( { locations: [ "D:/old" ] } ); }
+		if( body.action === "preview" ) {
+			if( body.source === "D:/old" ) { return new Promise( resolve => { finish = resolve; } ); }
+			return json( { profiles: [
+				{ name: "甲", id: "first", bytes: 900, imported: true, suggestion: "甲-2" },
+				{ name: "乙", id: "second", bytes: 900, imported: false, suggestion: "乙" },
+			] } );
+		}
+		imports.push( body );
+		return json( { id: "second", name: body.new_name, sessions: 1, messages: 3 } );
+	} );
+	id( "personal-settings" ).click();
+	id( "manage-profiles" ).click();
+	await tick();
+	await id( "open-profile-import" ).onclick();
+	const near = id( "import-nearby" ), path = id( "import-path" ), select = id( "import-source-profile" );
+	near.value = "D:/old";
+	near.onchange();
+	path.value = '"E:/other"';
+	path.oninput();
+	await id( "import-preview" ).onclick();
+	finish( json( { profiles: [] } ) );
+	await tick();
+	assert.equal( select.value, "second" );
+	assert.equal( id( "profile-import-error" ).textContent, "" );
+	select.value = "first";
+	select.onchange();
+	assert.equal( id( "import-submit" ).disabled, true );
+	select.value = "second";
+	select.onchange();
+	assert.equal( id( "import-submit" ).disabled, false );
+	assert.deepEqual( imports, [] );
+	await id( "profile-import-form" ).onsubmit( { preventDefault() {} } );
+	assert.deepEqual( imports, [ { action: "copy", source: "E:/other", id: "second", name: "乙", new_name: "乙", confirmed: true } ] );
+	assert.equal( id( "active-profile" ).textContent, "甲" );
+	assert.equal( id( "profile-import" ).open, false );
+} );
+
+test( "本机服务正常时不显示灯，断开可重试，档案过期有单独提示", async () => {
+	let mode = "down";
+	const { id, calls } = await startPage( { agent_id: "a" }, ( url, body, headers ) => {
+		if( url !== "/api/health" ) { return; }
+		assert.equal( headers["x-aetherisle-profile"], "a" );
+		if( mode === "down" ) { throw Error( "offline" ); }
+		if( mode === "stale" ) { return new Response( "", { status: 409 } ); }
+		return json( { running: true } );
+	} );
+	assert.equal( id( "service-alert" ).hidden, true );
+	assert.equal( id( "connection-dot" ).hidden, true );
+	const count = calls.length;
+	for( const state of [ "down", "stale", "ok" ] ) {
+		mode = state;
+		await id( "service-check" ).onclick();
+		assert.equal( id( "service-alert" ).hidden, state === "ok" );
+		if( state === "down" ) { assert.match( id( "service-label" ).textContent, /未连接.*重试/ ); }
+		if( state === "stale" ) { assert.match( id( "service-label" ).textContent, /档案已切换/ ); }
+	}
+	assert.deepEqual( calls.slice( count ), Array( 3 ).fill( "/api/health" ) );
 } );
 
 test( "未提供草稿服务时快捷入口保护文字和附件，不提供直接丢弃按钮", async () => {

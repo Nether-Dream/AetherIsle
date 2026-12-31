@@ -1,4 +1,6 @@
-//! AetherIsle · ND-Astralan · 2026-12-30
+//! ::  Project Path  ->  AetherIsle :: crates/hermes_runtime/src/provider/media.rs
+//! ::  Created User  ->  ND-Astralan
+//! ::  Created Time  ->  2026-12-30
 //! 只裁剪本次请求。完整工具输出、用户原件和工具调用 ID 始终留在原会话。
 use std::borrow::Cow;
 use hermes_core::{ InputAttachment, Message, ToolMedia, ToolPart };

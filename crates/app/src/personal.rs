@@ -151,6 +151,14 @@ pub(crate) fn ask( prompt: &str ) -> Result< String, AgentError > {
 }
 
 impl Personal {
+	// 导入只核验配置，不启动模型、连接 MCP 或改写源设置。
+	pub(crate) fn validate_import( raw: &str, id: uuid::Uuid ) -> Result< (), AgentError > {
+		let Ok( value ) = serde_json::from_str::< Self >( raw ) else { return Err( invalid( "旧档案 personal.json 格式不兼容，未导入" ) ); };
+		if value.agent_id.is_some_and( |saved| saved != id ) { return Err( invalid( "旧档案与设置的身份 ID 不一致，未导入" ) ); }
+		if value.model.is_empty() != value.base_url.is_empty() { return Err( invalid( "旧档案的模型设置不完整，未导入" ) ); }
+		value.preferences.validate()
+	}
+
 	pub async fn open( layout: &Layout, web: bool, workspace: Option< PathBuf >, mut local: bool, remote: bool, mut base: Option< String >, mut model: Option< String > ) -> Result< ( RuntimeConfig, Self ), AgentError > {
 		let path = layout.settings.join( "personal.json" );
 		let previous = match fs::read( &path ) {

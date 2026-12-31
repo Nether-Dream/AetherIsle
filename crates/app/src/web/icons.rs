@@ -1,4 +1,7 @@
-//! ND-Astralan · 图标由应用自带。本机可单独替换 PNG，不允许自定义脚本、CSS 或远程地址。
+//! ::  Project Path  ->  AetherIsle :: crates/app/src/web/icons.rs
+//! ::  Created User  ->  ND-Astralan
+//! ::  Created Time  ->  2026-12-30
+//! 图标由应用自带。本机可单独替换 PNG，不允许自定义脚本、CSS 或远程地址。
 use super::{ Arc, ChatState, State, header, IntoResponse, Response };
 use base64::{ Engine as _, engine::general_purpose::STANDARD };
 use tokio::{ fs, io::AsyncReadExt };
