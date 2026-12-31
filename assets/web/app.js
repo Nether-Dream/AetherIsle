@@ -42,6 +42,7 @@ const queuedSessions = new Map();
 let queuePosting = false;
 let submitting = false;
 let queueInFlight = Promise.resolve();
+const panels = personal ? createTaskPanels() : null;
 
 function busy() { return state.controller !== null || state.remoteRunning; }
 
@@ -73,7 +74,7 @@ function controls() {
 	for( const list of [ elements.list, elements.mobileList ] ) {
 		for( const button of list.querySelectorAll( "button" ) ) { button.disabled = running || locked; }
 	}
-	if( personal ) { syncComposerActions(); }
+	if( personal ) { syncComposerActions(); panels.controlsChanged(); }
 }
 
 // 正常时不显示指示灯。只检查本地对话服务，窗口隐藏时暂停，不占模型额度。
@@ -358,26 +359,29 @@ function displayDate( milliseconds ) {
 }
 
 function renderSessions() {
+	panels?.paint();
 	const filter = elements.search.value.trim().toLocaleLowerCase();
 	elements.count.textContent = String( state.sessions.length );
 	for( const list of [ elements.list, elements.mobileList ] ) {
 		list.replaceChildren();
 		let count = 0;
 		for( const session of state.sessions ) {
+			if( panels && !panels.inPanel( session.id ) ) { continue; }
 			if( state.archived.has( session.id ) && !elements.showArchived.checked && session.id !== state.selected ) { continue; }
 			if( filter && !session.title.toLocaleLowerCase().includes( filter ) && !session.id.includes( filter ) ) { continue; }
 			count++;
 			const button = document.createElement( "button" );
 			button.type = "button";
 			button.className = "session-item";
-			button.classList.toggle( "active", session.id === state.selected );
-			button.setAttribute( "aria-current", session.id === state.selected ? "page" : "false" );
+			const current = !panels?.onBoard() && session.id === state.selected;
+			button.classList.toggle( "active", current );
+			button.setAttribute( "aria-current", current ? "page" : "false" );
 			button.title = session.title + "\n" + session.id;
 			const title = document.createElement( "strong" );
 			title.textContent = session.title + ( state.archived.has( session.id ) ? " · 已归档" : "" );
 			drafts?.badge( session.id, title );
 			const time = document.createElement( "small" );
-			time.textContent = displayDate( session.updated_at );
+			time.textContent = ( panels?.subtitle( session.id ) || "" ) + displayDate( session.updated_at );
 			button.append( title, time );
 			button.addEventListener( "click", async () => {
 				try {
@@ -394,7 +398,7 @@ function renderSessions() {
 		if( !count ) {
 			const empty = document.createElement( "p" );
 			empty.className = "sidebar-empty";
-			empty.textContent = filter ? "没有匹配的会话" : personal ? "发送第一条消息后，会话会出现在这里。" : "新想法，从第一条消息开始";
+			empty.textContent = filter ? "没有匹配的会话" : panels?.working() ? "暂无任务" : personal ? "发送第一条消息后，会话会出现在这里。" : "新想法，从第一条消息开始";
 			list.append( empty );
 		}
 	}
@@ -407,12 +411,13 @@ async function refreshSessions() {
 	state.sessions = body.sessions.slice().sort( ( left, right ) => right.updated_at - left.updated_at );
 	state.archived = new Set( body.archived || [] );
 	state.links = body.links || [];
+	panels?.setItems( body.tasks );
 	drafts?.list( body.drafts );
 	renderSessions();
 }
 
 async function selectSession( id, fromManagement = false ) {
-	if( busy() || state.loading || state.attachmentLoading || ( state.managing && !fromManagement ) ) { return; }
+	if( ( busy() && ( !panels?.available() || submitting || queuePosting || ( state.controller && id === state.selected ) ) ) || state.loading || state.attachmentLoading || ( state.managing && !fromManagement ) ) { return; }
 	state.loading = true;
 	controls();
 	try {
@@ -422,6 +427,9 @@ async function selectSession( id, fromManagement = false ) {
 		const response = personal ? await api( path + "/select", { method: "POST", body: "{}" } ) : await api( path + "/messages" );
 		const body = await response.json();
 		if( personal ) { switchDraft( id, record ); }
+		// 旧连接继续消费事件，只有当前窗口仍在看的那一轮可以改动消息和输入框。
+		state.controller = null;
+		panels?.selected( id );
 		state.selected = id;
 		if( personal ) { setSelection( body.selection ); management.toolsLabel( body.tool_count ); }
 		state.remoteRunning = body.running;
@@ -432,7 +440,10 @@ async function selectSession( id, fromManagement = false ) {
 		if( personal && readingBySession.get( id ) != null ) { elements.scroll.scrollTop = readingBySession.get( id ); }
 		renderSessions();
 		notice( body.running ? "此会话正在另一个连接中运行。可等待完成后刷新，或点击停止。" : "", true );
-		elements.status.textContent = body.running ? "会话运行中" : "已恢复会话";
+		elements.status.textContent = body.running ? "会话运行中" :
+			panels?.working() && !body.messages.length ? "待开始" : "已恢复会话";
+		if( panels?.lastError( id ) ) { notice( panels.lastError( id ) ); }
+		if( body.running ) { panels?.schedule(); }
 	} finally {
 		state.loading = false;
 		controls();
@@ -448,6 +459,7 @@ async function createSession( title, duplicate = false ) {
 	const session = await response.json();
 	if( personal && !state.selected ) { draftBySession.delete( null ); draftAttachments.delete( null ); }
 	state.selected = session.id;
+	panels?.selected( session.id );
 	drafts?.created( duplicate );
 	if( personal ) { setSelection( session.selection ); management.toolsLabel(); }
 	state.remoteRunning = false;
@@ -513,6 +525,7 @@ function clearAccepted( text, attachments ) {
 
 async function sendMessage( event, queued = null ) {
 	event.preventDefault();
+	if( panels?.onBoard() ) { return; }
 	if( personal && !queued && isComposerCommand() ) { return; }
 	if( busy() || state.loading || state.managing || state.attachmentLoading || queuePosting || !state.ready ) { return; }
 	if( !modelSelected ) { document.querySelector( ".model-pill" ).click(); return; }
@@ -521,6 +534,7 @@ async function sendMessage( event, queued = null ) {
 	if( !text.trim() && !attachments.length && !( queued && queued.has_attachments ) ) { return; }
 	state.loading = true;
 	controls();
+	let owner = null;
 	let terminal = false;
 	let completed = false;
 	let selected = state.selected;
@@ -541,7 +555,9 @@ async function sendMessage( event, queued = null ) {
 		if( selected !== state.selected || selection !== state.selection || revision !== modelRevision || !modelSelected ) { throw Error( "请确认当前会话模型后再发送。" ); }
 		const controller = new AbortController();
 		state.controller = controller;
+		owner = controller;
 		submitting = true;
+		panels?.clearError( selected );
 		state.loading = false;
 		state.assistant = null;
 		state.tools.clear();
@@ -563,6 +579,11 @@ async function sendMessage( event, queued = null ) {
 		// HTTP 成功仅代表流已建立。草稿要等 started，确认用户消息已落库。
 		if( !input.draft ) { accepted(); }
 		await consumeEvents( response, ( item ) => {
+			if( owner !== state.controller ) {
+				if( [ "completed", "failed", "cancelled", "transport_error" ].includes( item.type ) ) { terminal = true; }
+				if( item.type === "failed" || item.type === "transport_error" ) { panels?.failed( selected, item.message ); }
+				return;
+			}
 			switch( item.type ) {
 				case "started":
 					if( submitting ) { accepted(); }
@@ -618,8 +639,10 @@ async function sendMessage( event, queued = null ) {
 			if( terminal ) { waiting.remove(); }
 			scrollToEnd();
 		} );
+		if( owner !== state.controller ) { if( !terminal ) { panels?.failed( selected ); } return; }
 		if( !terminal ) { throw new Error( "连接在本轮结束前断开，已请求停止。请检查已保存的记录后再继续。" ); }
 	} catch( error ) {
+		if( owner && owner !== state.controller ) { panels?.failed( selected, error.message ); return; }
 		if( state.controller ) { state.controller.abort(); }
 		if( submitting && drafts && error.status === 409 ) { drafts.checkConflict(); }
 		if( error && error.name === "AbortError" ) {
@@ -629,29 +652,37 @@ async function sendMessage( event, queued = null ) {
 			showError( error );
 		}
 	} finally {
-		submitting = false;
-		waiting.remove();
-		if( state.assistant ) { state.assistant.flush(); }
-		state.controller = null;
-		state.loading = true;
-		state.remoteRunning = false;
-		controls();
-		try {
-			if( selected ) {
-				try {
-					const response = await api( "/api/sessions/" + encodeURIComponent( selected ) + "/messages" );
-					const body = await response.json();
-					state.remoteRunning = body.running;
-					renderMessages( body.messages );
-				} catch( error ) {
-					showError( error );
-				}
-			}
-			try { await refreshSessions(); } catch( error ) { showError( error ); }
-		} finally {
-			state.loading = false;
+		if( owner && owner !== state.controller ) {
+			waiting.remove();
+			queuedSessions.delete( selected );
+			panels?.schedule();
+		} else {
+			submitting = false;
+			waiting.remove();
+			if( state.assistant ) { state.assistant.flush(); }
+			state.controller = null;
+			state.loading = true;
+			state.remoteRunning = false;
 			controls();
-			if( !busy() ) { elements.prompt.focus(); }
+			try {
+				if( selected ) {
+					try {
+						const response = await api( "/api/sessions/" + encodeURIComponent( selected ) + "/messages" );
+						const body = await response.json();
+						if( selected === state.selected ) {
+							state.remoteRunning = body.running;
+							renderMessages( body.messages );
+						}
+					} catch( error ) {
+						showError( error );
+					}
+				}
+				try { await refreshSessions(); } catch( error ) { showError( error ); }
+			} finally {
+				state.loading = false;
+				controls();
+				if( !busy() ) { elements.prompt.focus(); }
+			}
 		}
 	}
 	// 本轮取消、切换模型或队首有早先留下的消息时，保留队列，等用户手动发送。
@@ -703,10 +734,12 @@ for( const [ button, mode ] of [ [ elements.queue, "queue" ], [ elements.steer, 
 
 async function stopTurn() {
 	if( !state.selected ) { return; }
+	const id = state.selected, owner = state.controller;
 	elements.stop.disabled = true;
 	try {
 		const response = await api( "/api/sessions/" + encodeURIComponent( state.selected ) + "/cancel", { method: "POST", body: "{}" } );
 		const result = await response.json();
+		if( id !== state.selected || owner !== state.controller ) { return; }
 		elements.status.textContent = result.cancel_requested ? "正在停止…" : "当前没有运行中的回合";
 		const waiting = document.querySelector( ".model-wait" );
 		if( waiting && result.cancel_requested ) { waiting.textContent = "正在停止…"; }
@@ -715,7 +748,8 @@ async function stopTurn() {
 			await selectSession( state.selected );
 		}
 	} catch( error ) {
-		if( state.controller ) { state.controller.abort(); }
+		// 停止请求可能在切换后才失败，不能误关另一会话的连接。
+		if( id !== state.selected || owner !== state.controller ) { panels?.failed( id, error.message ); return; }
 		showError( error );
 	} finally {
 		controls();
@@ -840,29 +874,33 @@ elements.openSessions.addEventListener( "click", () => {
 byId( "close-sessions" ).addEventListener( "click", () => elements.sessionsDialog.close() );
 byId( "back-to-chat" ).addEventListener( "click", () => { elements.sessionsDialog.close(); elements.prompt.focus(); } );
 elements.stop.addEventListener( "click", () => { stopTurn().catch( showError ); } );
+async function openBlankChat() {
+	// 用户可以先写草稿或试选模型，首次真正发送再建立会话。
+	if( drafts && state.selected ) {
+		state.loading = true;
+		controls();
+		try { switchDraft( null, await drafts.read( null ) ); }
+		catch( error ) { showError( error ); return; }
+		finally { state.loading = false; controls(); }
+	} else { switchDraft( null ); }
+	state.selected = null;
+	state.controller = null;
+	state.remoteRunning = false;
+	panels?.selected( null );
+	setSelection( null );
+	management.toolsLabel();
+	elements.title.textContent = "新会话";
+	history.replaceState( null, "", location.pathname + location.search + ( drafts ? "#new" : "" ) );
+	renderMessages( [] );
+	renderSessions();
+	notice( "" );
+	elements.status.textContent = "准备就绪";
+	elements.prompt.focus();
+}
 elements.newButton.addEventListener( "click", async () => {
+	if( panels?.working() ) { panels.create(); return; }
 	if( busy() || state.loading || state.attachmentLoading || !state.ready ) { return; }
-	if( personal ) {
-		// 用户可以先写草稿或试选模型，首次真正发送再建立会话。
-		if( drafts && state.selected ) {
-			state.loading = true;
-			controls();
-			try { switchDraft( null, await drafts.read( null ) ); }
-			catch( error ) { showError( error ); return; }
-			finally { state.loading = false; controls(); }
-		} else { switchDraft( null ); }
-		state.selected = null;
-		setSelection( null );
-		management.toolsLabel();
-		elements.title.textContent = "新会话";
-		history.replaceState( null, "", location.pathname + location.search + ( drafts ? "#new" : "" ) );
-		renderMessages( [] );
-		renderSessions();
-		notice( "" );
-		elements.status.textContent = "准备就绪";
-		elements.prompt.focus();
-		return;
-	}
+	if( personal ) { await openBlankChat(); return; }
 	elements.newTitle.value = "";
 	elements.dialog.showModal();
 	elements.newTitle.focus();
@@ -1232,7 +1270,7 @@ function bindWindow() {
 			window.ipc.postMessage( "position:" + JSON.stringify( { id: state.selected, y: atEnd ? null : Math.max( 0, Math.round( box.scrollTop ) ) } ) );
 		}
 	}, { passive: true } );
-	if( state.remoteRunning ) {
+	if( state.remoteRunning && !panels?.available() ) {
 		const session = state.selected;
 		notice( "已恢复窗口，正在等待原来的回复。", true );
 		const refresh = async () => {
@@ -1261,6 +1299,7 @@ async function start() {
 		byId( "workspace-name" ).textContent = workspaceParts.length ? workspaceParts[ workspaceParts.length - 1 ] : "本地工作空间";
 		byId( "workspace-path" ).textContent = status.workspace;
 		byId( "workspace-path" ).title = status.workspace;
+		if( personal ) { byId( "work-path" ).textContent = status.workspace || "本机工作空间"; }
 		if( personal ) {
 			if( status.personal ) {
 				currentProfileId = status.personal.agent_id || null;

@@ -16,6 +16,7 @@ mod legacy;
 mod resources;
 mod sessions;
 mod session_model;
+mod work;
 mod management;
 mod fact_search;
 mod hrr;
@@ -44,6 +45,7 @@ pub use feedback::{ FeedbackEntry, FeedbackFilter, FeedbackRecord, FeedbackRecor
 pub use legacy::{ LegacyImportMapping, LegacyImportReport };
 pub use management::{ SessionLink, UsageReport, sum_usage };
 pub use session_model::SessionModel;
+pub use work::{ WorkItem, WorkRequest };
 pub use session_queue::QueuedInputMode;
 pub use fact_search::{ FACT_SEARCH_SCHEMA, FactRecord, FactQuery, FactSearchMode, RankedFact };
 pub use fact_search::{ FactGraphAction, initialize_fact_graph };

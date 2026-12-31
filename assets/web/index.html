@@ -13,6 +13,7 @@ Created Time  ->  2026-10-25 21:50:00 Sun
 	<link rel="stylesheet" href="/app.css">
 	<link rel="stylesheet" href="/workbench.css">
 	<link rel="stylesheet" href="/sidebar.css">
+	<link rel="stylesheet" href="/task-panels.css">
 	<link rel="stylesheet" href="/icons.css">
 	<link rel="stylesheet" href="/settings.css">
 	<script src="/markdown-it.js" defer></script>
@@ -27,6 +28,7 @@ Created Time  ->  2026-10-25 21:50:00 Sun
 	<script src="/drafts.js" defer></script>
 	<script src="/sidebar.js" defer></script>
 	<script src="/composer-actions.js" defer></script>
+	<script src="/task-panels.js" defer></script>
 	<script src="/app.js" defer></script>
 	<script src="/workbench.js" defer></script>
 </head>
@@ -34,10 +36,10 @@ Created Time  ->  2026-10-25 21:50:00 Sun
 	<div class="shell">
 		<aside class="sidebar" aria-label="会话导航">
 			<a class="brand" href="/" aria-label="AetherIsle 首页"><span class="brand-mark" aria-hidden="true" data-icon="star"></span><span>AetherIsle</span></a>
-			<button data-icon="new" class="new-session" id="new-session" type="button">新会话 <small id="new-draft" hidden>草稿</small><kbd>N</kbd></button>
+			<button data-icon="new" class="new-session" id="new-session" type="button"><b id="new-label">新会话</b> <small id="new-draft" hidden>草稿</small><kbd>N</kbd></button>
 			<button data-icon="tools" class="secondary-button" id="open-workbench" type="button" aria-haspopup="dialog">工作台</button>
 			<button class="mobile-sessions" id="open-sessions" type="button" aria-haspopup="dialog" aria-controls="sessions-dialog"><span aria-hidden="true" data-icon="history"></span><span>会话</span></button>
-			<div class="navigation-heading"><span>会话</span><span id="session-count">0</span></div>
+			<div class="navigation-heading"><span id="nav-label">会话</span><span id="session-count">0</span></div>
 			<label class="archive-filter"><input id="show-archived" type="checkbox"> 包含已归档</label>
 			<label class="search-box" data-icon="search"><span class="sr-only">搜索会话</span><input id="search-sessions" type="search" placeholder="搜索会话…" autocomplete="off"></label>
 			<nav id="session-list" class="session-list" aria-label="已保存的会话"><p class="sidebar-empty">正在读取会话…</p></nav>
@@ -50,8 +52,23 @@ Created Time  ->  2026-10-25 21:50:00 Sun
 			</div>
 		</aside>
 		<main class="main-panel">
-			<header class="topbar"><div class="breadcrumb"><span class="workspace-label">工作空间</span><span class="separator">/</span><strong id="session-title">新会话</strong></div><div class="topbar-actions"><button data-icon="history" id="manage-session" class="secondary-button" type="button" aria-haspopup="dialog" disabled>会话管理</button><div class="model-pill" data-icon="down"><span class="model-dot"></span><span id="model-name">连接中</span></div><button data-icon="settings" id="personal-settings" class="secondary-button" type="button" aria-haspopup="dialog" hidden>设置</button></div></header>
+			<header class="topbar"><nav id="panel-switch" hidden aria-label="切换面板">
+					<button type="button" id="open-daily" aria-pressed="true">日常</button>
+					<button type="button" id="open-work" aria-pressed="false">工作台 <span id="work-pending" hidden></span></button>
+				</nav><div class="breadcrumb"><span class="workspace-label">工作空间</span><span class="separator">/</span><strong id="session-title">新会话</strong></div><button id="publish-task" data-icon="plus" type="button" hidden>发布任务</button><div class="topbar-actions"><button data-icon="history" id="manage-session" class="secondary-button" type="button" aria-haspopup="dialog" disabled>会话管理</button><div class="model-pill" data-icon="down"><span class="model-dot"></span><span id="model-name">连接中</span></div><button data-icon="settings" id="personal-settings" class="secondary-button" type="button" aria-haspopup="dialog" hidden>设置</button></div></header>
 			<div class="notice" id="notice" role="status" hidden></div>
+			<div id="work-sync" role="alert" hidden><span id="work-sync-error"></span><button type="button" id="work-retry">重试</button></div>
+			<section id="work-overview" hidden aria-label="工作台">
+				<div class="work-heading"><div><span class="work-brand">AetherIsle / Harness</span><h1>工作任务</h1></div>
+					<button type="button" data-icon="new" id="board-create">新建任务</button></div>
+				<div class="work-summary"><span data-icon="folder" id="work-path"></span><span id="work-counts"></span></div>
+				<div id="work-rows"></div>
+			</section>
+			<div id="work-strip" hidden>
+				<button type="button" data-icon="back" id="work-all">全部任务</button>
+				<span id="task-route"></span><span id="task-progress"></span>
+				<button type="button" id="task-origin" hidden>回到来源会话</button>
+			</div>
 			<div class="conversation-scroll" id="conversation-scroll">
 				<section class="welcome" id="welcome">
 					<!-- 个人版的星轨只用矢量图形，不需要联网下载资源。 -->
@@ -98,6 +115,14 @@ Created Time  ->  2026-10-25 21:50:00 Sun
 			</footer>
 		</main>
 	</div>
+	<dialog id="publish-dialog" aria-labelledby="publish-heading"><form id="publish-form">
+		<div class="dialog-heading"><h2 id="publish-heading">发布任务</h2><button type="button" class="close-dialog" id="publish-close" aria-label="关闭">×</button></div>
+		<label for="task-title">任务名称</label><input autocomplete="off" maxlength="120" id="task-title" placeholder="留空使用内容首行">
+		<label for="task-body">任务内容</label><textarea id="task-body" required rows="6" placeholder="描述要完成的工作…"></textarea>
+		<small id="publish-source"></small><p id="publish-error" role="alert" hidden></p>
+		<div class="dialog-actions"><button id="publish-only" type="submit" class="secondary-button">放入待办</button>
+			<button id="publish-open" type="submit" class="primary-button">发布并打开</button></div>
+	</form></dialog>
 	<dialog id="new-dialog"><form id="new-session-form"><div class="dialog-heading"><h2>新建会话</h2><button id="close-dialog" class="close-dialog" type="button" aria-label="关闭" data-icon="close"></button></div><label for="new-title">会话名称</label><input id="new-title" maxlength="120" placeholder="例如：项目重构" autocomplete="off"><p>留空时使用“新会话”，消息会自动保存在本机。</p><div class="dialog-actions"><button id="cancel-dialog" class="secondary-button" type="button">取消</button><button id="create-session" class="primary-button" type="submit">创建会话</button></div></form></dialog>
 	<dialog id="sessions-dialog" aria-labelledby="sessions-dialog-title"><div class="dialog-heading"><h2 id="sessions-dialog-title">会话</h2><button id="close-sessions" class="close-dialog" type="button" aria-label="关闭会话列表" data-icon="close"></button></div><label for="search-mobile-sessions">搜索会话</label><input id="search-mobile-sessions" type="search" placeholder="输入名称或会话 ID…" autocomplete="off"><label class="archive-filter"><input id="show-mobile-archived" type="checkbox"> 包含已归档</label><nav id="mobile-session-list" class="session-list" aria-label="选择已保存的会话"></nav><div class="dialog-actions"><button id="back-to-chat" class="secondary-button" type="button">返回聊天</button></div></dialog>
 	<dialog id="manage-dialog" aria-labelledby="manage-title"><div class="dialog-heading"><h2 id="manage-title">会话管理</h2><button id="close-manage" class="close-dialog" type="button" aria-label="关闭会话管理" data-icon="close"></button></div><form id="rename-form"><label for="rename-title">会话名称</label><input id="rename-title" maxlength="120" required><div class="dialog-actions"><button class="primary-button" type="submit">保存名称</button></div></form><form id="fork-form"><label for="fork-title">创建分支</label><input id="fork-title" maxlength="120" required placeholder="新分支名称"><label for="fork-boundary">从哪个位置继续</label><select id="fork-boundary"></select><p>复制选定位置之前的历史；原会话与新分支分别继续。</p><div class="dialog-actions"><button class="secondary-button" type="submit">创建分支</button></div></form><div id="session-links" class="session-links"></div><p id="usage-report">正在读取用量…</p><p id="manage-notice" role="status"></p><div class="export-options"><label for="export-format">导出格式</label><select id="export-format"><option value="json">JSON（完整记录）</option><option value="md">Markdown（可读文本）</option><option value="html">HTML（离线阅读）</option></select><label class="export-redaction"><input id="export-redact" type="checkbox" checked>隐藏密钥并省略附件原文</label></div><div class="dialog-actions"><button id="export-session" class="secondary-button" type="button">导出记录</button><button id="archive-session" class="secondary-button" type="button">归档</button></div></dialog>

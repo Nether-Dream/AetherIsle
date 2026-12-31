@@ -36,6 +36,8 @@ const INDEX: &str = include_str!( concat!( env!( "OUT_DIR" ), "/index.html" ) );
 const CSS: &str = include_str!( concat!( env!( "OUT_DIR" ), "/app.css" ) );
 const JAVASCRIPT: &str = include_str!( concat!( env!( "OUT_DIR" ), "/app.js" ) );
 const COMPOSER_ACTIONS: &str = include_str!( concat!( env!( "OUT_DIR" ), "/composer-actions.js" ) );
+const TASK_PANELS_JS: &str = include_str!( concat!( env!( "OUT_DIR" ), "/task-panels.js" ) );
+const TASK_PANELS_CSS: &str = include_str!( concat!( env!( "OUT_DIR" ), "/task-panels.css" ) );
 const SIDEBAR_JS: &str = include_str!( concat!( env!( "OUT_DIR" ), "/sidebar.js" ) );
 const SIDEBAR_CSS: &str = include_str!( concat!( env!( "OUT_DIR" ), "/sidebar.css" ) );
 const SETTINGS_CSS: &str = include_str!( concat!( env!( "OUT_DIR" ), "/settings.css" ) );
@@ -239,6 +241,8 @@ fn chat_routes( state: Arc< ChatState > ) -> Router {
 		.route( "/model-picker.js", get( || async { ( [ ( header::CONTENT_TYPE, "text/javascript; charset=utf-8" ) ], MODEL_PICKER ) } ) )
 		.route( "/app.js", get( || async { ( [ ( header::CONTENT_TYPE, "text/javascript; charset=utf-8" ) ], JAVASCRIPT ) } ) )
 		.route( "/composer-actions.js", get( || async { ( [ ( header::CONTENT_TYPE, "text/javascript; charset=utf-8" ) ], COMPOSER_ACTIONS ) } ) )
+		.route( "/task-panels.js", get( || async { ( [ ( header::CONTENT_TYPE, "text/javascript; charset=utf-8" ) ], TASK_PANELS_JS ) } ) )
+		.route( "/task-panels.css", get( || async { ( [ ( header::CONTENT_TYPE, "text/css; charset=utf-8" ) ], TASK_PANELS_CSS ) } ) )
 		.route( "/sidebar.js", get( || async { ( [ ( header::CONTENT_TYPE, "text/javascript; charset=utf-8" ) ], SIDEBAR_JS ) } ) )
 		.route( "/sidebar.css", get( || async { ( [ ( header::CONTENT_TYPE, "text/css; charset=utf-8" ) ], SIDEBAR_CSS ) } ) )
 		.route( "/settings.css", get( || async { ( [ ( header::CONTENT_TYPE, "text/css; charset=utf-8" ) ], SETTINGS_CSS ) } ) )
@@ -280,6 +284,7 @@ fn chat_routes( state: Arc< ChatState > ) -> Router {
 		app = app.route( "/api/sessions/{id}/select", post( select_session ) )
 			.route( "/api/sessions/{id}/model", post( session_models::change ) )
 			.route( "/api/sessions/{id}/revisions/{revision}/restore", post( restore_revision ) )
+			.route( "/api/personal/tasks", get( work_list ).post( publish_work ) )
 			.route( "/api/personal/integrations", get( integrations::list ).post( integrations::change ) )
 			.route( "/api/personal/preferences", post( save_preferences ) )
 			.route( "/api/personal/prompt-preview", post( preview_prompt ) )
@@ -454,6 +459,20 @@ async fn background( State( state ): State< Arc< ChatState > > ) -> Response {
 	StatusCode::NOT_FOUND.into_response()
 }
 
+// 两个面板与本机渠道适配器通过同一档案投递。只创建任务，不切换用户当前会话。
+async fn publish_work( State( state ): State< Arc< ChatState > >, Json( request ): Json< aetherisle_store::WorkRequest > ) -> Result< Json< serde_json::Value >, ApiError > {
+	if state.shutdown.is_cancelled() { return Err( ApiError( AgentError::Busy( "服务正在关闭".into() ) ) ); }
+	match state.store.publish_work( &state.workspace, request ).await {
+		Ok( id ) => Ok( Json( json!( { "id": id } ) ) ), Err( error ) => Err( ApiError( error ) ),
+	}
+}
+
+async fn work_list( State( state ): State< Arc< ChatState > > ) -> Result< Json< serde_json::Value >, ApiError > {
+	let tasks = match state.store.work_items().await { Ok( rows ) => rows, Err( error ) => return Err( ApiError( error ) ) };
+	let active: Vec< _ > = state.active.lock().await.keys().copied().collect();
+	Ok( Json( json!( { "tasks": tasks, "active": active } ) ) )
+}
+
 async fn list_sessions( State( state ): State< Arc< ChatState > > ) -> Result< Json< serde_json::Value >, ApiError > {
 	let sessions = match state.store.list_sessions().await { Ok( sessions ) => sessions, Err( error ) => return Err( ApiError( error ) ) };
 	let archived = match state.store.archived_ids().await { Ok( ids ) => ids, Err( error ) => return Err( ApiError( error ) ) };
@@ -461,6 +480,10 @@ async fn list_sessions( State( state ): State< Arc< ChatState > > ) -> Result< J
 	let mut list = json!( { "sessions": sessions, "archived": archived, "links": links } );
 	// 列表只标记哪些输入框有草稿，正文和附件在选中后单独读取。
 	if state.personal.is_some() {
+		match state.store.work_items().await {
+			Ok( rows ) => list[ "tasks" ] = json!( rows ),
+			Err( error ) => return Err( ApiError( error ) ),
+		}
 		match state.store.draft_keys().await {
 			Ok( keys ) => list[ "drafts" ] = json!( keys ),
 			Err( error ) => eprintln!( "无法列出草稿：{error}" ),

@@ -63,7 +63,7 @@ async function startPage( override = {}, handler = () => {} ) {
 	// 每个页面使用独立的模拟剪贴板，不访问系统剪贴板。
 	const navigator = window.navigator;
 	const ctx = vm.createContext( { document, window, navigator, HTMLElement: window.HTMLElement, Event: window.Event, fetch, FileReader, AbortController,
-		JSON, Intl, Date, URL, TextEncoder, setTimeout, clearTimeout, history: { state: override.history || null, replaceState( next ) { this.state = next; } }, location: { hash: "", pathname: "/", search: "", reload() { this.reloaded = true; } } } );
+		JSON, Intl, Date, URL, TextEncoder, TextDecoder, setTimeout, clearTimeout, history: { state: override.history || null, replaceState( next ) { this.state = next; } }, location: { hash: "", pathname: "/", search: "", reload() { this.reloaded = true; } } } );
 	vm.runInContext( load( "model-picker.js" ), ctx );
 	vm.runInContext( load( "personal-ui.js" ), ctx );
 	vm.runInContext( load( "profile-import.js" ), ctx );
@@ -72,9 +72,10 @@ async function startPage( override = {}, handler = () => {} ) {
 	vm.runInContext( load( "management.js" ), ctx );
 	vm.runInContext( load( "attachments.js" ), ctx );
 	vm.runInContext( load( "drafts.js" ), ctx );
+	vm.runInContext( load( "task-panels.js" ), ctx );
 	vm.runInContext( load( "sidebar.js" ), ctx );
 	vm.runInContext( load( "composer-actions.js" ), ctx );
-	const result = vm.runInContext( load( "app.js" ).split( "\nstart();" )[0] + "\n({ start, selectSession, state, elements, get drafts() { return drafts; } });", ctx );
+	const result = vm.runInContext( load( "app.js" ).split( "\nstart();" )[0] + "\n({ start, selectSession, sendMessage, stopTurn, state, elements, get drafts() { return drafts; } });", ctx );
 	await result.start();
 	assert.equal( result.state.ready, true, result.elements.notice.textContent );
 	return { ...result, calls, id, document, window, navigator, ipc, history: ctx.history, location: ctx.location };
@@ -1561,4 +1562,46 @@ test( "提示预览按真实来源区分重复正文，发送原文保留运行�
 	id( "prompt-raw" ).onchange();
 	assert.equal( cards.hidden, true );
 	assert.equal( id( "prompt-preview-text" ).textContent, text );
+} );
+
+// 不调用模型。让第一个窗口的事件和“停止”回执迟到，确认它们不会污染第二个窗口。
+test( "工作回合切回日常后继续接收事件，失败和停止回执都归原任务", async () => {
+	const service = { provider: "local", endpoint: "http://127.0.0.1:32101/v1", protocol: "chat_completions" };
+	const tasks = [ { id: "job", channel: "chat", origin: "chat", status: "pending" } ];
+	const sessions = [ { id: "job", title: "工作", updated_at: 2 }, { id: "chat", title: "闲聊", updated_at: 1 } ];
+	let stop, stream;
+	const page = await startPage( { services: [ { ...service, models: [ { id: "fixture" } ] } ], saved_model: "fixture", revision: "profile" }, url => {
+		if( url === "/api/sessions" ) { return json( { sessions, tasks } ); }
+		if( url.endsWith( "/turns" ) ) { return new Response( new ReadableStream( { start( controller ) { stream = controller; } } ) ); }
+		if( url.endsWith( "/cancel" ) ) { return new Promise( resolve => { stop = resolve; } ); }
+		if( url.endsWith( "/select" ) ) { return json( { running: false, messages: [] } ); }
+	} );
+	await page.selectSession( "chat" );
+	typePrompt( page, "日常草稿" );
+	await page.selectSession( "job" );
+	typePrompt( page, "任务输入" );
+	const sending = page.sendMessage( { preventDefault() {} } );
+	await tick();
+	assert.ok( stream, page.elements.notice.textContent );
+	const controller = page.state.controller;
+	const stopping = page.stopTurn();
+	page.id( "open-daily" ).click();
+	await tick();
+	assert.equal( page.state.selected, "chat" );
+	assert.equal( page.elements.prompt.value, "日常草稿" );
+	assert.equal( controller.signal.aborted, false );
+	const incoming = new AbortController();
+	page.state.controller = incoming;
+	stop( new Response( "上个窗口的停止请求失败", { status: 503 } ) );
+	await stopping;
+	assert.equal( incoming.signal.aborted, false );
+	stream.enqueue( new TextEncoder().encode( 'data: {"type":"text_delta","text":"工作区内容"}\n\ndata: {"type":"failed","message":"模拟任务失败"}\n\n' ) );
+	stream.close();
+	await sending;
+	assert.equal( page.state.controller, incoming );
+	assert.equal( page.elements.prompt.value, "日常草稿" );
+	assert.doesNotMatch( page.elements.messages.textContent + page.elements.notice.textContent, /工作区内容|模拟任务失败|上个窗口/ );
+	page.state.controller = null;
+	await page.selectSession( "job" );
+	assert.match( page.elements.notice.textContent, /模拟任务失败/ );
 } );

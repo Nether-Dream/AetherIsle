@@ -1,0 +1,59 @@
+/* AetherIsle · ND-Astralan。两种入口共用编辑器，工作台额外展示任务来源与进度。 */
+#panel-switch { display:flex; padding:3px; gap:2px; border:1px solid #404764; border-radius:10px; background:#131729; flex-shrink:0; }
+#panel-switch button, #publish-task, #work-strip button, #work-retry { display:inline-flex; align-items:center; gap:6px; color:#bec9e5; font-size:13px; padding:6px 12px; border-radius:7px; border:0; background:transparent; white-space:nowrap; }
+#panel-switch button[aria-pressed=true] { background:#324c91; color:#f4f7ff; }
+#work-pending { font-size:11px; padding:0 5px; border-radius:8px; background:#899ee53d; color:#dee7ff; }
+#publish-task:hover, #work-strip button:hover, #panel-switch button[aria-pressed=false]:hover { background:#ffffff0d; color:white; }
+html[data-panel] .topbar { gap:12px; flex-shrink:0; }
+html[data-panel] .topbar .breadcrumb { flex:1; min-width:0; }
+html[data-panel="board"] :is(.chat-stage,.breadcrumb,#current-actions,.bottom-note),
+html[data-panel="task"] :is(#welcome,.suggestions), html[data-panel="board"] #new-draft, html[data-panel="task"] #new-draft { display:none!important; }
+html[data-panel="board"] .topbar { justify-content:flex-start; }
+html[data-panel="task"] .chat-stage:has(.welcome:not([hidden])) { padding:0; overflow:hidden; }
+html[data-panel="task"] .chat-stage:has(.welcome:not([hidden])) .conversation-scroll { display:block; }
+html[data-panel="task"] .chat-stage .conversation-scroll { flex:1; }
+html[data-panel="task"] .chat-stage:has(.welcome:not([hidden])) .composer-area { margin-block:auto 0; }
+html[data-panel="task"] .main-panel:has(.welcome:not([hidden])) {
+	background: linear-gradient(#101322ce,#111629eb), var(--sky, none) center/cover;
+}
+#work-strip, #work-sync { display:flex; align-items:center; padding:7px 22px; gap:14px; font-size:12px; background:#1d2136df; color:#adbade; flex-wrap:wrap; }
+#work-sync { color:#ffdba3; background:#392c27; overflow-wrap:anywhere; }
+#task-origin, #work-retry { margin-left:auto; color:#afcaff; }
+#work-overview { flex:1; min-height:0; padding:clamp(24px,5vw,82px); background:#101424d9; overflow:auto; }
+#work-overview > * { max-width:960px; margin-inline:auto; }
+.work-heading, .work-summary { display:flex; justify-content:space-between; align-items:center; gap:14px; }
+.work-brand { color:#93acec; font-size:12px; letter-spacing:.08em; }
+.work-heading h1 { font-size:26px; font-weight:600; margin:6px 0; }
+#board-create { display:flex; align-items:center; gap:9px; border:1px solid #6189f6; background:#274b9b; border-radius:9px; color:white; padding:10px 15px; }
+.work-summary { margin-block:12px 24px; color:#b2bcda; font-size:13px; flex-wrap:wrap; }
+#work-path { display:flex; align-items:center; gap:7px; overflow-wrap:anywhere; min-width:0; }
+#work-rows { display:grid; gap:7px; }
+#work-rows p { text-align:center; color:#a7b3d4; padding:40px; }
+#work-rows button { color:#a8b4d2; background:#1c2137ef; border:1px solid #363e5b; border-radius:11px; padding:17px 20px; text-align:left; display:grid; grid-template-columns:minmax(0,1fr) 100px 100px 125px; align-items:center; gap:12px; font-size:13px; }
+#work-rows button:hover { border-color:#778ac1; }
+#work-rows strong { color:#edf1ff; font-size:15px; font-weight:500; }
+#work-rows :is(small,strong) { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+#work-rows time { text-align:right; }
+#work-rows [data-progress=running] span { color:#75e5c7; }
+#work-rows [data-progress=failed] span, #publish-error { color:#ffacb5; }
+#work-rows [data-progress=pending] span { color:#b5caff; }
+#publish-dialog { width:min(500px,94vw); }
+#publish-form { display:grid; gap:12px; }
+#publish-form label { font-size:13px; }
+#publish-form small { color:#b8c4e0; font-size:12px; }
+#publish-form :is(input,textarea) { box-sizing:border-box; width:100%; border-radius:9px; border:1px solid #475479; padding:12px; color:#eff3ff; font:inherit; background:#14182a; }
+#publish-form textarea { resize:vertical; min-height:110px; max-height:45vh; }
+#publish-dialog .primary-button { color:#122040; background:#acc5ff; border-color:#acc5ff; }
+@media (max-width:850px) {
+	html[data-panel] .breadcrumb :is(.workspace-label,.separator) { display:none; }
+	#work-rows button { grid-template-columns:minmax(0,1fr) auto; gap:7px; padding:14px; }
+	#work-overview { padding:18px; }
+	#work-strip { padding:4px 10px; gap:6px; }
+}
+@media (max-width:600px) {
+	html[data-panel] .topbar { gap:4px; padding-inline:10px; }
+	#panel-switch button, #publish-task, #work-strip button { padding:5px 7px; font-size:12px; }
+	html[data-panel="daily"] .topbar .breadcrumb { visibility:hidden; }
+	#task-route { display:none; }
+}
+[data-panel] #new-label { font-weight:inherit; }

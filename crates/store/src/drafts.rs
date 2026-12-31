@@ -10,7 +10,7 @@ use uuid::Uuid;
 
 // 只在第一次写草稿时建表。正文和附件分开，打字时不重写大文件。
 // new 代表尚未创建会话的输入框。它不占会话列表，也不会参与上下文、搜索或导出。
-const SCHEMA: &str = "
+pub(crate) const SCHEMA: &str = "
 	CREATE TABLE IF NOT EXISTS drafts_v1 (
 		slot TEXT PRIMARY KEY NOT NULL, revision TEXT NOT NULL, body TEXT NOT NULL
 	);
