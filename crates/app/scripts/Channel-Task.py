@@ -47,6 +47,24 @@ def forward(port, profile, channel, owner, event):
     return {"error": "没有对应的任务"}
 
 
+def from_hermes(port, profile, channel, owner, event):
+    """接收 Hermes 已通过来源检查的 MessageEvent。返回值交回原适配器，不主动发送。"""
+    source = event.source
+    expected = {"qq": "qqbot", "telegram": "telegram"}.get(channel)
+    if not expected or source.platform.value != expected:
+        return {"error": "事件与绑定渠道不一致"}
+    # 仅支持一对一私聊。与网关自己的准入检查叠加，缺字段时不降级到跨用户共用会话。
+    if (source.chat_type != "dm" or source.thread_id or not source.user_id
+            or str(source.user_id) != owner or str(source.chat_id) != owner):
+        return {"error": "私聊窗口与绑定用户不一致"}
+    if getattr(event, "media_urls", None):
+        return {"error": "当前只接收纯文本任务，请勿附带文件"}
+    if not event.message_id:
+        return {"error": "渠道消息缺少原始编号"}
+    data = dict(sender=owner, private=True, id=str(event.message_id), text=event.text)
+    return forward(port, profile, channel, owner, data)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", required=True, type=int)

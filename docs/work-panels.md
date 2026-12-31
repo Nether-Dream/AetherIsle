@@ -29,4 +29,10 @@ ND-Astralan · 2027-01-01
 - 本机接口为 `POST /api/personal/tasks` 与 `GET /api/personal/tasks`，使用既有的 `x-aetherisle-profile` 请求头核对目标档案。这个头用于避免写错档案，绝不是远程认证。GET 结果只供可信本机进程使用，勿直接转发给聊天对象。
 - POST 接收 `request_id`（非空 UUID）、`channel`、`title`（最多 120 字）和 `text`（最多 64 KiB）。只有日常界面使用的 chat 来源可附加当前档案已有会话的 `origin`。不接受模型、命令行、权限或工具配置字段。
 
+### Hermes 事件对接
+
+在本地 Hermes 的渠道准入检查之后，由可信插件对明确的任务指令调用 `await asyncio.to_thread(from_hermes, port, profile, channel, owner, event)`。函数接收网关已有的 `MessageEvent`。QQ 私聊在 Hermes 内部的平台名是 `qqbot`，其用户和会话标识均来自 `author.user_openid`，绑定时使用同一机器人下的 OpenID。Telegram 示例也仅接受会话 ID 与用户 ID 相等的普通私聊。平台、用户和窗口必须同时符合绑定，群组、线程和媒体不会降级成纯文本任务。
+
+调用方负责把返回值交回原来的适配器和私聊窗口，并关联原消息 ID。收到 `ignored` 时保留原来的聊天处理流程。网络异常要向投递者显示失败，重试使用相同消息编号。该函数是同步接入示例，没有直接注册或修改用户的 Hermes 网关。
+
 本轮未实现独立的 QQ 或 Telegram 登录服务、工作区文件编辑器、远端直接执行和自动跨会话记忆召回。任务接口和界面不依赖这些扩展。
