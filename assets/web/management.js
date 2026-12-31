@@ -381,7 +381,11 @@ const management = ( () => {
 				label.append( toggle() );
 				view.replaceChildren( text( "h2", title || name ), text( "small", name + " · " + detail ), label,
 					text( "h3", "插件提示词" ), text( "p", hint ),
-					button( "调整当前档案的注入顺序", () => el( "nav-preferences" ).click() ),
+					button( "调整当前档案的注入顺序", () => {
+						el( "nav-preferences" ).click();
+						el( "prompt-settings" ).open = true;
+						el( "prompt-settings" ).scrollIntoView?.( { block: "start" } );
+					} ),
 					button( "管理插件", () => show( "plugins" ) ) );
 			}
 			function configure() {

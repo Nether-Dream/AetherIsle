@@ -120,7 +120,12 @@ Created Time  ->  2026-10-25 21:50:00 Sun
 	</dialog>
 	<dialog id="prompt-preview" aria-labelledby="prompt-preview-title">
 		<div class="dialog-heading"><h2 id="prompt-preview-title">提示词预览</h2><button type="button" id="prompt-preview-close" class="close-dialog" aria-label="关闭" data-icon="close"></button></div>
-		<pre id="prompt-preview-text"></pre>
+		<div class="preview-modes">
+			<span id="preview-mode">按来源查看</span>
+			<label for="prompt-raw">查看发送原文<input id="prompt-raw" type="checkbox" role="switch" class="switch"></label>
+		</div>
+		<div id="prompt-sources"></div>
+		<pre id="prompt-preview-text" hidden></pre>
 	</dialog>
 	<dialog id="quick-profiles" aria-labelledby="quick-profiles-title">
 		<div class="dialog-heading"><h2 id="quick-profiles-title">切换档案</h2><button type="button" class="close-dialog" aria-label="关闭档案列表" data-icon="close"></button></div>
@@ -216,6 +221,7 @@ Created Time  ->  2026-10-25 21:50:00 Sun
 			</section>
 			<section class="settings-panel" hidden id="preferences" aria-labelledby="preferences-heading">
 				<div class="dialog-heading"><h2 id="preferences-heading">档案设置</h2></div>
+				<div id="prompt-notice" role="status" hidden></div>
 				<form id="preferences-form">
 					<div id="preference-fields">
 						<details id="identity-settings"><summary>称呼与头像</summary>
@@ -226,21 +232,24 @@ Created Time  ->  2026-10-25 21:50:00 Sun
 							<label class="switch-line">把填入的称呼告诉模型<input type="checkbox" id="share-names" class="switch" role="switch"></label>
 							<small>默认只在本地显示。打开后，称呼会随档案后续请求发给所选服务。头像始终留在本机。</small>
 						</details>
-						<div class="prompt-heading">
-							<h3>提示词 · 注入顺序</h3>
-							<button type="button" id="add-prompt" data-icon="plus">添加段落</button>
-							<button type="button" id="preview-prompt">预览注入内容</button>
-						</div>
-						<div id="prompt-list">
-							<div id="core-card">
-								<textarea id="core-prompt" aria-label="核心提示" maxlength="32768" rows="4" spellcheck="false" placeholder="留空后不发送核心提示"></textarea>
-								<div class="prompt-heading">
-									<button type="button" id="reset-core-prompt">恢复默认</button>
-									<button type="button" id="clear-core-prompt">清空</button>
+						<details id="prompt-settings">
+							<summary>提示词 · 注入顺序</summary>
+							<div class="prompt-heading">
+								<small>按住 Shift 点上移或下移可置顶或置底</small>
+								<button type="button" id="add-prompt" data-icon="plus">添加段落</button>
+								<button type="button" id="preview-prompt">预览注入内容</button>
+							</div>
+							<div id="prompt-list">
+								<div id="core-card">
+									<textarea id="core-prompt" aria-label="核心提示" maxlength="32768" rows="4" spellcheck="false" placeholder="留空后不发送核心提示"></textarea>
+									<div class="prompt-heading">
+										<button type="button" id="reset-core-prompt">恢复默认</button>
+										<button type="button" id="clear-core-prompt">清空</button>
+									</div>
 								</div>
 							</div>
-						</div>
-						<button type="button" class="secondary-button" id="no-prompt-plugin" data-icon="plugin" hidden>安装提示插件</button>
+							<button type="button" class="secondary-button" id="no-prompt-plugin" data-icon="plugin" hidden>安装提示插件</button>
+						</details>
 					</div>
 					<div class="dialog-actions preference-save">
 						<span id="preferences-result" role="status"></span>

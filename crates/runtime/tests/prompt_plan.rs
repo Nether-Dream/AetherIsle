@@ -47,6 +47,13 @@ async fn preview_matches_real_blocks_and_honours_both_scopes() {
 	let legacy = GLOBAL.replace( "aetherisle.", "aiws." );
 	checked( install_document( &home.0, legacy.as_bytes() ) );
 	checked( install_document( &home.0, PROFILE.as_bytes() ) );
+	use sha2::{ Digest, Sha256 };
+	checked( fs::create_dir( home.0.join( "config" ) ) );
+	let versions = serde_json::json!( {
+		"lab-notes": format!( "{:x}", Sha256::digest( PROFILE.as_bytes() ) ),
+		"star-note": format!( "{:x}", Sha256::digest( GLOBAL.as_bytes() ) )
+	} );
+	checked( fs::write( home.0.join( "config/bundled-plugins.json" ), versions.to_string() ) );
 	let initial = Hints::compose( &home.0, &profile, "默认", &PromptPlan::default() ).1;
 	assert_eq!( initial.rows.len(), 3 );
 	assert_eq!( initial.text, "默认" );
@@ -66,6 +73,11 @@ async fn preview_matches_real_blocks_and_honours_both_scopes() {
 	let blocks = checked( hints.context( SessionId::new(), &[] ).await );
 	assert_eq!( render_blocks( &blocks ), preview.text );
 	assert_eq!( blocks.len(), 4 );
+	assert!( preview.text.contains( "[插件 · star-note]（全局 · 静态提示）" ) );
+	assert!( preview.text.contains( "[随包插件 · lab-notes]（当前档案 · 静态提示）" ) );
+	assert!( !preview.text.contains( "[来源]" ) && !preview.text.contains( "无执行权限" ) );
+	assert!( preview.rows[2].plugin.as_ref().is_some_and( |source| source.bundled ) );
+	assert!( preview.rows[0].plugin.as_ref().is_some_and( |source| !source.bundled ) );
 	let mut rest = preview.text.as_str();
 	for part in [ "星海472", "插在中间", "整理实验记录", "本次称呼" ] {
 		let Some( ( _, tail ) ) = rest.split_once( part ) else { panic!( "缺失或顺序错误：{part}" ); };

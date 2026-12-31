@@ -643,6 +643,11 @@ fn supports_protocol_version(response: &Value, version: &str) -> bool {
 struct PluginState { enabled: bool }
 
 pub(crate) fn installed_manifest(directory: &Path) -> Result<PluginManifest, AgentError> {
+	installed_manifest_bytes(directory).map(|(manifest, _)| manifest)
+}
+
+// 提示来源的版本比对直接使用同一次检查过的字节，避免二次打开时清单已经换掉。
+pub(crate) fn installed_manifest_bytes(directory: &Path) -> Result<(PluginManifest, Vec<u8>), AgentError> {
 	let path = directory.join("plugin.json");
 	if !matches!(std::fs::symlink_metadata(directory), Ok(meta) if meta.is_dir() && !is_link_or_reparse(&meta))
 		|| !matches!(std::fs::symlink_metadata(&path), Ok(meta) if meta.is_file() && !is_link_or_reparse(&meta) && meta.len() <= 65536) {
@@ -650,7 +655,7 @@ pub(crate) fn installed_manifest(directory: &Path) -> Result<PluginManifest, Age
 	}
 	let bytes = match std::fs::read(path) { Ok(bytes) => bytes, Err(error) => return Err(AgentError::Io(error.to_string())) };
 	match parse_manifest(&bytes) {
-		Ok(manifest) if directory.file_name() == Some(std::ffi::OsStr::new(&manifest.name)) => Ok(manifest),
+		Ok(manifest) if directory.file_name() == Some(std::ffi::OsStr::new(&manifest.name)) => Ok((manifest, bytes)),
 		Ok(_) => Err(AgentError::InvalidInput("插件目录和清单名称不一致".into())),
 		Err(error) => Err(error),
 	}

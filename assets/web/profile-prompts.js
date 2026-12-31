@@ -10,7 +10,7 @@ function bindProfilePrompts( info, apply ) {
 	const el = byId, list = el( "prompt-list" ), core = el( "core-prompt" ), editor = el( "core-card" );
 	const form = el( "preferences-form" ), result = el( "preferences-result" ), save = el( "save-preferences" );
 	const edit = el( "prompt-edit" ), preview = el( "prompt-preview" );
-	const states = { active: "启用", off: "已关闭", empty: "内容为空", private: "未共享称呼", inactive: "插件未启用", missing: "插件不可用", budget: "超出插件提示额度" };
+	const states = { loading: "正在读取", active: "启用", off: "已关闭", empty: "内容为空", private: "未共享称呼", inactive: "插件未启用", missing: "插件不可用", budget: "超出插件提示额度" };
 	const source = { core: "核心提示", names: "共享称呼", plugin: "插件", custom: "自定义" };
 	let order, details = [], generation = 0, draft = false;
 	function node( tag, text ) {
@@ -37,11 +37,29 @@ function bindProfilePrompts( info, apply ) {
 		btn.onclick = run;
 		return btn;
 	}
-	function move( index, offset ) {
-		const target = index + offset;
-		if( target < 0 || target >= order.length ) { return; }
+	// 按钮尽量跟着鼠标走，遇到列表边界时由滚动容器自动限位。
+	function move( index, offset, jump ) {
+		const target = jump ? ( offset < 0 ? 0 : order.length - 1 ) : index + offset;
+		if( target === index || target < 0 || target >= order.length ) { return; }
+		const scroller = el( "preference-fields" ), selector = offset < 0 ? "[data-icon=up]" : "[data-icon=down]";
+		const previous = list.children[index].querySelector( selector ).getBoundingClientRect().top;
 		order.splice( target, 0, order.splice( index, 1 )[0] );
-		changed( target );
+		changed();
+		const row = list.children[target], button = row.querySelector( selector );
+		const focus = button.disabled ? row.querySelector( "[data-icon=more]" ) : button;
+		focus.focus( { preventScroll: true } );
+		scroller.scrollTop += button.getBoundingClientRect().top - previous;
+		// 到达首尾时，若整段放得下，就连正文一起露出来。
+		const anchor = row.offsetHeight <= scroller.clientHeight ? row : focus;
+		anchor.scrollIntoView?.( { block: "nearest", inline: "nearest", behavior: "instant" } );
+	}
+	const notice = el( "prompt-notice" ), requirement = "开启注入需要同时开启插件。";
+	let hideNotice;
+	function showRequirement() {
+		clearTimeout( hideNotice );
+		notice.hidden = false;
+		notice.textContent = requirement;
+		hideNotice = setTimeout( () => { notice.hidden = true; }, 3000 );
 	}
 	function insert( index, replace = false ) {
 		const item = replace ? order[index] : null;
@@ -88,8 +106,10 @@ function bindProfilePrompts( info, apply ) {
 			row.dataset.kind = item.kind;
 			const name = source[item.kind] + ( item.name ? " · " + item.name : "" );
 			const label = node( "strong", name );
-			const up = tool( "上移 " + name, "up", () => move( index, -1 ) );
-			const down = tool( "下移 " + name, "down", () => move( index, 1 ) );
+			const up = tool( "上移 " + name, "up", event => move( index, -1, event?.shiftKey ) );
+			const down = tool( "下移 " + name, "down", event => move( index, 1, event?.shiftKey ) );
+			up.title += " · Shift + 单击置顶";
+			down.title += " · Shift + 单击置底";
 			const more = tool( "操作 " + name, "more", () => menu( more, index ) );
 			up.disabled = index === 0;
 			down.disabled = index === order.length - 1;
@@ -98,7 +118,14 @@ function bindProfilePrompts( info, apply ) {
 			toggle.type = "checkbox";
 			toggle.setAttribute( "role", "switch" );
 			toggle.setAttribute( "aria-label", "注入 " + name );
+			// 插件总开关和档案内的注入开关独立。拦截点击也适用于键盘空格。
+			toggle.onclick = event => {
+				if( row.dataset.state !== "inactive" ) { return; }
+				event.preventDefault();
+				showRequirement();
+			};
 			toggle.onchange = () => {
+				if( row.dataset.state === "inactive" ) { toggle.checked = false; return; }
 				item.enabled = toggle.checked;
 				dirty();
 				refresh();
@@ -107,6 +134,13 @@ function bindProfilePrompts( info, apply ) {
 			bar.append( node( "span", String( index + 1 ).padStart( 2, "0" ) ), label, node( "small" ), controls );
 			row.append( bar );
 			row.oncontextmenu = event => menu( more, index, event );
+			// 只在排序工具栏响应快捷键，保留文本框里的 Shift 选区操作。
+			controls.addEventListener( "keydown", event => {
+				if( !event.shiftKey || event.ctrlKey || event.metaKey || event.altKey || event.isComposing ) { return; }
+				if( event.key !== "ArrowUp" && event.key !== "ArrowDown" ) { return; }
+				event.preventDefault();
+				move( index, event.key === "ArrowUp" ? -1 : 1, true );
+			} );
 			if( item.kind === "core" ) { row.append( editor ); }
 			else {
 				row.append( node( "p", item.text ) );
@@ -133,15 +167,15 @@ function bindProfilePrompts( info, apply ) {
 		order.forEach( ( item, index ) => {
 			const row = list.children[index];
 			const detail = details.find( entry => entry.item.kind === item.kind && entry.item.name === item.name );
-			const reason = detail?.state;
-			const blocked = [ "inactive", "missing", "private" ].includes( reason );
+			const reason = detail?.state ?? ( item.kind === "plugin" ? "loading" : null );
+			const blocked = [ "loading", "inactive", "missing", "private" ].includes( reason );
 			const status = blocked ? reason : !item.enabled ? "off" : item.kind === "core" ? core.value.trim() ? "active" : "empty" : reason || "active";
 			const toggle = row.querySelector( ".switch" );
 			toggle.checked = item.enabled && !blocked;
-			toggle.disabled = blocked;
+			toggle.disabled = blocked && reason !== "inactive";
 			if( item.kind === "plugin" ) {
 				row.querySelector( ":scope > button" ).hidden = reason !== "inactive";
-				toggle.title = reason === "inactive" ? "先在插件设置中启用，再选择是否注入" : "只调整本档案的提示词";
+				toggle.title = reason === "inactive" ? requirement : "只调整本档案的提示词";
 			}
 			row.dataset.state = status;
 			row.querySelector( "small" ).textContent = states[status];
@@ -149,6 +183,39 @@ function bindProfilePrompts( info, apply ) {
 		} );
 	}
 
+	// 来源卡片供本地核对；“发送原文”直接显示运行时结果，不在前端重拼。
+	const raw = el( "prompt-raw" ), rendered = el( "prompt-preview-text" ), sources = el( "prompt-sources" );
+	raw.onchange = () => {
+		rendered.hidden = !raw.checked;
+		sources.hidden = raw.checked;
+		el( "preview-mode" ).textContent = raw.checked ? "发送原文" : "按来源查看";
+	};
+	function showSources( data ) {
+		sources.replaceChildren();
+		for( const [ index, row ] of data.rows.entries() ) {
+			if( row.state !== "active" ) { continue; }
+			const { item, plugin } = row;
+			const card = node( "section" ), title = node( "header" );
+			const type = plugin?.bundled ? "随包插件" : source[item.kind];
+			const label = plugin?.page || item.name;
+			title.append( node( "span", String( index + 1 ).padStart( 2, "0" ) ),
+				node( "strong", label ? type + " · " + label : type ) );
+			card.append( title );
+			if( plugin ) {
+				const scope = plugin.scope === "profile" ? "当前档案" : "全局";
+				card.append( node( "small", [ item.name, plugin.version, scope, "静态提示" ].filter( Boolean ).join( " · " ) ) );
+			}
+			card.append( node( "pre", row.content.trim() ) );
+			sources.append( card );
+		}
+		if( !sources.childElementCount ) { sources.append( node( "p", "当前没有启用的提示词" ) ); }
+		rendered.textContent = data.text;
+		raw.disabled = !data.text;
+		if( raw.disabled ) { raw.checked = false; }
+		raw.onchange();
+		if( !preview.open ) { preview.showModal(); }
+		preview.scrollTop = 0;
+	}
 	// 返回的是当前草稿的真实拼装结果。过期响应不能把刚刚移动或关闭的段落改回去。
 	async function refresh( showPreview = false ) {
 		const token = ++generation;
@@ -165,10 +232,7 @@ function bindProfilePrompts( info, apply ) {
 			// 新安装的插件和首次共享的称呼由后端补入。仅更新状态时保留光标与选区。
 			if( next.length !== order.length ) { order = next; render(); }
 			else { paint(); }
-			if( showPreview ) {
-				el( "prompt-preview-text" ).textContent = data.text || "当前没有启用的提示词";
-				if( !preview.open ) { preview.showModal(); }
-			}
+			if( showPreview ) { showSources( data ); }
 		} catch( error ) { if( token === generation ) { result.textContent = error.message; } }
 	}
 	function changed( index ) {
@@ -179,6 +243,7 @@ function bindProfilePrompts( info, apply ) {
 	}
 	const defaultCore = info.default_core_prompt ?? "";
 	function open() {
+		notice.hidden = true;
 		if( !draft ) {
 			personalUI.editIdentity();
 			core.value = info.preferences.core_prompt ?? defaultCore;

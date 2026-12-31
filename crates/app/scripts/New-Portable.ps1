@@ -45,8 +45,13 @@ Copy-PortableFile (Join-Path $repo 'LICENSE') (Join-Path $root 'LICENSE')
 Copy-PortableFile (Join-Path $repo 'assets/web/markdown-it.LICENSE') (Join-Path $root 'markdown-it.LICENSE')
 [IO.File]::WriteAllText((Join-Path $root 'AetherIsle.portable'), "Keep this file beside AetherIsle.exe to use the data in this folder. See README.md.")
 # 直接从仓库安装，发行目录只保留 plugins 中的一份，初始状态为停用。
+$versions = [ordered]@{}
 foreach ($example in $examples) {
     & $exe --portable plugins install $example.DirectoryName
     if ($LASTEXITCODE -ne 0) { throw "Could not install $($example.Directory.Name)." }
+    $installed = Join-Path $root "plugins/$($example.Directory.Name)/plugin.json"
+    $versions[$example.Directory.Name] = (Get-FileHash -LiteralPath $installed -Algorithm SHA256).Hash
 }
+# 仅记录本包中示例清单的版本，用户更换后同名插件不会被误判为随包版本。
+[IO.File]::WriteAllText((Join-Path $root 'config/bundled-plugins.json'), ($versions | ConvertTo-Json))
 Write-Output $root

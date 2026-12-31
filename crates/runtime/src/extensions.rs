@@ -194,7 +194,7 @@ pub fn set_enabled_for( home: &Path, profile: &Path, name: &str, value: bool ) -
 
 #[ path = "prompt_plan.rs" ]
 mod prompt_plan;
-pub use prompt_plan::{ PromptItem, PromptPlan, PromptPreview, PromptRow };
+pub use prompt_plan::{ PluginSource, PromptItem, PromptPlan, PromptPreview, PromptRow };
 
 #[ async_trait ]
 impl ContextProvider for Hints {

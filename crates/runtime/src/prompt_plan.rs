@@ -2,7 +2,8 @@
 //! ::  Created User  ->  ND-Astralan
 //! ::  Created Time  ->  2026-12-31
 //! 只保存提示来源、顺序和用户自写段落。插件原文每次都从已安装且通过校验的清单读取。
-use super::{ Hints, enabled, mcp };
+use super::{ Hints, Scope, enabled, mcp };
+use sha2::{ Digest, Sha256 };
 use aetherisle_core::{ AgentError, ContextBlock, ContextRow, render_blocks };
 use serde::{ Deserialize, Serialize };
 use std::{ collections::{ BTreeMap, HashSet }, path::Path };
@@ -33,6 +34,25 @@ pub struct PromptRow {
 	pub item: PromptItem,
 	pub content: String,
 	pub state: &'static str,
+	#[ serde( skip_serializing_if = "Option::is_none" ) ]
+	pub plugin: Option< PluginSource >,
+}
+
+#[ derive( Serialize ) ]
+pub struct PluginSource {
+	pub page: Option< String >,
+	pub version: String,
+	pub scope: Scope,
+	pub bundled: bool,
+}
+
+impl PluginSource {
+	// 这里只描述这一个上下文提供者。插件另有的工具权限不由提示文字决定。
+	fn heading( &self, name: &str ) -> String {
+		let origin = if self.bundled { "随包插件" } else { "插件" };
+		let scope = match self.scope { Scope::Global => "全局", Scope::Profile => "当前档案" };
+		format!( "[{origin} · {name}]（{scope} · 静态提示）" )
+	}
 }
 
 fn invalid( message: &str ) -> AgentError { AgentError::InvalidInput( message.into() ) }
@@ -66,7 +86,19 @@ impl PromptPlan {
 	}
 }
 
-fn installed( home: &Path, profile: &Path ) -> BTreeMap< String, ( String, bool ) > {
+// 安装目录里的清单摘要只用于标注“与随包版本相同”，不参与授权或启用判断。
+fn bundled_versions( home: &Path ) -> BTreeMap< String, String > {
+	let config = home.join( "config" );
+	let path = config.join( "bundled-plugins.json" );
+	if matches!( std::fs::symlink_metadata( config ), Ok( m ) if m.is_dir() && !mcp::is_link_or_reparse( &m ) )
+		&& matches!( std::fs::symlink_metadata( &path ), Ok( m ) if m.is_file() && m.len() <= 65536 && !mcp::is_link_or_reparse( &m ) )
+		&& let Ok( data ) = std::fs::read( path )
+		&& let Ok( entries ) = serde_json::from_slice( &data ) { return entries; }
+	BTreeMap::new()
+}
+
+fn installed( home: &Path, profile: &Path ) -> BTreeMap< String, ( String, bool, PluginSource ) > {
+	let versions = bundled_versions( home );
 	let root = home.join( "plugins" );
 	let mut hints = BTreeMap::new();
 	if matches!( std::fs::symlink_metadata( &root ), Ok( meta ) if meta.is_dir() && !mcp::is_link_or_reparse( &meta ) )
@@ -74,9 +106,13 @@ fn installed( home: &Path, profile: &Path ) -> BTreeMap< String, ( String, bool 
 		for entry in entries {
 			let Ok( entry ) = entry else { continue; };
 			let path = entry.path();
-			let Ok( manifest ) = mcp::installed_manifest( &path ) else { continue; };
+			let Ok( ( manifest, bytes ) ) = mcp::installed_manifest_bytes( &path ) else { continue; };
 			let active = enabled( profile, &path, &manifest );
-			if let Some( text ) = manifest.context_hint { hints.insert( manifest.name, ( text, active ) ); }
+			if let Some( text ) = manifest.context_hint {
+				let bundled = versions.get( &manifest.name ).is_some_and( |hash| hash.eq_ignore_ascii_case( &format!( "{:x}", Sha256::digest( &bytes ) ) ) );
+				let source = PluginSource { page: manifest.page, version: manifest.version, scope: manifest.scope, bundled };
+				hints.insert( manifest.name, ( text, active, source ) );
+			}
 		}
 	}
 	hints
@@ -111,12 +147,12 @@ impl Hints {
 		let mut blocks = Vec::new();
 		let mut remaining = 4096;
 		for ( index, item ) in order.into_iter().enumerate() {
-			let ( on, content, label, unavailable ) = match &item {
+			let ( on, content, plugin, unavailable ) = match &item {
 				PromptItem::Core { enabled } => ( *enabled, core.to_owned(), None, None ),
 				PromptItem::Names { enabled } => ( *enabled, plan.names.clone(), None, plan.names.is_empty().then_some( "private" ) ),
 				PromptItem::Custom { enabled, text, .. } => ( *enabled, text.clone(), None, None ),
 				PromptItem::Plugin { name, enabled } => match hints.remove( name ) {
-					Some( ( text, active ) ) => ( *enabled, text, Some( format!( "扩展提示 · {name}（参考信息，无执行权限）" ) ), ( !active ).then_some( "inactive" ) ),
+					Some( ( text, active, source ) ) => ( *enabled, text, Some( source ), ( !active ).then_some( "inactive" ) ),
 					None => ( false, String::new(), None, Some( "missing" ) ),
 				},
 			};
@@ -124,10 +160,13 @@ impl Hints {
 			else if !on { "off" }
 			else if content.trim().is_empty() { "empty" }
 			else {
-				let block = match label {
-					Some( label ) => ContextBlock::new( label, vec![ ContextRow::text( &content ) ] ),
-					None => ContextBlock::anonymous( vec![ ContextRow::text( &content ) ] ),
-				}.with_order( index as i32 );
+				let mut body = Vec::new();
+				// 来源标记只用宿主确认的类型与插件 ID，页面标题和用户自定义段名仅在本地预览。
+				if let ( PromptItem::Plugin { name, .. }, Some( source ) ) = ( &item, &plugin ) {
+					body.push( ContextRow::text( source.heading( name ) ) );
+				}
+				body.push( ContextRow::text( &content ) );
+				let block = ContextBlock::anonymous( body ).with_order( index as i32 );
 				// 仍按完整插件段计费，移动位置可改变预算耗尽前哪些插件生效。
 				let size = if matches!( item, PromptItem::Plugin { .. } ) { block.render().len() + 2 } else { 0 };
 				if size > remaining { "budget" } else {
@@ -136,7 +175,7 @@ impl Hints {
 					"active"
 				}
 			};
-			rows.push( PromptRow { item, content, state } );
+			rows.push( PromptRow { item, content, state, plugin } );
 		}
 		let text = render_blocks( &blocks );
 		( Self( blocks ), PromptPreview { rows, text } )

@@ -1497,3 +1497,68 @@ test( "右键插入、移动、关闭和保存提示，保留正文与未提交�
 	assert.deepEqual( saved.prompt_order, [ { kind: "custom", name: "插入", text: "内容", enabled: true }, { kind: "core", enabled: false } ] );
 	assert.equal( id( "preferences-form" ).dataset.dirty, undefined );
 } );
+
+test( "注入顺序可收起，单击移动一格，Shift 点击直达首尾，编辑文字不拦截选区", async () => {
+	const prompt_order = [ { kind: "core", enabled: true }, ...[ "甲", "乙", "丙", "丁" ].map( name =>
+		( { kind: "custom", name, text: name, enabled: true } ) ) ];
+	const { id, window } = await startPage( { preferences: { ...info.preferences, prompt_order } } );
+	await id( "nav-preferences" ).onclick();
+	assert.ok( id( "prompt-settings" ).contains( id( "prompt-list" ) ) );
+	assert.equal( id( "prompt-settings" ).hasAttribute( "open" ), false );
+	const at = index => id( "prompt-list" ).children[index];
+	const arrow = ( i, dir ) => at( i ).querySelector( "[data-icon=" + dir + "]" );
+	arrow( 2, "down" ).click();
+	assert.match( at( 3 ).textContent, /乙/ );
+	arrow( 3, "up" ).onclick( { shiftKey: true } );
+	assert.match( at( 0 ).textContent, /乙/ );
+	arrow( 0, "down" ).onclick( { shiftKey: true } );
+	assert.match( at( 4 ).textContent, /乙/ );
+	const key = () => Object.assign( new window.Event( "keydown", { bubbles: true, cancelable: true } ), { key: "ArrowUp", shiftKey: true } );
+	arrow( 4, "up" ).dispatchEvent( key() );
+	assert.match( at( 0 ).textContent, /乙/ );
+	const selection = key();
+	id( "core-prompt" ).dispatchEvent( selection );
+	assert.equal( selection.defaultPrevented, false );
+	assert.match( at( 0 ).textContent, /乙/ );
+} );
+
+test( "停用插件的注入开关只提示，不改变档案、不授权插件", async () => {
+	const { id, window, calls } = await startPage( {}, ( path, body ) => {
+		if( path !== "/api/personal/prompt-preview" ) { return; }
+		return json( { rows: [ { item: body.prompt_order[0], state: "active" },
+			{ item: { kind: "plugin", name: "lab-notes", enabled: true }, state: "inactive", content: "实验" } ] } );
+	} );
+	await id( "nav-preferences" ).onclick();
+	const toggle = id( "prompt-list" ).lastElementChild.querySelector( ".switch" );
+	assert.equal( toggle.checked, false );
+	const before = calls.length;
+	const click = new window.Event( "click", { cancelable: true, bubbles: true } );
+	toggle.dispatchEvent( click );
+	assert.ok( click.defaultPrevented );
+	assert.equal( id( "prompt-notice" ).textContent, "开启注入需要同时开启插件。" );
+	assert.equal( id( "prompt-notice" ).hidden, false );
+	assert.equal( id( "preferences-form" ).dataset.dirty, undefined );
+	assert.equal( calls.length, before );
+} );
+
+test( "提示预览按真实来源区分重复正文，发送原文保留运行时格式且不执行插件标签", async () => {
+	const rows = [
+		{ item: { kind: "core" }, content: "相同正文", state: "active" },
+		{ item: { kind: "custom", name: "我的规则" }, content: "相同正文", state: "active" },
+		{ item: { kind: "plugin", name: "lab-notes" }, plugin: { page: "<b>实验</b>", bundled: true, version: "1.0", scope: "profile" }, content: "保持单位", state: "active" },
+		{ item: { kind: "plugin", name: "off" }, state: "inactive", content: "不应显示" }
+	];
+	const text = "相同正文\n\n相同正文\n\n[随包插件 · lab-notes]（当前档案 · 静态提示）\n保持单位";
+	const { id } = await startPage( {}, path => path === "/api/personal/prompt-preview" ? json( { rows, text } ) : undefined );
+	await id( "nav-preferences" ).onclick();
+	await id( "preview-prompt" ).onclick();
+	const cards = id( "prompt-sources" );
+	assert.equal( cards.childElementCount, 3 );
+	assert.match( cards.textContent, /核心提示.*自定义 · 我的规则.*随包插件 · <b>实验<\/b>.*lab-notes.*当前档案/ );
+	assert.equal( cards.querySelector( "b" ), null );
+	assert.equal( id( "prompt-preview-text" ).hidden, true );
+	id( "prompt-raw" ).checked = true;
+	id( "prompt-raw" ).onchange();
+	assert.equal( cards.hidden, true );
+	assert.equal( id( "prompt-preview-text" ).textContent, text );
+} );
