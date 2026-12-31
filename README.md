@@ -88,9 +88,9 @@ cargo +stable-x86_64-pc-windows-msvc build --manifest-path desktop/Cargo.toml --
 
 | Crate | 职责 | 
 | ----- | ----- | 
-| `crates/core` | 类型化消息与 ID、模型 / 工具 / 存储抽象、回合循环、注入块、事件背压与取消令牌 | 
-| `crates/store` | SQLite 事务存储、会话与分支恢复、事实库（FTS + HRR 混合检索）、反馈账与压缩检查点 | 
-| `crates/runtime` | 多协议 HTTP 客户端、配置与认证、内置工具、插件/MCP 发现、上下文构建与本地资源管理 | 
+| `crates/core` | 类型化消息与 ID、模型 / 工具 / 存储抽象、回合循环、注入块、事件背压与取消令牌 |
+| `crates/store` | SQLite 事务存储、会话与分支恢复、事实库（FTS + HRR 混合检索）、反馈账与压缩检查点 |
+| `crates/runtime` | 多协议 HTTP 客户端、配置与认证、内置工具、插件/MCP 发现、上下文构建与本地资源管理 |
 | `crates/app` | CLI、TUI、Web 服务（仅绑定本机回环地址）与编译期嵌入的前端页面 | 
 
 ### 关键工程约束
