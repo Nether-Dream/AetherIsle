@@ -3,7 +3,7 @@
 //! ::  Created Time  ->  2026-12-18
 //! 连接和模型目录跟随便携档案。手填密钥只在当前进程有效，永远不序列化。
 use super::{ invalid, AgentError, PathBuf, RuntimeConfig };
-use hermes_runtime::ProviderProtocol;
+use aetherisle_runtime::ProviderProtocol;
 use serde::{ Deserialize, Serialize };
 
 #[ derive( Clone, Default, Serialize, Deserialize ) ]
@@ -83,10 +83,10 @@ impl Service {
 				if let Err( error ) = custom_endpoint( &self.endpoint, self.key.is_some() ) { return Err( error ); }
 				None
 			},
-			name if hermes_runtime::personal_providers().any( |p| p.name == name && p.base_url == self.endpoint && p.protocol == self.protocol ) => Some( name ),
+			name if aetherisle_runtime::personal_providers().any( |p| p.name == name && p.base_url == self.endpoint && p.protocol == self.protocol ) => Some( name ),
 			_ => return Err( invalid( "预设地址或协议不匹配，请使用自定义接口" ) ),
 		};
-		let mut config = match hermes_runtime::personal_connection( home, workspace, preset, self.endpoint.clone(), model.id.clone(), self.key.as_deref() ) {
+		let mut config = match aetherisle_runtime::personal_connection( home, workspace, preset, self.endpoint.clone(), model.id.clone(), self.key.as_deref() ) {
 			Ok( config ) => config, Err( error ) => return Err( error ),
 		};
 		config.provider.protocol = self.protocol;
@@ -95,7 +95,7 @@ impl Service {
 			if !( 1024..=4_000_000 ).contains( &policy.budget ) || !( 1..=100 ).contains( &policy.keep ) {
 				return Err( invalid( "请检查输入预算（1024 至 4000000）和保留轮数（1 至 100）" ) );
 			}
-			let options = hermes_core::CompressionOptions {
+			let options = aetherisle_core::CompressionOptions {
 				max_estimated_tokens: policy.budget, trigger_estimated_tokens: policy.trigger,
 				keep_recent_turns: policy.keep, max_summary_chars: ( policy.budget / 4 ).min( 8000 ),
 			};

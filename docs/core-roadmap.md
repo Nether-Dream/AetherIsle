@@ -34,8 +34,8 @@
 精简构建和使用说明见 [README](../README.md#个人精简版)。本机 Windows x64 MSVC 离线构建通过。单独放置 EXE，进程 PATH 只保留 Windows 系统目录，验证启动、记忆与检索、重启续接、会话压缩、独立 MCP 服务发现及调用。模拟服务只监听本机，不使用真实模型凭据。完整版通过工作区所有目标编译检查。尚未在全新安装的系统上验证部署，也未实测本地语音模型。
 
 ~~~powershell
-cargo test --locked -p hermes_runtime --no-default-features --lib memory recall retrieved_facts
-cargo test --locked -p hermes_runtime --no-default-features --test compression_flow --test text_runtime
+cargo test --locked -p aetherisle_runtime --no-default-features --lib memory recall retrieved_facts
+cargo test --locked -p aetherisle_runtime --no-default-features --test compression_flow --test text_runtime
 cargo check --locked --workspace --all-targets
 ~~~
 
@@ -79,8 +79,8 @@ cargo check --locked --workspace --all-targets
 
 ## 立项时的代码依据
 
-- [档案](../crates/hermes_runtime/src/profiles.rs)的清单保存格式、名称和工作区。[备份](../crates/hermes_runtime/src/backup.rs)已有 SQLite 快照和恢复保护，文件清单尚未包含 `profile.json`、`plugins/`、`mcp-servers/`。恢复应保留身份，另行并存运行的副本应显式分支。
-- [请求引擎](../crates/hermes_core/src/engine.rs)已有上下文检查、压缩和用量记录。[记忆审核](../crates/hermes_runtime/src/memory.rs)中的 `committed` 只表示审核接受。沿用旧记录含义，不能批量当作已写入事实。
-- [上下文组装](../crates/hermes_runtime/src/context.rs)直接持有 AiwsMemory。[Hermes 插件宿主](../crates/hermes_runtime/src/hermes_plugin_host.py)支持工具和部分钩子，缺少记忆提供者注册。[运行时依赖](../crates/hermes_runtime/Cargo.toml)仍直接引入 ort 和语音库。
+- [档案](../crates/runtime/src/profiles.rs)的清单保存格式、名称和工作区。[备份](../crates/runtime/src/backup.rs)已有 SQLite 快照和恢复保护，文件清单尚未包含 `profile.json`、`plugins/`、`mcp-servers/`。恢复应保留身份，另行并存运行的副本应显式分支。
+- [请求引擎](../crates/core/src/engine.rs)已有上下文检查、压缩和用量记录。[记忆审核](../crates/runtime/src/memory.rs)中的 `committed` 只表示审核接受。沿用旧记录含义，不能批量当作已写入事实。
+- [上下文组装](../crates/runtime/src/context.rs)直接持有 AiwsMemory。[Hermes 插件宿主](../crates/runtime/src/hermes_plugin_host.py)支持工具和部分钩子，缺少记忆提供者注册。[运行时依赖](../crates/runtime/Cargo.toml)仍直接引入 ort 和语音库。
 
 暂缓多 Agent 调度、自动改写身份、生产档案迁移和莉莉丝专用规范。04 先落实低能力模型只能提交候选的宿主约束，覆盖事实工具、文件工具及其他可写通道。权限未闭合之前不让辅助模型直接维护正式档案。

@@ -1,4 +1,4 @@
-//! ::  Project Path  ->  HermesAgent :: crates/app/tests/native_speech_worker.rs :: main
+//! ::  Project Path  ->  AetherIsle :: crates/app/tests/native_speech_worker.rs :: main
 //! ::  Created User  ->  Studio :: Ep
 //! ::  Created Time  ->  2026-10-26 12:57:00 Mon
 

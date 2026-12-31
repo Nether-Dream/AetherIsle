@@ -4,7 +4,7 @@
 //! 预设、是否显示调节入口、当前选择是三件事。选择默认只清空当前选择。
 
 use super::{ AgentError, invalid, services::Model };
-use hermes_runtime::{ EffortFormat, ProviderOptions, ProviderProtocol };
+use aetherisle_runtime::{ EffortFormat, ProviderOptions, ProviderProtocol };
 use serde::{ Deserialize, Serialize };
 use std::{ collections::BTreeMap, sync::LazyLock };
 
@@ -111,7 +111,7 @@ mod tests {
 		assert!( !presets().is_empty() );
 		let mut keys = std::collections::HashSet::new();
 		for group in presets() {
-			let Some( source ) = hermes_runtime::personal_providers().find( |entry| entry.name == group.provider ) else { panic!( "服务商错别字" ); };
+			let Some( source ) = aetherisle_runtime::personal_providers().find( |entry| entry.name == group.provider ) else { panic!( "服务商错别字" ); };
 			assert!( !group.models.is_empty() && !group.levels.is_empty() );
 			for id in &group.models {
 				assert!( keys.insert( ( &group.provider, id ) ) );

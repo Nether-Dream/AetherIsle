@@ -1,10 +1,10 @@
-//! ::  Project Path  ->  HermesAgent :: crates/app/src/attachments.rs :: main
+//! ::  Project Path  ->  AetherIsle :: crates/app/src/attachments.rs :: main
 //! ::  Created User  ->  Studio :: Ep
 //! ::  Created Time  ->  2026-10-26 02:14:00 Mon
 
 use std::path::{ Path, PathBuf };
 use base64::{ Engine, engine::general_purpose::STANDARD };
-use hermes_core::{ AgentError, InputAttachment };
+use aetherisle_core::{ AgentError, InputAttachment };
 use tokio::io::AsyncReadExt;
 use tokio_util::sync::CancellationToken;
 
@@ -14,7 +14,7 @@ fn extension( path: &Path ) -> String {
 
 // ND-Astralan · 桌面、Web、CLI 和队列共用同一入口。先解析，再接收这条消息。
 // 传入的 text 不可信，始终用本次提供的文件字节生成，绝不按 name 查找服务器文件。
-pub async fn prepare( mut attachments: Vec< InputAttachment >, engine: &hermes_core::Engine, cancel: CancellationToken ) -> Result< Vec< InputAttachment >, AgentError > {
+pub async fn prepare( mut attachments: Vec< InputAttachment >, engine: &aetherisle_core::Engine, cancel: CancellationToken ) -> Result< Vec< InputAttachment >, AgentError > {
 	if let Err( error ) = InputAttachment::check_size( &attachments ) { return Err( error ); }
 	let mut needs_text = false;
 	for part in &mut attachments {
@@ -50,7 +50,7 @@ fn extract_files( mut attachments: Vec< InputAttachment >, cancel: &Cancellation
 			Err( _ ) => return Err( AgentError::InvalidInput( format!( "「{name}」编码无效，请重新添加" ) ) ),
 		};
 		let kind = extension( Path::new( name ) );
-		*text = match hermes_runtime::document_text( &kind, bytes, cancel ) {
+		*text = match aetherisle_runtime::document_text( &kind, bytes, cancel ) {
 			Ok( value ) if value.trim().is_empty() => return Err( AgentError::InvalidInput( format!( "「{name}」没有可读取的文字，扫描件可转为图片再发送" ) ) ),
 			Ok( value ) => value,
 			Err( AgentError::Cancelled ) => return Err( AgentError::Cancelled ),
@@ -62,7 +62,7 @@ fn extract_files( mut attachments: Vec< InputAttachment >, cancel: &Cancellation
 	Ok( attachments )
 }
 
-pub async fn load( paths: &[ PathBuf ], engine: &hermes_core::Engine ) -> Result< Vec< InputAttachment >, AgentError > {
+pub async fn load( paths: &[ PathBuf ], engine: &aetherisle_core::Engine ) -> Result< Vec< InputAttachment >, AgentError > {
 	if paths.len() > 8 { return Err( AgentError::LimitExceeded( "最多 8 个附件".into() ) ); }
 	let mut attachments = Vec::new();
 	for path in paths {

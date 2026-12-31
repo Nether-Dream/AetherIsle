@@ -1,9 +1,9 @@
-//! ::  Project Path  ->  HermesAgent :: crates/app/src/git_workspace.rs :: main
+//! ::  Project Path  ->  AetherIsle :: crates/app/src/git_workspace.rs :: main
 //! ::  Created User  ->  Studio :: Ep
 //! ::  Created Time  ->  2026-10-26 14:00:10 Mon
 
 use std::{ path::{ Path, PathBuf }, process::Stdio, time::Duration };
-use hermes_core::AgentError;
+use aetherisle_core::AgentError;
 use serde::Deserialize;
 use serde_json::{ Value, json };
 use tokio::io::AsyncReadExt;

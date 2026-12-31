@@ -1,4 +1,4 @@
-#! ::  Project Path  ->  HermesAgent :: crates/app/Cargo.toml :: Cargo
+#! ::  Project Path  ->  AetherIsle :: crates/app/Cargo.toml :: Cargo
 #! ::  Created User  ->  Studio :: Ep
 #! ::  Created Time  ->  2026-10-25 21:50:00 Sun
 
@@ -12,13 +12,13 @@ license.workspace = true
 
 [ features ]
 default = [ "native-speech" ]
-native-speech = [ "hermes_runtime/native-speech" ]
+native-speech = [ "aetherisle_runtime/native-speech" ]
 
 [ dependencies ]
 base64.workspace = true
-hermes_core.workspace = true
-hermes_store.workspace = true
-hermes_runtime.workspace = true
+aetherisle_core.workspace = true
+aetherisle_store.workspace = true
+aetherisle_runtime.workspace = true
 axum.workspace = true
 clap.workspace = true
 futures-util.workspace = true

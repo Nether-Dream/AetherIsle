@@ -1,12 +1,12 @@
-//! ::  Project Path  ->  HermesAgent :: crates/app/src/tui.rs :: main
+//! ::  Project Path  ->  AetherIsle :: crates/app/src/tui.rs :: main
 //! ::  Created User  ->  Studio :: Ep
 //! ::  Created Time  ->  2026-10-26 10:45:00 Mon
 
 use std::{ io::{ self, IsTerminal }, sync::Arc, time::Duration };
 use crossterm::{ ExecutableCommand, cursor::{ Hide, Show }, event::{ DisableBracketedPaste, EnableBracketedPaste, Event, EventStream, KeyCode, KeyEventKind, KeyModifiers }, terminal::{ EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode } };
 use futures_util::StreamExt;
-use hermes_core::{ AgentError, AgentEvent, Engine, Message, Session, SessionEndReason, SessionId, SessionStore };
-use hermes_store::SqliteStore;
+use aetherisle_core::{ AgentError, AgentEvent, Engine, Message, Session, SessionEndReason, SessionId, SessionStore };
+use aetherisle_store::SqliteStore;
 use ratatui::{ Terminal, backend::CrosstermBackend, layout::{ Constraint, Direction, Layout, Rect }, style::{ Color, Style }, widgets::{ Block, Borders, Clear, List, ListItem, Paragraph, Wrap } };
 use tokio::{ sync::mpsc, task::JoinHandle };
 use tokio_util::sync::CancellationToken;
@@ -24,7 +24,7 @@ impl Drop for Screen {
 	}
 }
 
-enum Dialog { None, NewSession( String ), Sessions { items: Vec< Session >, selected: usize }, Information { title: String, text: String, scroll: u16 }, Interaction { request: hermes_runtime::InteractionRequest, answer: String, index: usize, answers: serde_json::Map< String, serde_json::Value > } }
+enum Dialog { None, NewSession( String ), Sessions { items: Vec< Session >, selected: usize }, Information { title: String, text: String, scroll: u16 }, Interaction { request: aetherisle_runtime::InteractionRequest, answer: String, index: usize, answers: serde_json::Map< String, serde_json::Value > } }
 
 struct View { session: Session, model: String, history: String, streamed: String, input: String, cursor: usize, scroll: u16, follow_tail: bool, status: String, dialog: Dialog, busy: bool }
 
@@ -33,7 +33,7 @@ fn display_text( value: &str ) -> String { value.chars().filter( |character| !ch
 fn transcript( messages: &[ Message ] ) -> String {
 	let mut text = String::new();
 	for message in messages {
-		let role = match message { Message::User { .. } | Message::UserRich { .. } => "你", Message::Assistant { .. } | Message::AssistantRich { .. } => "Hermes", Message::Tool { name, .. } => name, Message::System { .. } => "系统资料" };
+		let role = match message { Message::User { .. } | Message::UserRich { .. } => "你", Message::Assistant { .. } | Message::AssistantRich { .. } => "智能体", Message::Tool { name, .. } => name, Message::System { .. } => "系统资料" };
 		text.push_str( &format!( "{role}\n{}\n\n", display_text( message.text() ) ) );
 	}
 	text
@@ -82,7 +82,7 @@ enum Update { Input( Option< Result< Event, io::Error > > ), Agent( Option< Agen
 
 async fn read_history( store: &SqliteStore, id: SessionId ) -> Result< String, AgentError > { match store.load_messages( id ).await { Ok( messages ) => Ok( transcript( &messages ) ), Err( error ) => Err( error ) } }
 
-pub async fn run( engine: Arc< Engine >, store: Arc< SqliteStore >, services: Arc< hermes_runtime::RuntimeServices >, config: &hermes_runtime::RuntimeConfig, session: Session ) -> Result< u8, AgentError > {
+pub async fn run( engine: Arc< Engine >, store: Arc< SqliteStore >, services: Arc< aetherisle_runtime::RuntimeServices >, config: &aetherisle_runtime::RuntimeConfig, session: Session ) -> Result< u8, AgentError > {
 	if !io::stdin().is_terminal() || !io::stdout().is_terminal() { return Err( AgentError::InvalidInput( "TUI需要交互终端；重定向输入请用 chat".into() ) ); }
 	let history = match read_history( &store, session.id ).await { Ok( history ) => history, Err( error ) => return Err( error ) };
 	let interactions = services.interactions.clone();
@@ -123,7 +123,7 @@ pub async fn run( engine: Arc< Engine >, store: Arc< SqliteStore >, services: Ar
 				}
 			},
 			Update::Agent( Some( event ) ) => match event {
-				AgentEvent::InputApplied { message } => view.streamed.push_str( &format!( "\n\n追加要求\n{}\n\nHermes\n", display_text( message.text() ) ) ),
+				AgentEvent::InputApplied { message } => view.streamed.push_str( &format!( "\n\n追加要求\n{}\n\n智能体\n", display_text( message.text() ) ) ),
 				AgentEvent::TextDelta { text } => view.streamed.push_str( &display_text( &text ) ),
 				AgentEvent::ToolStarted { call } => view.status = format!( "正在执行 {}", call.name ),
 				AgentEvent::ToolFinished { name, output, .. } => view.status = format!( "{}：{}", name, if output.is_error { "失败，请查看详情" } else { "完成" } ),
@@ -145,7 +145,7 @@ pub async fn run( engine: Arc< Engine >, store: Arc< SqliteStore >, services: Ar
 					match store.queue_list( view.session.id ).await {
 						Ok( pending ) => if let Some( next ) = pending.as_array().and_then( |items| items.first() ) && let Some( id ) = next[ "id" ].as_str() {
 							let worker = engine.clone(); let session = view.session.id; let id = id.to_owned(); let sender = events.clone(); let cancel = CancellationToken::new(); let signal = cancel.clone();
-							view.busy = true; view.streamed = format!( "你\n{}\n\nHermes\n", match next[ "text" ].as_str() { Some( text ) => text, None => "[附件]" } ); view.status = "正在发送排队消息…".into();
+							view.busy = true; view.streamed = format!( "你\n{}\n\n智能体\n", match next[ "text" ].as_str() { Some( text ) => text, None => "[附件]" } ); view.status = "正在发送排队消息…".into();
 							running = Some( Running { task: tokio::spawn( async move { match worker.run_queued_turn( session, &id, sender, signal ).await { Ok( _ ) => Ok( None ), Err( error ) => Err( error ) } } ), cancel } );
 						},
 						Err( error ) => view.status = error.to_string(),
@@ -217,9 +217,9 @@ pub async fn run( engine: Arc< Engine >, store: Arc< SqliteStore >, services: Ar
 					KeyCode::Enter if key.modifiers.intersects( KeyModifiers::ALT | KeyModifiers::SHIFT ) => { view.input.insert( view.cursor, '\n' ); view.cursor += 1; },
 					KeyCode::Enter if view.busy && !view.input.trim().is_empty() => {
 						if let Err( error ) = engine.validate_input( &view.input, &[] ) { view.status = error.to_string(); continue; }
-						let mode = if key.modifiers.contains( KeyModifiers::CONTROL ) { hermes_store::QueuedInputMode::Steer } else { hermes_store::QueuedInputMode::Queue };
+						let mode = if key.modifiers.contains( KeyModifiers::CONTROL ) { aetherisle_store::QueuedInputMode::Steer } else { aetherisle_store::QueuedInputMode::Queue };
 						match store.queue_add( view.session.id, Message::User { content: view.input.clone() }, mode ).await {
-							Ok( _ ) => { view.input.clear(); view.cursor = 0; view.status = if mode == hermes_store::QueuedInputMode::Steer { "已保存追加要求，整批工具结果完成后采用".into() } else { "已排队，本轮成功结束后发送；取消会保留队列".into() }; },
+							Ok( _ ) => { view.input.clear(); view.cursor = 0; view.status = if mode == aetherisle_store::QueuedInputMode::Steer { "已保存追加要求，整批工具结果完成后采用".into() } else { "已排队，本轮成功结束后发送；取消会保留队列".into() }; },
 							Err( error ) => view.status = error.to_string(),
 						}
 					},
@@ -238,7 +238,7 @@ pub async fn run( engine: Arc< Engine >, store: Arc< SqliteStore >, services: Ar
 						}
 						let text = std::mem::take( &mut view.input ); view.cursor = 0; view.busy = true; view.follow_tail = true; view.status = "正在思考…".into();
 						let command = text.starts_with( '/' );
-						view.streamed = if command { String::new() } else { format!( "你\n{text}\n\nHermes\n" ) };
+						view.streamed = if command { String::new() } else { format!( "你\n{text}\n\n智能体\n" ) };
 						let worker = engine.clone(); let mut session = view.session.clone(); let sender = events.clone(); let cancel = CancellationToken::new(); let signal = cancel.clone(); let storage = store.clone(); let configuration = config.clone(); let models = services.models.clone();
 						running = Some( Running { task: tokio::spawn( async move {
 							if command {

@@ -1,5 +1,5 @@
 /*
-Project Path  ->  HermesAgent :: assets/web/workbench.js :: main
+Project Path  ->  AetherIsle :: assets/web/workbench.js :: main
 Created User  ->  Studio :: Ep
 Created Time  ->  2026-10-26 10:15:00 Mon
 */

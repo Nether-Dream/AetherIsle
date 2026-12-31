@@ -5,7 +5,7 @@
 
 use super::*;
 use crate::personal::Personal;
-use hermes_store::SessionModel;
+use aetherisle_store::SessionModel;
 use serde_json::Value;
 
 #[ derive( Deserialize ) ]

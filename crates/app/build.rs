@@ -1,4 +1,4 @@
-//! ::  Project Path  ->  HermesAgent :: crates/app/build.rs :: main
+//! ::  Project Path  ->  AetherIsle :: crates/app/build.rs :: main
 //! ::  Created User  ->  Studio :: Ep
 //! ::  Created Time  ->  2026-10-25 21:50:00 Sun
 

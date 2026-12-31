@@ -37,7 +37,7 @@ base_url = "http://127.0.0.1:8080/v1"
 
 ## 第一轮改动
 
-1. 在 `crates/hermes_core/src/compression.rs` 的 `summarize_window` 中，每段先由摘要模型生成候选。审核时提供上一份已接受的摘要、本段原文和候选，保留角色、工具结果和轮次边界。候选与原文作为数据传入，审核请求不开放工具，不递归触发压缩。
+1. 在 `crates/core/src/compression.rs` 的 `summarize_window` 中，每段先由摘要模型生成候选。审核时提供上一份已接受的摘要、本段原文和候选，保留角色、工具结果和轮次边界。候选与原文作为数据传入，审核请求不开放工具，不递归触发压缩。
 2. 主模型只可通过、给出修订全文或拒绝。严格解析响应并检查结束状态、非空、长度和取消信号。通过才沿用候选，修订则只采用修订稿。拒绝、输出截断、超时或格式错误时丢弃整轮中间结果，返回可识别的原因。不能把未通过的内容传给下一段。
 3. 最终复用现有预算检查和 Store 的来源校验与并发检查。所有分段通过才提交一次。审核模式必须区分旧的未审核检查点，无法确认来源时从原文重建，避免把旧摘要默认为已通过。失败不覆盖旧记录。
 4. Runtime 在 `lib.rs` 初始化和 `model_settings.rs` 切换模型两处使用同一装配逻辑。显式配置辅助模型及审核模式，旧配置保持原行为。启用后缺少必要配置应明确报错，不能静默绕过审核。测试仅使用合成会话和本机模拟服务。
@@ -63,8 +63,8 @@ base_url = "http://127.0.0.1:8080/v1"
 ```powershell
 # 仅在当前 PowerShell 会话中加入本机已构建的 DirectML，若重新构建后目录散列变化，核对 ort-sys 输出目录。
 $env:Path = "$(Resolve-Path 'target\x86_64-pc-windows-msvc\debug\build\ort-sys-f7312828d0c2f39f\out');$env:Path"
-cargo +stable-x86_64-pc-windows-msvc test --target x86_64-pc-windows-msvc --locked --offline -p hermes_core -p hermes_store -p hermes_runtime --lib compression
-cargo +stable-x86_64-pc-windows-msvc test --target x86_64-pc-windows-msvc --locked --offline -p hermes_runtime --test compression_flow
+cargo +stable-x86_64-pc-windows-msvc test --target x86_64-pc-windows-msvc --locked --offline -p aetherisle_core -p aetherisle_store -p aetherisle_runtime --lib compression
+cargo +stable-x86_64-pc-windows-msvc test --target x86_64-pc-windows-msvc --locked --offline -p aetherisle_runtime --test compression_flow
 ```
 
 2026-12-15 改动前基线通过 20 项，Core 10 项、Runtime 2 项、Store 3 项、模拟 HTTP 集成 5 项。新增用例覆盖严格审核格式、配置校验、分段修订与回滚、旧检查点隔离、取消、截断和重启复用。真实模型质量和成本仍需另行评估。

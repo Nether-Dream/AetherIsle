@@ -1,12 +1,12 @@
-//! ::  Project Path  ->  HermesAgent :: crates/app/src/interaction.rs :: main
+//! ::  Project Path  ->  AetherIsle :: crates/app/src/interaction.rs :: main
 //! ::  Created User  ->  Studio :: Ep
 //! ::  Created Time  ->  2026-10-26 10:25:00 Mon
 
 use std::io::Write;
 use crossterm::event::{ Event, EventStream, KeyCode, KeyEventKind, KeyModifiers };
 use futures_util::StreamExt;
-use hermes_core::AgentError;
-use hermes_runtime::{ InteractionHub, InteractionRequest };
+use aetherisle_core::AgentError;
+use aetherisle_runtime::{ InteractionHub, InteractionRequest };
 use serde_json::{ Value, json };
 use tokio::io::{ AsyncBufReadExt, BufReader };
 use tokio_util::sync::CancellationToken;
@@ -36,7 +36,7 @@ pub async fn read_secret( cancel: &CancellationToken ) -> Result< String, AgentE
 	}
 }
 
-pub async fn drive< T >( operation: impl std::future::Future< Output = Result< T, AgentError > >, hub: &InteractionHub, session: hermes_core::SessionId, input: &mut BufReader< tokio::io::Stdin >, cancel: &CancellationToken ) -> Result< T, AgentError > {
+pub async fn drive< T >( operation: impl std::future::Future< Output = Result< T, AgentError > >, hub: &InteractionHub, session: aetherisle_core::SessionId, input: &mut BufReader< tokio::io::Stdin >, cancel: &CancellationToken ) -> Result< T, AgentError > {
 	tokio::pin!( operation );
 	let mut tick = tokio::time::interval( std::time::Duration::from_millis( 100 ) );
 	loop {

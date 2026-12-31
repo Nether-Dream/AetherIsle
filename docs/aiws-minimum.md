@@ -108,7 +108,7 @@ ND-Astralan · 2026-12-15 · 设计草案，供逐项核对。下文的推导和
 
 本阶段只验证日常续聊和从零挂载扩展，未覆盖上一节的全部场景。见[个人模式使用说明](personal-cli.md)和[可安装示例](examples/star-note/plugin.json)。
 
-- Core 的 [Engine::text](../crates/hermes_core/src/engine.rs) 无需工具执行器。Runtime 复用模型连接和 Store 的 SQLite 会话库。[Extensions](../crates/hermes_runtime/src/extensions.rs) 在 Runtime 包内提供静态提示，复用原有安装器和启停状态。[App](../crates/app/src/personal.rs) 记录连接与交互位置。五个职责沿用四个 Rust 包。
+- Core 的 [Engine::text](../crates/core/src/engine.rs) 无需工具执行器。Runtime 复用模型连接和 Store 的 SQLite 会话库。[Extensions](../crates/runtime/src/extensions.rs) 在 Runtime 包内提供静态提示，复用原有安装器和启停状态。[App](../crates/app/src/personal.rs) 记录连接与交互位置。五个职责沿用四个 Rust 包。
 - [终端验收](../crates/app/tests/personal_chat.rs) 通过。使用临时用户目录、真实终端子进程和回环模型替身，覆盖成品无参数首次配置、跨工作目录恢复、单次提问隔离、无模型安装、停用、错误版本隔离、卸载和重装。直接断言请求中的来源、提示次数、历史消息和工具缺席。
 - 本机 llama-server 与 Qwen3-VL-4B 对照中，相同测试内容分两条系统消息时报告 48 个输入 token，模型没有给出便签代号。合并为一条后报告 79 个，并正确回答「星海472」。成品合并后复测通过。这只说明在该端点和该样本上的结果。
 - 保留原隔离测试入口。跨档案身份延续、压缩失败恢复、动态代码插件和插件超时隔离需另行验收。

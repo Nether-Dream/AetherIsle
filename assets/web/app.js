@@ -1,5 +1,5 @@
 /*
-Project Path  ->  HermesAgent :: assets/web/app.js :: main
+Project Path  ->  AetherIsle :: assets/web/app.js :: main
 Created User  ->  Studio :: Ep
 Created Time  ->  2026-10-25 21:50:00 Sun
 */

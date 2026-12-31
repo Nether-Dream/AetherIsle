@@ -1,4 +1,4 @@
-//! ::  Project Path  ->  HermesAgent :: crates/app/tests/tui_native.rs :: main
+//! ::  Project Path  ->  AetherIsle :: crates/app/tests/tui_native.rs :: main
 //! ::  Created User  ->  Studio :: Ep
 //! ::  Created Time  ->  2026-10-26 12:40:00 Mon
 

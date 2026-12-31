@@ -1,11 +1,11 @@
-//! ::  Project Path  ->  HermesAgent :: crates/app/src/configuration.rs :: main
+//! ::  Project Path  ->  AetherIsle :: crates/app/src/configuration.rs :: main
 //! ::  Created User  ->  Studio :: Ep
 //! ::  Created Time  ->  2026-10-26 10:35:00 Mon
 
 use std::{ io::IsTerminal, path::PathBuf, time::Duration };
 use clap::Subcommand;
-use hermes_core::{ AgentError, Engine, SessionId };
-use hermes_runtime::{ AccountService, ModelSettings, RuntimeConfig, SettingsService };
+use aetherisle_core::{ AgentError, Engine, SessionId };
+use aetherisle_runtime::{ AccountService, ModelSettings, RuntimeConfig, SettingsService };
 use serde_json::{ Value, json };
 use tokio::io::AsyncReadExt;
 use tokio_util::sync::CancellationToken;
@@ -122,7 +122,7 @@ async fn setup( engine: &Engine, models: &ModelSettings, session: SessionId, can
 	let current = models.current().await;
 	let current_name = match current.provider.name.as_deref() { Some( value ) => value, None if current.base_url.starts_with( "https://api.deepseek.com" ) => "deepseek", None => "custom" };
 	let name = match ask( models, session, &format!( "模型服务（deepseek / openai / anthropic / gemini / custom）；回车使用 {current_name}，/cancel 取消" ), false, cancel ).await { Ok( value ) if value.trim().is_empty() => current_name.to_owned(), Ok( value ) => value.trim().to_lowercase(), Err( error ) => return Err( error ) };
-	let preset = match hermes_runtime::provider_preset( &name ) { Some( value ) => value, None => return Err( AgentError::InvalidInput( "未知模型服务；使用 /config providers 查看预设".into() ) ) };
+	let preset = match aetherisle_runtime::provider_preset( &name ) { Some( value ) => value, None => return Err( AgentError::InvalidInput( "未知模型服务；使用 /config providers 查看预设".into() ) ) };
 	if preset.key_env.is_empty() && preset.name != "custom" { return Err( AgentError::InvalidInput( "此服务需要专用认证；请使用 account login 或配置 provider.auth".into() ) ); }
 	let same = name == current_name;
 	let default_base = if same || preset.base_url.is_empty() { current.base_url.as_str() } else { preset.base_url };
@@ -130,7 +130,7 @@ async fn setup( engine: &Engine, models: &ModelSettings, session: SessionId, can
 	let default_model = if same { current.model.as_str() } else if preset.name == "deepseek" { "deepseek-chat" } else { "" };
 	let model = match ask( models, session, &format!( "模型名称（当前默认：{default_model}；不可为空）" ), false, cancel ).await { Ok( value ) if value.trim().is_empty() => default_model.to_owned(), Ok( value ) => value.trim().to_owned(), Err( error ) => return Err( error ) };
 	if model.is_empty() { return Err( AgentError::InvalidInput( "模型名称不能为空；配置未保存".into() ) ); }
-	let mut provider = if same { current.provider.clone() } else { hermes_runtime::ProviderOptions::default() };
+	let mut provider = if same { current.provider.clone() } else { aetherisle_runtime::ProviderOptions::default() };
 	provider.name = Some( preset.name.into() ); if !same || preset.name != "custom" { provider.protocol = preset.protocol; }
 	let mut patch = json!( { "model": model, "base_url": base, "provider": provider } );
 	if !same { patch[ "api_key_env" ] = Value::Null; }

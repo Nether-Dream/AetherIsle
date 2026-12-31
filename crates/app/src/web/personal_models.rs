@@ -5,7 +5,7 @@
 
 use super::*;
 use crate::personal::{ Personal, services::{ Model, Service, valid_id, custom_endpoint } };
-use hermes_runtime::ProviderProtocol;
+use aetherisle_runtime::ProviderProtocol;
 use serde_json::Value;
 
 fn invalid( message: &str ) -> ApiError { ApiError( AgentError::InvalidInput( message.into() ) ) }
@@ -15,20 +15,20 @@ pub(super) fn info( saved: &Personal, desktop: bool ) -> Value {
 		let mut item = json!( service );
 		item[ "key_ready" ] = json!( service.key.is_some() );
 		// 官方目录可从环境中重新取凭据。只告知是否可用，不把密钥传入页面。
-		item[ "env_ready" ] = json!( hermes_runtime::personal_providers().any( |preset|
+		item[ "env_ready" ] = json!( aetherisle_runtime::personal_providers().any( |preset|
 			preset.name == service.provider && preset.base_url == service.endpoint && preset.protocol == service.protocol
 				&& std::env::var( preset.key_env ).is_ok_and( |key| !key.trim().is_empty() )
 		) );
 		item
 	} ).collect();
-	json!( { "agent_id": saved.agent_id, "drafts": true, "default_core_prompt": hermes_runtime::TEXT_PROMPT,
+	json!( { "agent_id": saved.agent_id, "drafts": true, "default_core_prompt": aetherisle_runtime::TEXT_PROMPT,
 		"reasoning_presets": crate::personal::reasoning::presets(), "services": services, "desktop": desktop, "local_url": saved.local_url(), "preferences": saved.preferences,
 		"photo": saved.background().is_file(), "provider": saved.provider, "endpoint": saved.endpoint(),
 		"saved_model": saved.model, "problem": saved.problem, "revision": saved.revision } )
 }
 
 pub(super) async fn providers() -> Json< Value > {
-	Json( Value::Array( hermes_runtime::personal_providers().map( |preset| json!( {
+	Json( Value::Array( aetherisle_runtime::personal_providers().map( |preset| json!( {
 		"name": preset.name, "aliases": preset.aliases, "endpoint": preset.base_url, "key_env": preset.key_env, "protocol": preset.protocol,
 		"configured": std::env::var( preset.key_env ).is_ok_and( |key| !key.trim().is_empty() )
 	} ) ).collect() ) )
@@ -56,7 +56,7 @@ impl Source {
 				( endpoint, protocol )
 			},
 			( name, None, None ) => {
-				let Some( preset ) = hermes_runtime::personal_providers().find( |p| p.name == name ) else { return Err( invalid( "请选择有效服务商" ) ); };
+				let Some( preset ) = aetherisle_runtime::personal_providers().find( |p| p.name == name ) else { return Err( invalid( "请选择有效服务商" ) ); };
 				( preset.base_url.into(), preset.protocol )
 			},
 			_ => return Err( invalid( "请检查端口或自定义地址" ) ),
@@ -85,13 +85,13 @@ pub(super) async fn models( State( state ): State< Arc< ChatState > >, Json( sou
 	let saved = personal.lock().await.clone();
 	let service = match source.resolve( &saved ) { Ok( value ) => value, Err( error ) => return Err( error ) };
 	let ids = if service.provider == "local" && !service.needs_key {
-		match hermes_runtime::list_local_models( &service.endpoint ).await { Ok( ids ) => ids, Err( error ) => return Err( ApiError( error ) ) }
+		match aetherisle_runtime::list_local_models( &service.endpoint ).await { Ok( ids ) => ids, Err( error ) => return Err( ApiError( error ) ) }
 	} else {
 		let catalog = Model { id: "catalog".into(), ..Default::default() };
 		let config = match service.config( saved.profile, Some( state.workspace.clone().into() ), &catalog ) {
 			Ok( value ) => value, Err( error ) => return Err( ApiError( error ) ),
 		};
-		let client = match hermes_runtime::OpenAiProvider::new( &config ) { Ok( value ) => value, Err( _ ) => return Err( invalid( "无法初始化服务商连接" ) ) };
+		let client = match aetherisle_runtime::OpenAiProvider::new( &config ) { Ok( value ) => value, Err( _ ) => return Err( invalid( "无法初始化服务商连接" ) ) };
 		match tokio::time::timeout( std::time::Duration::from_secs( 15 ), client.list_models( true ) ).await {
 			Ok( Ok( records ) ) => records.into_iter().map( |item| item.id ).filter( |id| valid_id( id ) ).collect(),
 			_ => return Err( invalid( "读取目录失败，请检查地址和密钥，或手动添加模型" ) ),
@@ -145,7 +145,7 @@ pub(super) async fn connect( State( state ): State< Arc< ChatState > >, Json( ch
 	if !choice.confirm && ( !local || !saved.endpoint().is_empty() ) && ( saved.endpoint() != config.base_url || saved.provider != config.launch.provider ) {
 		return Err( invalid( "请确认服务变更，后续发送会携带当前会话上下文" ) );
 	}
-	let model = match hermes_runtime::personal_model( &config, &saved.root, state.store.clone() ) {
+	let model = match aetherisle_runtime::personal_model( &config, &saved.root, state.store.clone() ) {
 		Ok( value ) => value, Err( error ) => return Err( ApiError( error ) ),
 	};
 	// 使用最新的会话位置和偏好。写入失败则保留正在使用的模型，切换期间禁止开始新回合。
@@ -176,7 +176,7 @@ mod tests {
 		let dir = std::env::temp_dir().join( format!( "aiws-custom-{}", Uuid::new_v4() ) );
 		let layout = Layout::new( dir.clone(), None );
 		let Ok( ( config, saved ) ) = Personal::open( &layout, true, None, false, false, None, None ).await else { panic!( "新建档案失败" ) };
-		let Ok( ( engine, store ) ) = hermes_runtime::build_personal_engine( &config, &dir ).await else { panic!( "创建引擎失败" ) };
+		let Ok( ( engine, store ) ) = aetherisle_runtime::build_personal_engine( &config, &dir ).await else { panic!( "创建引擎失败" ) };
 		let Ok( session ) = store.create_session( ".", "保留原文" ).await else { panic!( "新建会话失败" ) };
 		let state = Arc::new( ChatState {
 			desktop: false, engine, store, model: String::new(), workspace: ".".into(), profile_name: "测试".into(),

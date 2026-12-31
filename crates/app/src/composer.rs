@@ -1,9 +1,9 @@
-//! ::  Project Path  ->  HermesAgent :: crates/app/src/composer.rs :: main
+//! ::  Project Path  ->  AetherIsle :: crates/app/src/composer.rs :: main
 //! ::  Created User  ->  Studio :: Ep
 //! ::  Created Time  ->  2026-10-26 13:57:33 Mon
 
 use std::{ path::Path, process::Stdio };
-use hermes_core::AgentError;
+use aetherisle_core::AgentError;
 use tokio::io::{ AsyncReadExt, AsyncWriteExt };
 
 pub fn initial( line: &str ) -> Option< &str > { match line.trim_end().split_once( char::is_whitespace ) { Some( ( "/prompt" | "/compose", text ) ) => Some( text.trim_start() ), _ if matches!( line.trim(), "/prompt" | "/compose" ) => Some( "" ), _ => None } }

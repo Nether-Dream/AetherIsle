@@ -1,11 +1,11 @@
-//! ::  Project Path  ->  HermesAgent :: crates/app/src/administration.rs :: main
+//! ::  Project Path  ->  AetherIsle :: crates/app/src/administration.rs :: main
 //! ::  Created User  ->  Studio :: Ep
 //! ::  Created Time  ->  2026-10-26 02:14:00 Mon
 
 use std::path::PathBuf;
 use clap::Subcommand;
-use hermes_core::{ AgentError, SessionId, SessionStore };
-use hermes_store::SqliteStore;
+use aetherisle_core::{ AgentError, SessionId, SessionStore };
+use aetherisle_store::SqliteStore;
 use serde_json::{ Value, json };
 use tokio::io::AsyncWriteExt;
 

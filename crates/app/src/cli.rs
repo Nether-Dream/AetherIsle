@@ -1,13 +1,13 @@
-//! ::  Project Path  ->  HermesAgent :: crates/app/src/cli.rs :: main
+//! ::  Project Path  ->  AetherIsle :: crates/app/src/cli.rs :: main
 //! ::  Created User  ->  Studio :: Ep
 //! ::  Created Time  ->  2026-10-25 21:50:00 Sun
 
 use std::{ io::{ IsTerminal, Write }, path::PathBuf, sync::Arc, time::{ Instant, SystemTime, UNIX_EPOCH } };
 
 use clap::{ Args, Parser, Subcommand, ValueEnum };
-use hermes_core::{ AgentError, AgentEvent, Engine, InputAttachment, ModelUsage, Session, SessionId, SessionStore, TurnOutcome };
-use hermes_runtime::{ RuntimeConfig, build_engine_with_services, import_legacy_config };
-use hermes_store::SqliteStore;
+use aetherisle_core::{ AgentError, AgentEvent, Engine, InputAttachment, ModelUsage, Session, SessionId, SessionStore, TurnOutcome };
+use aetherisle_runtime::{ RuntimeConfig, build_engine_with_services, import_legacy_config };
+use aetherisle_store::SqliteStore;
 use serde_json::{ Value, json };
 use tokio::{ io::{ AsyncBufReadExt, AsyncReadExt, BufReader }, sync::mpsc };
 use tokio_util::sync::CancellationToken;
@@ -220,9 +220,9 @@ pub async fn run() -> Result< u8, AgentError > {
 	}
 	if cli.personal || cli.minimal || cli.local { return minimal_chat( cli ).await; }
 	match &cli.command {
-		Some( Command::BuildInfo ) => return print_report( &json!( { "version": env!( "CARGO_PKG_VERSION" ), "native_speech": hermes_runtime::NATIVE_SPEECH } ) ),
-		Some( Command::Backup { action: crate::backups::BackupAction::Inspect { source } } ) => { let report = match hermes_runtime::inspect_profile_backup( source ) { Ok( value ) => value, Err( error ) => return Err( error ) }; return print_report( &report ); },
-		Some( Command::Backup { action: crate::backups::BackupAction::Restore { source, output } } ) => { let report = match hermes_runtime::restore_profile_backup( source, output ) { Ok( value ) => value, Err( error ) => return Err( error ) }; return print_report( &report ); },
+		Some( Command::BuildInfo ) => return print_report( &json!( { "version": env!( "CARGO_PKG_VERSION" ), "native_speech": aetherisle_runtime::NATIVE_SPEECH } ) ),
+		Some( Command::Backup { action: crate::backups::BackupAction::Inspect { source } } ) => { let report = match aetherisle_runtime::inspect_profile_backup( source ) { Ok( value ) => value, Err( error ) => return Err( error ) }; return print_report( &report ); },
+		Some( Command::Backup { action: crate::backups::BackupAction::Restore { source, output } } ) => { let report = match aetherisle_runtime::restore_profile_backup( source, output ) { Ok( value ) => value, Err( error ) => return Err( error ) }; return print_report( &report ); },
 		Some( Command::Snapshot { action: crate::snapshots::SnapshotAction::Inspect { source } } ) => { let report = match SqliteStore::inspect_snapshot( source ) { Ok( value ) => value, Err( error ) => return Err( error ) }; return print_report( &report ); },
 		Some( Command::Snapshot { action: crate::snapshots::SnapshotAction::Restore { source, output } } ) => { let report = match SqliteStore::restore_snapshot( source, output ) { Ok( value ) => value, Err( error ) => return Err( error ) }; return print_report( &report ); },
 		_ => {},
@@ -230,18 +230,18 @@ pub async fn run() -> Result< u8, AgentError > {
 	#[ cfg( not( feature = "native-speech" ) ) ]
 	if let Some( Command::ConvertNeucodec { .. } ) = &cli.command { return Err( AgentError::InvalidInput( "NeuCodec 转换需要启用 native-speech 的完整版".into() ) ); }
 	#[ cfg( feature = "native-speech" ) ]
-	if let Some( Command::ConvertNeucodec { source, output } ) = &cli.command { if let Err( error ) = hermes_runtime::convert_neucodec( source, output ) { return Err( error ); } return print_report( &json!( { "output": output, "converted": true, "runtime": "rust" } ) ); }
+	if let Some( Command::ConvertNeucodec { source, output } ) = &cli.command { if let Err( error ) = aetherisle_runtime::convert_neucodec( source, output ) { return Err( error ); } return print_report( &json!( { "output": output, "converted": true, "runtime": "rust" } ) ); }
 	if let Some( Command::ImportConfig( arguments ) ) = &cli.command {
 		let report = match import_legacy_config( &arguments.source, &arguments.output, arguments.write ) { Ok( report ) => report, Err( error ) => return Err( error ) };
 		return print_report( &report );
 	}
 	let root = match RuntimeConfig::home_path( cli.home ) { Ok( value ) => value, Err( error ) => return Err( error ) };
-	let profiles = match hermes_runtime::ProfileService::open( root ) { Ok( value ) => value, Err( error ) => return Err( error ) };
+	let profiles = match aetherisle_runtime::ProfileService::open( root ) { Ok( value ) => value, Err( error ) => return Err( error ) };
 	if let Some( Command::Profile { action } ) = &cli.command { let result = match crate::profiles::run( &profiles, action ) { Ok( value ) => value, Err( error ) => return Err( error ) }; return print_report( &result ); }
 	let requested = match cli.profile { Some( value ) => Some( value ), None => match std::env::var( "HERMES_PROFILE" ) { Ok( value ) if !value.is_empty() => Some( value ), _ => None } };
 	let selection = match profiles.select( requested.as_deref() ) { Ok( value ) => value, Err( error ) => return Err( error ) };
 	if let Some( Command::Scripts { advanced, action } ) = &cli.command {
-		let scripts = match hermes_runtime::scripts::Scripts::open( selection.home, *advanced ) { Ok( value ) => value, Err( error ) => return Err( error ) };
+		let scripts = match aetherisle_runtime::scripts::Scripts::open( selection.home, *advanced ) { Ok( value ) => value, Err( error ) => return Err( error ) };
 		let report = match action {
 			ScriptAction::List => scripts.list(),
 			ScriptAction::Run { name, data } => scripts.run( name, data ).await,
@@ -251,13 +251,13 @@ pub async fn run() -> Result< u8, AgentError > {
 	}
 	if let Some( Command::Plugins { action } ) = &cli.command { let result = match crate::plugins::run( &selection.home, action ) { Ok( value ) => value, Err( error ) => return Err( error ) }; return print_report( &result ); }
 	if let Some( Command::Mcp { action } ) = &cli.command { let result = match crate::plugins::run_mcp( &selection.home, action ) { Ok( value ) => value, Err( error ) => return Err( error ) }; return print_report( &result ); }
-	let launch = hermes_runtime::LaunchOptions { trace_memory: cli.trace_memory, fact_budget_bytes: cli.fact_budget_bytes, provider: cli.provider, ignore_user_config: cli.ignore_user_config, ignore_rules: cli.ignore_rules, skills: cli.skills, toolsets: cli.toolsets };
+	let launch = aetherisle_runtime::LaunchOptions { trace_memory: cli.trace_memory, fact_budget_bytes: cli.fact_budget_bytes, provider: cli.provider, ignore_user_config: cli.ignore_user_config, ignore_rules: cli.ignore_rules, skills: cli.skills, toolsets: cli.toolsets };
 	let mut config = match RuntimeConfig::load_for_run( Some( selection.home.clone() ), cli.workspace.or_else( || selection.workspace.clone() ), cli.model, cli.base_url, launch ) {
 		Ok( config ) => config,
 		Err( error ) => return Err( error ),
 	};
 	config.profile_root = selection.root.clone(); config.profile_name = selection.name.clone();
-	if let Some( Command::Backup { action: crate::backups::BackupAction::Create { output, include_credentials } } ) = &cli.command { let store = match SqliteStore::open( config.home.join( "rust-state-v1.db" ) ) { Ok( value ) => value, Err( error ) => return Err( error ) }; let report = match hermes_runtime::create_profile_backup( &config.home, &store, output, *include_credentials ).await { Ok( value ) => value, Err( error ) => return Err( error ) }; return print_report( &report ); }
+	if let Some( Command::Backup { action: crate::backups::BackupAction::Create { output, include_credentials } } ) = &cli.command { let store = match SqliteStore::open( config.home.join( "rust-state-v1.db" ) ) { Ok( value ) => value, Err( error ) => return Err( error ) }; let report = match aetherisle_runtime::create_profile_backup( &config.home, &store, output, *include_credentials ).await { Ok( value ) => value, Err( error ) => return Err( error ) }; return print_report( &report ); }
 	if let Some( count ) = cli.max_turns {
 		if !( 1..=4096 ).contains( &count ) { return Err( AgentError::InvalidInput( "--max-turns 必须在 1..4096 内".into() ) ); }
 		config.max_tool_rounds = count;
@@ -273,14 +273,14 @@ pub async fn run() -> Result< u8, AgentError > {
 		Some( Command::Worktree { action } ) => { let report = match crate::git_workspace::run( &config.home, &config.workspace, match action { Some( action ) => action, None => &crate::git_workspace::Action::List } ).await { Ok( value ) => value, Err( error ) => return Err( error ) }; return print_report( &report ); },
 		Some( Command::Config { action } ) if !matches!( action, crate::configuration::ConfigAction::Setup | crate::configuration::ConfigAction::Compression | crate::configuration::ConfigAction::Key { .. } ) => { let value = match crate::configuration::config( &config, action ).await { Ok( value ) => value, Err( error ) => return Err( error ) }; return print_report( &value ); },
 		Some( Command::Account { action } ) => { let value = match crate::configuration::account( &config, action ).await { Ok( value ) => value, Err( error ) => return Err( error ) }; return print_report( &value ); },
-		Some( Command::Models { refresh } ) => { let value = match hermes_runtime::SettingsService::new( config.home.clone() ).models( *refresh ).await { Ok( value ) => value, Err( error ) => return Err( error ) }; return print_report( &value ); },
+		Some( Command::Models { refresh } ) => { let value = match aetherisle_runtime::SettingsService::new( config.home.clone() ).models( *refresh ).await { Ok( value ) => value, Err( error ) => return Err( error ) }; return print_report( &value ); },
 		Some( Command::MemoryTrace ) => {
 			let path = config.home.join( "rust-state-v1.db" );
 			if !path.exists() { return print_report( &json!( [] ) ); }
 			let store = match SqliteStore::open( path ) { Ok( value ) => value, Err( error ) => return Err( error ) };
 			return match store.memory_traces().await { Ok( items ) => print_report( &items ), Err( error ) => Err( error ) };
 		},
-		Some( Command::Context ) => { let value = match hermes_runtime::context_sources( &config.home, &config.workspace ).await { Ok( value ) => value, Err( error ) => return Err( error ) }; return print_report( &value ); },
+		Some( Command::Context ) => { let value = match aetherisle_runtime::context_sources( &config.home, &config.workspace ).await { Ok( value ) => value, Err( error ) => return Err( error ) }; return print_report( &value ); },
 		Some( Command::ImportLegacy { source_home, dry_run } ) => {
 			let store = match SqliteStore::open( config.home.join( "rust-state-v1.db" ) ) { Ok( store ) => store, Err( error ) => return Err( error ) };
 			let report = match store.import_aiws( source_home, *dry_run ).await { Ok( report ) => report, Err( error ) => return Err( error ) };
@@ -293,7 +293,7 @@ pub async fn run() -> Result< u8, AgentError > {
 		},
 		Some( Command::Resources { action } ) => {
 			let store = match SqliteStore::open( config.home.join( "rust-state-v1.db" ) ) { Ok( store ) => Arc::new( store ), Err( error ) => return Err( error ) };
-			let models = match hermes_runtime::LocalModels::new( store, config.local_models.clone(), config.workspace.clone() ).await { Ok( models ) => models, Err( error ) => return Err( error ) };
+			let models = match aetherisle_runtime::LocalModels::new( store, config.local_models.clone(), config.workspace.clone() ).await { Ok( models ) => models, Err( error ) => return Err( error ) };
 			let report = match action { ResourceAction::Status => models.status().await, ResourceAction::Reconcile { name, reason, confirmed_stopped } => models.reconcile_stopped( name, reason, *confirmed_stopped ).await };
 			let report = match report { Ok( report ) => report, Err( error ) => return Err( error ) };
 			return print_report( &report );
@@ -336,7 +336,7 @@ pub async fn run() -> Result< u8, AgentError > {
 		},
 		Some( Command::BuildInfo | Command::Account { .. } | Command::Models { .. } | Command::MemoryTrace | Command::Context | Command::ConvertNeucodec { .. } | Command::Profile { .. } | Command::Scripts { .. } | Command::Plugins { .. } | Command::Mcp { .. } | Command::Snapshot { .. } | Command::Backup { .. } | Command::Worktree { .. } ) => Err( AgentError::InvalidInput( "设置命令路由异常".into() ) ),
 		Some( Command::Tools ) => print_report( &engine.tool_specifications() ),
-		Some( Command::Toolsets ) => print_report( &hermes_runtime::toolsets( &engine.tool_specifications() ) ),
+		Some( Command::Toolsets ) => print_report( &aetherisle_runtime::toolsets( &engine.tool_specifications() ) ),
 		Some( Command::ImportHistory( _ ) | Command::ImportConfig( _ ) | Command::HistoryArchive { .. } | Command::Session { .. } | Command::Resources { .. } | Command::ImportLegacy { .. } | Command::LegacyArchive { .. } ) => Err( AgentError::InvalidInput( "管理命令路由异常".into() ) ),
 		Some( Command::Sessions ) => { print_sessions( &store ).await },
 		Some( Command::Web( arguments ) ) => {
@@ -444,7 +444,7 @@ async fn minimal_chat( cli: Cli ) -> Result< u8, AgentError > {
 	// 读取会话只依赖档案和数据库，首次使用也无需连模型。
 	if ( cli.local || cli.personal ) && matches!( &cli.command, Some( Command::Sessions ) ) {
 		let portable = if cli.portable {
-			match hermes_runtime::PortableProfile::open( &home ) { Ok( value ) => Some( value ), Err( error ) => return Err( error ) }
+			match aetherisle_runtime::PortableProfile::open( &home ) { Ok( value ) => Some( value ), Err( error ) => return Err( error ) }
 		} else { None };
 		let layout = crate::personal::Layout::new( home, portable.as_ref() );
 		let db = layout.profile.join( "rust-state-v1.db" );
@@ -466,7 +466,7 @@ async fn minimal_chat( cli: Cli ) -> Result< u8, AgentError > {
 		return print_report( &json!( { "sessions": sessions } ) );
 	}
 	if cli.local && !cli.personal && matches!( cli.command, Some( Command::Models { .. } ) ) {
-		let config = match hermes_runtime::minimal_config( home, cli.workspace, true, cli.base_url, None ).await {
+		let config = match aetherisle_runtime::minimal_config( home, cli.workspace, true, cli.base_url, None ).await {
 			Ok( value ) => value, Err( error ) => return Err( error ),
 		};
 		return print_report( &json!( { "model": config.model, "base_url": config.base_url } ) );
@@ -474,16 +474,16 @@ async fn minimal_chat( cli: Cli ) -> Result< u8, AgentError > {
 	// 安装第一个插件只依赖本地文件，即便还没有配置模型也能管理。
 	if cli.portable && let Some( Command::Profile { action } ) = &cli.command {
 		let result = match action {
-			crate::profiles::ProfileAction::List => hermes_runtime::PortableProfile::open( &home ),
-			crate::profiles::ProfileAction::Create { name, clone: None, directory: None } => hermes_runtime::PortableProfile::create( &home, name ),
-			crate::profiles::ProfileAction::Use { name } => hermes_runtime::PortableProfile::named( &home, name ),
-			crate::profiles::ProfileAction::Rename { name, new_name } => hermes_runtime::PortableProfile::rename( &home, name, new_name ),
+			crate::profiles::ProfileAction::List => aetherisle_runtime::PortableProfile::open( &home ),
+			crate::profiles::ProfileAction::Create { name, clone: None, directory: None } => aetherisle_runtime::PortableProfile::create( &home, name ),
+			crate::profiles::ProfileAction::Use { name } => aetherisle_runtime::PortableProfile::named( &home, name ),
+			crate::profiles::ProfileAction::Rename { name, new_name } => aetherisle_runtime::PortableProfile::rename( &home, name, new_name ),
 			_ => return Err( AgentError::InvalidInput( "档案命令支持 profile list、create 名称、use 名称、rename 原名 新名".into() ) ),
 		};
 		let profile = match result { Ok( value ) => value, Err( error ) => return Err( error ) };
 		let info = json!( { "name": profile.name, "agent_id": profile.agent_id, "directory": profile.home } );
 		return match action {
-			crate::profiles::ProfileAction::List => match hermes_runtime::PortableProfile::directories( &home ) {
+			crate::profiles::ProfileAction::List => match aetherisle_runtime::PortableProfile::directories( &home ) {
 				Ok( entries ) => print_report( &json!( { "current": profile.name, "profiles": entries.into_iter().map( |( name, id, directory )| json!( { "name": name, "agent_id": id, "directory": directory } ) ).collect::< Vec< _ > >() } ) ),
 				Err( error ) => Err( error ),
 			},
@@ -509,7 +509,7 @@ async fn minimal_chat( cli: Cli ) -> Result< u8, AgentError > {
 	let ( arguments, web ) = match command {
 		Some( Command::Plugins { action } ) if cli.personal => {
 			let profile = if cli.portable && !matches!( action, crate::plugins::PluginAction::Install { .. } ) {
-				match hermes_runtime::PortableProfile::open( &home ) { Ok( profile ) => Some( profile ), Err( error ) => return Err( error ) }
+				match aetherisle_runtime::PortableProfile::open( &home ) { Ok( profile ) => Some( profile ), Err( error ) => return Err( error ) }
 			} else { None };
 			let directory = match &profile { Some( profile ) => &profile.home, None => &home };
 			let result = match crate::plugins::run_personal( &home, directory, &action ) { Ok( value ) => value, Err( error ) => return Err( error ) };
@@ -517,7 +517,7 @@ async fn minimal_chat( cli: Cli ) -> Result< u8, AgentError > {
 		},
 		Some( Command::Mcp { action } ) if cli.personal => {
 			let profile = if cli.portable {
-				match hermes_runtime::PortableProfile::open( &home ) { Ok( profile ) => Some( profile ), Err( error ) => return Err( error ) }
+				match aetherisle_runtime::PortableProfile::open( &home ) { Ok( profile ) => Some( profile ), Err( error ) => return Err( error ) }
 			} else { None };
 			let directory = match &profile { Some( profile ) => &profile.home, None => &home };
 			return match crate::plugins::run_mcp( directory, &action ) { Ok( result ) => print_report( &result ), Err( error ) => Err( error ) };
@@ -532,7 +532,7 @@ async fn minimal_chat( cli: Cli ) -> Result< u8, AgentError > {
 	};
 	// 便携档案锁覆盖整个会话，插件管理不要求预先创建任何档案。
 	let portable = if cli.portable {
-		match hermes_runtime::PortableProfile::open( &home ) { Ok( value ) => Some( value ), Err( error ) => return Err( error ) }
+		match aetherisle_runtime::PortableProfile::open( &home ) { Ok( value ) => Some( value ), Err( error ) => return Err( error ) }
 	} else { None };
 	let layout = crate::personal::Layout::new( home, portable.as_ref() );
 	let requested_model = cli.model.clone();
@@ -543,11 +543,11 @@ async fn minimal_chat( cli: Cli ) -> Result< u8, AgentError > {
 			Ok( ( config, saved ) ) => ( config, Some( saved ) ), Err( error ) => return Err( error ),
 		}
 	} else {
-		match hermes_runtime::minimal_config( layout.profile, cli.workspace, cli.local, cli.base_url, cli.model ).await {
+		match aetherisle_runtime::minimal_config( layout.profile, cli.workspace, cli.local, cli.base_url, cli.model ).await {
 			Ok( config ) => ( config, None ), Err( error ) => return Err( error ),
 		}
 	};
-	let built = if let Some( saved ) = &personal { hermes_runtime::build_with_session_tools( &config, &layout.root, saved.tools.clone() ).await } else { hermes_runtime::build_minimal_engine( &config ).await };
+	let built = if let Some( saved ) = &personal { aetherisle_runtime::build_with_session_tools( &config, &layout.root, saved.tools.clone() ).await } else { aetherisle_runtime::build_minimal_engine( &config ).await };
 	let ( engine, store ) = match built { Ok( value ) => value, Err( error ) => return Err( error ) };
 	let result = match ( web, personal ) {
 		( Some( args ), Some( settings ) ) => return crate::web::serve( engine, store, crate::web::Mode::Personal( settings ), &config, &args ).await.map( |()| 0 ),
@@ -594,8 +594,8 @@ fn show_connection( engine: &Engine, id: SessionId ) -> Result< (), AgentError >
 	Ok( () )
 }
 
-async fn chat( base: Arc< Engine >, store: Arc< SqliteStore >, services: Option< Arc< hermes_runtime::RuntimeServices > >, config: &RuntimeConfig, mut resume: Option< String >, mut arguments: ChatArgs, mut personal: Option< PersonalChat > ) -> Result< u8, AgentError > {
-	let interactions = match &services { Some( services ) => services.interactions.clone(), None => Arc::new( hermes_runtime::InteractionHub::default() ) };
+async fn chat( base: Arc< Engine >, store: Arc< SqliteStore >, services: Option< Arc< aetherisle_runtime::RuntimeServices > >, config: &RuntimeConfig, mut resume: Option< String >, mut arguments: ChatArgs, mut personal: Option< PersonalChat > ) -> Result< u8, AgentError > {
+	let interactions = match &services { Some( services ) => services.interactions.clone(), None => Arc::new( aetherisle_runtime::InteractionHub::default() ) };
 	let mut attachments = Vec::new();
 	if personal.is_none() {
 		attachments = match crate::attachments::load( &arguments.attach, &base ).await { Ok( value ) => value, Err( error ) => return Err( error ) };
@@ -765,7 +765,7 @@ fn display_event( event: AgentEvent, format: OutputFormat, stream_text: bool ) -
 }
 
 #[ allow( clippy::too_many_arguments ) ]
-async fn run_query( engine: &Engine, interactions: &hermes_runtime::InteractionHub, input: &mut BufReader< tokio::io::Stdin >, session: SessionId, query: &str, attachments: &[ InputAttachment ], queue_id: Option< &str >, model: &str, format: OutputFormat, stream_text: bool ) -> Result< u8, AgentError > {
+async fn run_query( engine: &Engine, interactions: &aetherisle_runtime::InteractionHub, input: &mut BufReader< tokio::io::Stdin >, session: SessionId, query: &str, attachments: &[ InputAttachment ], queue_id: Option< &str >, model: &str, format: OutputFormat, stream_text: bool ) -> Result< u8, AgentError > {
 	let started = Instant::now();
 	let info = match engine.runtime_info() { Ok( value ) => value, Err( error ) => return Err( error ) };
 	let model = match info[ "model" ].as_str() { Some( value ) => value, None => model };
@@ -827,7 +827,7 @@ async fn run_query( engine: &Engine, interactions: &hermes_runtime::InteractionH
 }
 
 fn accumulate_usage( total: &mut Option< ModelUsage >, event: &AgentEvent ) {
-	if let AgentEvent::Usage { usage } = event { *total = Some( match total.as_ref() { Some( previous ) => hermes_store::sum_usage( previous, usage ), None => usage.clone() } ); }
+	if let AgentEvent::Usage { usage } = event { *total = Some( match total.as_ref() { Some( previous ) => aetherisle_store::sum_usage( previous, usage ), None => usage.clone() } ); }
 }
 
 #[ cfg( test ) ]
@@ -836,16 +836,16 @@ mod tests {
 
 	#[ test ]
 	fn root_compatibility_options_preserve_literal_input_and_reject_ambiguous_modes() -> Result< (), String > {
-		let cli = match Cli::try_parse_from( [ "hermes", "-q", "中文 $(literal)", "--oneshot", "--format", "stream-json", "--provider", "deepseek", "--reasoning", "high", "--skills", "a,b", "--toolsets", "files,web" ] ) { Ok( value ) => match value.normalize() { Ok( value ) => value, Err( error ) => return Err( error.to_string() ) }, Err( error ) => return Err( error.to_string() ) };
+		let cli = match Cli::try_parse_from( [ "AetherIsle", "-q", "中文 $(literal)", "--oneshot", "--format", "stream-json", "--provider", "deepseek", "--reasoning", "high", "--skills", "a,b", "--toolsets", "files,web" ] ) { Ok( value ) => match value.normalize() { Ok( value ) => value, Err( error ) => return Err( error.to_string() ) }, Err( error ) => return Err( error.to_string() ) };
 		assert_eq!( cli.provider.as_deref(), Some( "deepseek" ) ); assert_eq!( cli.skills, vec![ "a", "b" ] ); assert!( matches!( cli.command, Some( Command::Chat( ChatArgs { query: Some( text ), oneshot: true, format: OutputFormat::StreamJson, .. } ) ) if text == "中文 $(literal)" ) );
-		for args in [ vec![ "hermes", "-q", "x", "chat" ], vec![ "hermes", "--list-tools", "--tui" ], vec![ "hermes", "--worktree", "sessions" ] ] { match Cli::try_parse_from( args ) { Ok( value ) => assert!( value.normalize().is_err() ), Err( error ) => return Err( error.to_string() ) } }
-		assert!( Cli::try_parse_from( [ "hermes", "--skills", "a", "--ignore-rules" ] ).is_err() ); Ok( () )
+		for args in [ vec![ "AetherIsle", "-q", "x", "chat" ], vec![ "AetherIsle", "--list-tools", "--tui" ], vec![ "AetherIsle", "--worktree", "sessions" ] ] { match Cli::try_parse_from( args ) { Ok( value ) => assert!( value.normalize().is_err() ), Err( error ) => return Err( error.to_string() ) } }
+		assert!( Cli::try_parse_from( [ "AetherIsle", "--skills", "a", "--ignore-rules" ] ).is_err() ); Ok( () )
 	}
 
 	#[ test ]
 	fn parses_query_resume_and_global_overrides_without_rewriting_input() -> Result< (), String > {
 		let literal = "中文 'quotes' $(value) \u{60}value\u{60}\nsecond line";
-		let parsed = match Cli::try_parse_from( [ "hermes", "--home", "data", "chat", "-q", literal, "--oneshot", "--resume", "latest", "--max-turns", "7", "--format", "stream-json" ] ) {
+		let parsed = match Cli::try_parse_from( [ "AetherIsle", "--home", "data", "chat", "-q", literal, "--oneshot", "--resume", "latest", "--max-turns", "7", "--format", "stream-json" ] ) {
 			Ok( parsed ) => parsed,
 			Err( error ) => return Err( error.to_string() ),
 		};
@@ -855,13 +855,13 @@ mod tests {
 			Some( Command::Chat( chat ) ) => { assert_eq!( chat.query.as_deref(), Some( literal ) ); assert!( chat.oneshot ); assert!( chat.format == OutputFormat::StreamJson ); },
 			_ => return Err( "没有解析为 chat 命令".into() ),
 		}
-		assert!( Cli::try_parse_from( [ "hermes", "chat", "-q", "x", "--query-file", "query.txt" ] ).is_err() );
+		assert!( Cli::try_parse_from( [ "AetherIsle", "chat", "-q", "x", "--query-file", "query.txt" ] ).is_err() );
 		Ok( () )
 	}
 
 	#[ test ]
 	fn parses_root_oneshot_and_bare_continue() -> Result< (), String > {
-		let oneshot = match Cli::try_parse_from( [ "hermes", "-z", "test", "-c" ] ) { Ok( cli ) => cli, Err( error ) => return Err( error.to_string() ) };
+		let oneshot = match Cli::try_parse_from( [ "AetherIsle", "-z", "test", "-c" ] ) { Ok( cli ) => cli, Err( error ) => return Err( error.to_string() ) };
 		assert_eq!( oneshot.oneshot.as_deref(), Some( "test" ) );
 		assert_eq!( oneshot.continue_session.as_deref(), Some( "latest" ) );
 		Ok( () )

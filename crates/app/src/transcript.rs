@@ -1,8 +1,8 @@
-//! ::  Project Path  ->  HermesAgent :: crates/app/src/transcript.rs :: main
+//! ::  Project Path  ->  AetherIsle :: crates/app/src/transcript.rs :: main
 //! ::  Created User  ->  Studio :: Ep
 //! ::  Created Time  ->  2026-10-26 13:55:34 Mon
 
-use hermes_core::{ AgentError, Message };
+use aetherisle_core::{ AgentError, Message };
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -26,23 +26,23 @@ fn escape( value: &str ) -> String { value.replace( '&', "&amp;" ).replace( '<',
 
 pub fn render( archive: &Value, format: Format ) -> Result< Vec< u8 >, AgentError > {
 	if matches!( format, Format::Json ) { return match serde_json::to_vec_pretty( archive ) { Ok( value ) if value.len() <= 64 * 1024 * 1024 => Ok( value ), Ok( _ ) => Err( AgentError::LimitExceeded( "会话导出超过64MiB".into() ) ), Err( error ) => Err( AgentError::Storage( error.to_string() ) ) }; }
-	let title = match archive[ "session" ][ "title" ].as_str() { Some( value ) => value, None => "Hermes 会话" };
+	let title = match archive[ "session" ][ "title" ].as_str() { Some( value ) => value, None => "未命名会话" };
 	let messages: Vec< Message > = match serde_json::from_value( archive[ "messages" ].clone() ) { Ok( value ) => value, Err( error ) => return Err( AgentError::Storage( error.to_string() ) ) };
 	let html = matches!( format, Format::Html );
 	let mut document = if html { include_str!( concat!( env!( "OUT_DIR" ), "/export-template.html" ) ).replace( "{{TITLE}}", &escape( title ) ) } else { format!( "# {}\n\n", title.replace( [ '\n', '\r' ], " " ) ) };
 	let redacted = archive[ "redaction" ][ "applied" ] == true;
 	if redacted { let notice = "此副本已按已知规则隐藏密钥，并省略附件原文；自定义秘密和个人信息仍需自行检查。"; document.push_str( &if html { format!( "<p>{notice}</p>\n" ) } else { format!( "{notice}\n\n" ) } ); }
 	for message in &messages {
-		let role = match message { Message::User { .. } | Message::UserRich { .. } => "你", Message::Assistant { .. } | Message::AssistantRich { .. } => "Hermes", Message::Tool { name, .. } => name, Message::System { .. } => "系统资料" };
+		let role = match message { Message::User { .. } | Message::UserRich { .. } => "你", Message::Assistant { .. } | Message::AssistantRich { .. } => "智能体", Message::Tool { name, .. } => name, Message::System { .. } => "系统资料" };
 		let mut text = match message {
-			Message::Tool { content, .. } => match hermes_core::ToolMedia::parse( content ) {
+			Message::Tool { content, .. } => match aetherisle_core::ToolMedia::parse( content ) {
 				Some( media ) => media.text(), None => content.clone(),
 			},
 			_ => message.text().to_string(),
 		};
 		match message {
 			Message::UserRich { attachments, .. } => {
-				use hermes_core::InputAttachment;
+				use aetherisle_core::InputAttachment;
 				for attachment in attachments {
 					let ( name, kind ) = match attachment {
 						InputAttachment::Image { mime_type, .. } => ( "图片", mime_type.as_str() ),

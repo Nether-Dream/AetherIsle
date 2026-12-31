@@ -6,9 +6,9 @@
 
 ## 目标与分层
 
-- hermes_core：强类型消息、会话/回合 ID、可取消的模型—工具循环、存储/工具/模型接口、注入块，以及保留完整回合的压缩策略与检查点契约。
-- hermes_store：独立 SQLite schema 3、事务、持久化、崩溃恢复、压缩检查点、旧库只读导入、反馈账与资源租约。数据库文件名保留 rust-state-v1.db。
-- hermes_runtime：HTTP 模型连接、工具实现、配置及导入、记忆与反馈上下文、Markdown 记忆、摘要生成与本地资源生命周期。
+- aetherisle_core：强类型消息、会话/回合 ID、可取消的模型—工具循环、存储/工具/模型接口、注入块，以及保留完整回合的压缩策略与检查点契约。
+- aetherisle_store：独立 SQLite schema 3、事务、持久化、崩溃恢复、压缩检查点、旧库只读导入、反馈账与资源租约。数据库文件名保留 rust-state-v1.db。
+- aetherisle_runtime：HTTP 模型连接、工具实现、配置及导入、记忆与反馈上下文、Markdown 记忆、摘要生成与本地资源生命周期。
 - app：CLI 与 Web 服务，共享同一引擎；静态 Web 资源位于根 assets，通过 build.rs 嵌入。
 
 ## 第一阶段验收（2026-10-25）
@@ -57,4 +57,4 @@ Cargo Workspace、根依赖集中管理、硬 Tab（显示 2）、K&R、括号�
 
 ## 并行开发接口
 
-hermes_core/src/lib.rs 为共享契约。改动该接口须先同步其他开发者。Agent 只修改分配目录。根 Cargo.toml、运行配置、runtime 与整体集成由主 Agent 管理。
+aetherisle_core/src/lib.rs 为共享契约。改动该接口须先同步其他开发者。Agent 只修改分配目录。根 Cargo.toml、运行配置、runtime 与整体集成由主 Agent 管理。

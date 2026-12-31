@@ -4,8 +4,8 @@
 //! 个人档案保存连接、界面偏好与用户设置的核心提示。密钥和聊天原文不进入此文件。
 
 use std::{ fs, io::{ self, IsTerminal, Write }, path::PathBuf };
-use hermes_core::{ AgentError, SessionId };
-use hermes_runtime::RuntimeConfig;
+use aetherisle_core::{ AgentError, SessionId };
+use aetherisle_runtime::RuntimeConfig;
 use serde::{ Deserialize, Serialize };
 pub mod services;
 pub mod reasoning;
@@ -38,7 +38,7 @@ impl Preferences {
 	// 启动、切换模型、更新偏好和重新加载插件都走这一个入口。
 	pub fn prompt( &self ) -> String {
 		let mut text = match self.core_prompt.as_deref() {
-			None => hermes_runtime::TEXT_PROMPT.to_owned(),
+			None => aetherisle_runtime::TEXT_PROMPT.to_owned(),
 			Some( value ) if value.trim().is_empty() => String::new(),
 			Some( value ) => value.to_owned(),
 		};
@@ -88,7 +88,7 @@ impl Identity {
 #[ serde( deny_unknown_fields ) ]
 pub struct Personal {
 	#[ serde( skip ) ]
-	pub tools: std::sync::Arc< hermes_runtime::SessionTools >,
+	pub tools: std::sync::Arc< aetherisle_runtime::SessionTools >,
 	// 目录按最近选用排序，旧版没有此字段的档案继续沿用原连接逻辑。
 	#[ serde( default, skip_serializing_if = "Vec::is_empty" ) ]
 	pub services: Vec< services::Service >,
@@ -128,7 +128,7 @@ pub struct Layout {
 }
 
 impl Layout {
-	pub fn new( root: PathBuf, portable: Option< &hermes_runtime::PortableProfile > ) -> Self {
+	pub fn new( root: PathBuf, portable: Option< &aetherisle_runtime::PortableProfile > ) -> Self {
 		if let Some( profile ) = portable {
 			// 旧配置继续归首份档案所有。新建档案的模型、身份和会话位置跟随档案目录。
 			let settings = if profile.primary { root.join( "config" ) } else { profile.home.join( "config" ) };
@@ -209,7 +209,7 @@ impl Personal {
 		let mut problem = None;
 		let services = match &previous { Some( saved ) => saved.services.clone(), None => Vec::new() };
 		let loaded = if offline {
-			hermes_runtime::offline_config( layout.profile.clone(), workspace.clone() )
+			aetherisle_runtime::offline_config( layout.profile.clone(), workspace.clone() )
 		} else if let ( Some( service ), Some( id ) ) = ( services.first(), &model ) {
 			if Some( &service.endpoint ) != base.as_ref() || local != ( service.provider == "local" ) {
 				Err( invalid( "服务目录与当前地址不一致，请重新选择模型" ) )
@@ -219,20 +219,20 @@ impl Personal {
 				service.config( layout.profile.clone(), workspace.clone(), selected )
 			}
 		} else if let ( Some( name ), Some( id ) ) = ( &provider, &model ) {
-			if !hermes_runtime::personal_providers().any( |p| p.name == name && Some( p.base_url ) == base.as_deref() && !local ) {
+			if !aetherisle_runtime::personal_providers().any( |p| p.name == name && Some( p.base_url ) == base.as_deref() && !local ) {
 				Err( invalid( "已保存的服务商与接口地址不一致，请重新选择模型" ) )
 			} else {
-				hermes_runtime::preset_config( layout.profile.clone(), workspace.clone(), name, id.clone() )
+				aetherisle_runtime::preset_config( layout.profile.clone(), workspace.clone(), name, id.clone() )
 			}
 		} else {
-			hermes_runtime::minimal_config( layout.profile.clone(), workspace.clone(), local, base, model ).await
+			aetherisle_runtime::minimal_config( layout.profile.clone(), workspace.clone(), local, base, model ).await
 		};
 		let mut config = match loaded {
 			Ok( value ) => value,
 			// 档案默认密钥丢失时仍支持浏览。终端续聊也可能绑定另一套可用的服务。
 			Err( error ) if bound.is_some() => {
 				problem = Some( error.to_string() );
-				match hermes_runtime::offline_config( layout.profile.clone(), workspace ) {
+				match aetherisle_runtime::offline_config( layout.profile.clone(), workspace ) {
 					Ok( value ) => value, Err( error ) => return Err( error ),
 				}
 			},

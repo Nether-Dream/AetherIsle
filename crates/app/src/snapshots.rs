@@ -1,11 +1,11 @@
-//! ::  Project Path  ->  HermesAgent :: crates/app/src/snapshots.rs :: main
+//! ::  Project Path  ->  AetherIsle :: crates/app/src/snapshots.rs :: main
 //! ::  Created User  ->  Studio :: Ep
 //! ::  Created Time  ->  2026-10-26 13:29:50 Mon
 
 use std::path::PathBuf;
 use clap::Subcommand;
-use hermes_core::AgentError;
-use hermes_store::SqliteStore;
+use aetherisle_core::AgentError;
+use aetherisle_store::SqliteStore;
 use serde::Deserialize;
 use serde_json::Value;
 

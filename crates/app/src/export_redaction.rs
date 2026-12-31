@@ -1,8 +1,8 @@
-//! ::  Project Path  ->  HermesAgent :: crates/app/src/export_redaction.rs :: main
+//! ::  Project Path  ->  AetherIsle :: crates/app/src/export_redaction.rs :: main
 //! ::  Created User  ->  Studio :: Ep
 //! ::  Created Time  ->  2026-10-26 15:57:00 Mon
 
-use hermes_core::AgentError;
+use aetherisle_core::AgentError;
 use regex::{ Captures, Regex };
 use serde_json::Value;
 use std::sync::OnceLock;

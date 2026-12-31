@@ -3,7 +3,7 @@
 //! ::  Created Time  ->  2026-12-20
 //! 只返回管理页需要的公开字段。密钥、启动参数、环境变量和请求头留在本地服务端。
 use super::*;
-use hermes_runtime::extensions;
+use aetherisle_runtime::extensions;
 
 #[ derive( Deserialize ) ]
 pub(super) struct Selection { session: Option< SessionId > }
@@ -19,7 +19,7 @@ pub(super) async fn list( State( state ): State< Arc< ChatState > >, Query( quer
 		Err( error ) => { warnings.push( error.to_string() ); Vec::new() },
 	};
 	let connections = match query.session { Some( id ) => saved.tools.names( id ), None => Default::default() };
-	let servers = match hermes_runtime::check_mcp_root( &saved.profile ).and_then( |()| hermes_runtime::list_mcp_servers( &saved.profile ) ) {
+	let servers = match aetherisle_runtime::check_mcp_root( &saved.profile ).and_then( |()| aetherisle_runtime::list_mcp_servers( &saved.profile ) ) {
 		Ok( items ) => items.into_iter().map( |item| json!( {
 			"name": item.name, "enabled": item.enabled, "transport": item.transport, "command": item.command, "tools": connections.get( &item.name )
 		} ) ).collect::< Vec< _ > >(),
@@ -60,14 +60,14 @@ pub(super) async fn change( State( state ): State< Arc< ChatState > >, headers: 
 			if let Err( error ) = state.engine.replace_context( Arc::new( context ), || Ok( () ) ) { return Err( ApiError( error ) ); }
 		},
 		Change::Import { filename, document } => {
-			match hermes_runtime::import_mcp_document( home, std::path::Path::new( &filename ), document.as_bytes() ) {
+			match aetherisle_runtime::import_mcp_document( home, std::path::Path::new( &filename ), document.as_bytes() ) {
 				Ok( servers ) if servers.is_empty() => return Err( invalid( "没有可导入的服务，请检查配置格式或重名项" ) ),
 				Ok( _ ) => {},
 				Err( error ) => return Err( ApiError( error ) ),
 			}
 		},
 		Change::Server { name, enabled } => {
-			if let Err( error ) = hermes_runtime::check_mcp_root( home ).and_then( |()| hermes_runtime::set_mcp_server_enabled( home, &name, enabled ) ) { return Err( ApiError( error ) ); }
+			if let Err( error ) = aetherisle_runtime::check_mcp_root( home ).and_then( |()| aetherisle_runtime::set_mcp_server_enabled( home, &name, enabled ) ) { return Err( ApiError( error ) ); }
 			if !enabled && let Err( error ) = saved.tools.disconnect( None, &name ) { return Err( ApiError( error ) ); }
 		},
 		Change::Connect { name, session } => {

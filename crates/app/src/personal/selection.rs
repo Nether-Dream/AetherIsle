@@ -4,8 +4,8 @@
 //! 会话只保存模型的定位信息和实际选择的强度。密钥、协议参数及上下文预算均取自当前档案。
 
 use super::{ Personal, RuntimeConfig, invalid, services::{ Service, Model } };
-use hermes_core::{ AgentError, Engine };
-use hermes_store::{ SessionModel, SqliteStore };
+use aetherisle_core::{ AgentError, Engine };
+use aetherisle_store::{ SessionModel, SqliteStore };
 use std::sync::Arc;
 use uuid::Uuid;
 
@@ -64,7 +64,7 @@ impl Personal {
 			return Ok( base.clone() );
 		}
 		let config = match self.selection_config( choice, workspace ) { Ok( value ) => value, Err( error ) => return Err( error ) };
-		match hermes_runtime::personal_model( &config, &self.root, store.clone() ) {
+		match aetherisle_runtime::personal_model( &config, &self.root, store.clone() ) {
 			Ok( model ) => Ok( Arc::new( base.for_model( model ) ) ),
 			Err( error ) => Err( error ),
 		}

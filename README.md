@@ -1,8 +1,8 @@
 # AetherIsle
 
-**Hermes Agent 的独立 Rust 重构版** · [文档索引](docs/README.md) · [项目进度与验收记录](docs/project-status.md) · [核心建设计划](docs/core-roadmap.md) · [使用说明](docs/portable.md) · [迁移状态](docs/migration-status.md)
+**用 Rust 构建的个人智能体工作空间** · [文档索引](docs/README.md) · [项目进度与验收记录](docs/project-status.md) · [核心建设计划](docs/core-roadmap.md) · [使用说明](docs/portable.md) · [迁移状态](docs/migration-status.md)
 
-AetherIsle 是基于 Hermes Agent 源码行为契约进行的独立 Rust 重构，打通了完整的原生运行链路：
+AetherIsle 由 Nether_Dream 维护。项目参考了 Hermes Agent 的设计和行为，沿用 Studio :: Ep 的早期 Rust 迁移成果。后续重构与开发署名 ND-Astralan。项目采用 [MIT 许可](LICENSE)，保留原作者和第三方组件的署名。
 
 > **CLI / TUI / WebUI / 桌面端输入 → 流式模型响应（5 协议）→ 工具执行 → SQLite 持久化 → 会话续接、压缩与取消恢复**
 
@@ -88,9 +88,9 @@ cargo +stable-x86_64-pc-windows-msvc build --manifest-path desktop/Cargo.toml --
 
 | Crate | 职责 | 
 | ----- | ----- | 
-| `crates/hermes_core` | 类型化消息与 ID、模型 / 工具 / 存储抽象、回合循环、注入块、事件背压与取消令牌 | 
-| `crates/hermes_store` | SQLite 事务存储、会话与分支恢复、事实库（FTS + HRR 混合检索）、反馈账与压缩检查点 | 
-| `crates/hermes_runtime` | 多协议 HTTP 客户端、配置与认证、内置工具、插件/MCP 发现、上下文构建与本地资源管理 | 
+| `crates/core` | 类型化消息与 ID、模型 / 工具 / 存储抽象、回合循环、注入块、事件背压与取消令牌 | 
+| `crates/store` | SQLite 事务存储、会话与分支恢复、事实库（FTS + HRR 混合检索）、反馈账与压缩检查点 | 
+| `crates/runtime` | 多协议 HTTP 客户端、配置与认证、内置工具、插件/MCP 发现、上下文构建与本地资源管理 | 
 | `crates/app` | CLI、TUI、Web 服务（仅绑定本机回环地址）与编译期嵌入的前端页面 | 
 
 ### 关键工程约束

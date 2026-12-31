@@ -9,7 +9,7 @@ fn session( key: &str ) -> Result< Option< SessionId >, ApiError > {
 	match key.parse() { Ok( id ) => Ok( Some( id ) ), Err( error ) => Err( ApiError( error ) ) }
 }
 
-pub(super) async fn load( State( state ): State< Arc< ChatState > >, Path( key ): Path< String > ) -> Result< Json< hermes_store::Draft >, ApiError > {
+pub(super) async fn load( State( state ): State< Arc< ChatState > >, Path( key ): Path< String > ) -> Result< Json< aetherisle_store::Draft >, ApiError > {
 	let id = match session( &key ) { Ok( id ) => id, Err( error ) => return Err( error ) };
 	match state.store.load_draft( id ).await {
 		Ok( draft ) => Ok( Json( draft ) ),
@@ -49,7 +49,7 @@ pub(super) async fn resolve( state: &ChatState, id: SessionId, revision: Uuid, t
 		Ok( draft ) => draft,
 		Err( error ) => return Err( ApiError( error ) ),
 	};
-	if draft.revision != Some( revision ) { return Err( ApiError( hermes_store::draft_conflict() ) ); }
+	if draft.revision != Some( revision ) { return Err( ApiError( aetherisle_store::draft_conflict() ) ); }
 	*text = draft.text;
 	*attachments = draft.attachments;
 	Ok( () )

@@ -1,4 +1,4 @@
-//! ::  Project Path  ->  HermesAgent :: crates/app/tests/migration_cli.rs :: main
+//! ::  Project Path  ->  AetherIsle :: crates/app/tests/migration_cli.rs :: main
 //! ::  Created User  ->  Studio :: Ep
 //! ::  Created Time  ->  2026-10-25 23:53:00 Sun
 

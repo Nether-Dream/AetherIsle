@@ -1,12 +1,12 @@
-//! ::  Project Path  ->  HermesAgent :: crates/app/src/profiles.rs :: main
+//! ::  Project Path  ->  AetherIsle :: crates/app/src/profiles.rs :: main
 //! ::  Created User  ->  Studio :: Ep
 //! ::  Created Time  ->  2026-10-26 13:23:48 Mon
 //! ::  Agent Profiles  ->  ND-Astralan
 
 use std::path::PathBuf;
 use clap::Subcommand;
-use hermes_core::AgentError;
-use hermes_runtime::ProfileService;
+use aetherisle_core::AgentError;
+use aetherisle_runtime::ProfileService;
 use serde::Deserialize;
 use serde_json::Value;
 
