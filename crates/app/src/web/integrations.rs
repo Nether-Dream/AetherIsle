@@ -56,7 +56,7 @@ pub(super) async fn change( State( state ): State< Arc< ChatState > >, headers: 
 		},
 		Change::Plugin { name, enabled } => {
 			if let Err( error ) = extensions::set_enabled_for( &saved.root, home, &name, enabled ) { return Err( ApiError( error ) ); }
-			let context = extensions::Hints::load_for( &saved.root, home, &saved.preferences.prompt() );
+			let context = saved.preferences.compose( &saved ).0;
 			if let Err( error ) = state.engine.replace_context( Arc::new( context ), || Ok( () ) ) { return Err( ApiError( error ) ); }
 		},
 		Change::Import { filename, document } => {

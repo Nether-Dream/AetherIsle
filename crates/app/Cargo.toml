@@ -16,6 +16,8 @@ native-speech = [ "aetherisle_runtime/native-speech" ]
 
 [ dependencies ]
 base64.workspace = true
+image.workspace = true
+sha2.workspace = true
 aetherisle_core.workspace = true
 aetherisle_store.workspace = true
 aetherisle_runtime.workspace = true

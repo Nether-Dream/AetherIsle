@@ -64,8 +64,11 @@ async fn list( State( host ): State< Arc< Portal > >, headers: HeaderMap ) -> Re
 	if let Err( error ) = current.check( &headers ) { return Err( error ); }
 	let mut items = Vec::new();
 	if current.id.is_some() {
-		let found = match PortableProfile::list( &current.root ) { Ok( items ) => items, Err( error ) => return Err( ApiError( error ) ) };
-		for ( name, id ) in found { items.push( json!( { "name": name, "id": id } ) ); }
+		let found = match PortableProfile::directories( &current.root ) { Ok( items ) => items, Err( error ) => return Err( ApiError( error ) ) };
+		for ( name, id, directory ) in found {
+			let enabled = match PortableProfile::enabled( &directory ) { Ok( value ) => value, Err( error ) => return Err( ApiError( error ) ) };
+			items.push( json!( { "name": name, "id": id, "enabled": enabled } ) );
+		}
 	}
 	Ok( Json( json!( { "profiles": items, "current": current.id } ) ) )
 }
@@ -77,6 +80,7 @@ struct Change {
 	name: String,
 	id: Option< Uuid >,
 	new_name: Option< String >,
+	enabled: Option< bool >,
 	#[ serde( default ) ]
 	confirmed: bool,
 }
@@ -122,6 +126,14 @@ async fn change( State( host ): State< Arc< Portal > >, headers: HeaderMap, Json
 	let mut current = host.0.write().await;
 	if let Err( error ) = current.check( &headers ) { return Err( error ); }
 	if current.id.is_none() { return Err( ApiError( AgentError::InvalidInput( "请使用 --portable 启动后管理档案".into() ) ) ); }
+	if request.action == "enable" {
+		let ( Some( id ), Some( enabled ) ) = ( request.id, request.enabled ) else {
+			return Err( ApiError( AgentError::InvalidInput( "请指定档案及启用状态".into() ) ) );
+		};
+		if !enabled && current.id == Some( id ) { return Err( ApiError( AgentError::Busy( "请先切换到其他档案".into() ) ) ); }
+		if let Err( error ) = PortableProfile::set_enabled( &current.root, id, &request.name, enabled ) { return Err( ApiError( error ) ); }
+		return Ok( Json( json!( { "id": id, "enabled": enabled } ) ) );
+	}
 	if request.action == "rename" {
 		let ( Some( id ), Some( new ), true ) = ( request.id, request.new_name.as_deref(), request.confirmed ) else {
 			return Err( ApiError( AgentError::InvalidInput( "请确认要更改的档案和新名称".into() ) ) );
@@ -141,6 +153,7 @@ async fn change( State( host ): State< Arc< Portal > >, headers: HeaderMap, Json
 	}
 	let profile = match PortableProfile::named( &current.root, &request.name ) { Ok( value ) => value, Err( error ) => return Err( ApiError( error ) ) };
 	if Some( profile.agent_id ) != request.id || current.id == request.id { return Err( ApiError( AgentError::Busy( "档案已变化，请刷新列表".into() ) ) ); }
+	if let Err( error ) = profile.require_enabled() { return Err( ApiError( error ) ); }
 	let layout = Layout::new( current.root.clone(), Some( &profile ) );
 	let ( config, saved ) = match Personal::open( &layout, true, None, false, false, None, None ).await {
 		Ok( pair ) => pair, Err( error ) => return Err( ApiError( error ) ),

@@ -14,11 +14,14 @@ Created Time  ->  2026-10-25 21:50:00 Sun
 	<link rel="stylesheet" href="/workbench.css">
 	<link rel="stylesheet" href="/sidebar.css">
 	<link rel="stylesheet" href="/icons.css">
+	<link rel="stylesheet" href="/settings.css">
 	<script src="/markdown-it.js" defer></script>
 	<script src="/markdown.js" defer></script>
 	<script src="/model-picker.js" defer></script>
 	<script src="/personal-ui.js" defer></script>
 	<script src="/profile-import.js" defer></script>
+	<script src="/general.js" defer></script>
+	<script src="/profile-prompts.js" defer></script>
 	<script src="/management.js" defer></script>
 	<script src="/attachments.js" defer></script>
 	<script src="/drafts.js" defer></script>
@@ -106,9 +109,23 @@ Created Time  ->  2026-10-25 21:50:00 Sun
 		</div>
 	</div>
 	<!-- ND-Astralan · 输入区只展示已配置的模型，服务地址和密钥留在管理页。 -->
+	<dialog id="prompt-edit" aria-labelledby="prompt-edit-title">
+		<form id="prompt-edit-form">
+			<div class="dialog-heading"><h2 id="prompt-edit-title">插入提示词</h2></div>
+			<label>段落名称<input id="prompt-title" maxlength="64" required></label>
+			<label>内容<textarea id="prompt-text" rows="7" maxlength="32768" required></textarea></label>
+			<p id="prompt-edit-result" role="status"></p>
+			<div class="dialog-actions"><button type="button" class="secondary-button" id="prompt-cancel">取消</button><button type="submit" class="primary-button" id="prompt-accept">插入</button></div>
+		</form>
+	</dialog>
+	<dialog id="prompt-preview" aria-labelledby="prompt-preview-title">
+		<div class="dialog-heading"><h2 id="prompt-preview-title">提示词预览</h2><button type="button" id="prompt-preview-close" class="close-dialog" aria-label="关闭" data-icon="close"></button></div>
+		<pre id="prompt-preview-text"></pre>
+	</dialog>
 	<dialog id="quick-profiles" aria-labelledby="quick-profiles-title">
 		<div class="dialog-heading"><h2 id="quick-profiles-title">切换档案</h2><button type="button" class="close-dialog" aria-label="关闭档案列表" data-icon="close"></button></div>
 		<div id="quick-profile-list"></div>
+		<label id="inactive-filter" class="switch-line" hidden>显示已停用<input type="checkbox" role="switch" id="show-inactive" class="switch"></label>
 		<p role="status" id="quick-profile-note" hidden></p>
 		<button type="button" id="quick-profile-manage">管理档案</button>
 	</dialog>
@@ -167,8 +184,10 @@ Created Time  ->  2026-10-25 21:50:00 Sun
 			<button data-icon="back" id="return-chat" type="button">返回聊天</button>
 			<button id="manage-profiles" data-page="profiles" type="button"><span data-icon="star" aria-hidden="true"></span><strong id="active-profile"></strong><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m8 9 4-4 4 4M8 15l4 4 4-4"/></svg></button>
 			<nav aria-label="管理页面">
+				<small>全局</small>
+				<button data-icon="settings" type="button" data-page="general" id="nav-general">通用设置</button>
 				<small>当前档案</small>
-				<button data-icon="preferences" type="button" data-page="preferences" id="nav-preferences">通用设置</button>
+				<button data-icon="preferences" type="button" data-page="preferences" id="nav-preferences">档案设置</button>
 				<button data-icon="history" type="button" data-page="library" id="nav-library">会话管理</button>
 				<button data-icon="model" type="button" data-page="model-picker" id="model-library">模型与服务商</button>
 				<small>扩展</small>
@@ -180,29 +199,54 @@ Created Time  ->  2026-10-25 21:50:00 Sun
 		</aside>
 		<main class="settings-main">
 			<div id="management-note" role="status" hidden></div>
-			<section class="settings-panel" hidden id="preferences" aria-labelledby="preferences-heading">
-				<div class="dialog-heading"><h2 id="preferences-heading">通用设置</h2></div>
-				<form id="preferences-form">
-					<h3>聊天界面</h3>
-					<label class="preference-option"><input id="sky" type="checkbox"> 显示星空背景</label>
-					<label class="preference-option"><input id="ctrl-enter" type="checkbox"> Ctrl + Enter 发送，Enter 换行</label>
+			<section class="settings-panel" hidden id="general" aria-labelledby="general-heading">
+				<div class="dialog-heading"><h2 id="general-heading">通用设置</h2></div>
+				<div id="general-fields">
+					<label class="switch-line">切换档案后返回聊天<input id="return-to-chat" class="switch" type="checkbox" role="switch"></label>
+					<label class="switch-line">Ctrl + Enter 发送，Enter 换行<input id="ctrl-enter" class="switch" type="checkbox" role="switch"></label>
+					<label class="switch-line">使用背景图片<input id="sky" class="switch" type="checkbox" role="switch"></label>
 					<div class="prompt-heading">
-						<label for="core-prompt">核心提示</label>
-						<button type="button" id="reset-core-prompt">恢复默认</button>
-						<button type="button" id="clear-core-prompt">清空</button>
+						<h3>聊天背景</h3>
+						<button type="button" id="add-background" data-icon="plus">自定义图片</button>
+						<input id="background-file" type="file" accept="image/jpeg,image/png,image/webp" hidden>
 					</div>
-					<textarea id="core-prompt" aria-describedby="core-prompt-help" maxlength="32768" rows="4" spellcheck="false" placeholder="留空后不发送核心提示"></textarea>
-					<small id="core-prompt-help">仅当前档案使用，保存后从下一次发送生效。留空即可关闭核心提示。共享称呼和已启用的插件提示独立生效。</small>
-					<details id="identity-settings"><summary>称呼与头像</summary>
-						<label>智能体称呼<input id="agent-name" maxlength="48" placeholder="留空不显示名称"></label>
-						<div class="identity-row"><span class="message-avatar" id="agent-preview"></span><label>选择头像<input id="agent-file" type="file" accept="image/jpeg,image/png,image/webp" hidden></label><button type="button" id="agent-clear" class="secondary-button">清除头像</button></div>
-						<label>我的称呼<input id="user-name" maxlength="48" placeholder="留空显示「我」"></label>
-						<div class="identity-row"><span class="message-avatar" id="user-preview"></span><label>选择头像<input id="user-file" type="file" accept="image/jpeg,image/png,image/webp" hidden></label><button type="button" id="user-clear" class="secondary-button">清除头像</button></div>
-						<label class="preference-option"><input type="checkbox" id="share-names"> 把填入的称呼告诉模型</label>
-						<small>默认只在本地显示。打开后，称呼会随档案后续请求发给所选服务。头像始终留在本机。</small>
-					</details>
-					<p id="preferences-result" role="status"></p>
-					<div class="dialog-actions"><button class="primary-button" id="save-preferences" type="submit">保存到当前档案</button></div>
+					<div id="background-list"></div>
+				</div>
+				<p id="general-result" role="status"></p>
+			</section>
+			<section class="settings-panel" hidden id="preferences" aria-labelledby="preferences-heading">
+				<div class="dialog-heading"><h2 id="preferences-heading">档案设置</h2></div>
+				<form id="preferences-form">
+					<div id="preference-fields">
+						<details id="identity-settings"><summary>称呼与头像</summary>
+							<label>智能体称呼<input id="agent-name" maxlength="48" placeholder="留空不显示名称"></label>
+							<div class="identity-row"><span class="message-avatar" id="agent-preview"></span><label>选择头像<input id="agent-file" type="file" accept="image/jpeg,image/png,image/webp" hidden></label><button type="button" id="agent-clear" class="secondary-button">清除头像</button></div>
+							<label>我的称呼<input id="user-name" maxlength="48" placeholder="留空显示「我」"></label>
+							<div class="identity-row"><span class="message-avatar" id="user-preview"></span><label>选择头像<input id="user-file" type="file" accept="image/jpeg,image/png,image/webp" hidden></label><button type="button" id="user-clear" class="secondary-button">清除头像</button></div>
+							<label class="switch-line">把填入的称呼告诉模型<input type="checkbox" id="share-names" class="switch" role="switch"></label>
+							<small>默认只在本地显示。打开后，称呼会随档案后续请求发给所选服务。头像始终留在本机。</small>
+						</details>
+						<div class="prompt-heading">
+							<h3>提示词 · 注入顺序</h3>
+							<button type="button" id="add-prompt" data-icon="plus">添加段落</button>
+							<button type="button" id="preview-prompt">预览注入内容</button>
+						</div>
+						<div id="prompt-list">
+							<div id="core-card">
+								<textarea id="core-prompt" aria-label="核心提示" maxlength="32768" rows="4" spellcheck="false" placeholder="留空后不发送核心提示"></textarea>
+								<div class="prompt-heading">
+									<button type="button" id="reset-core-prompt">恢复默认</button>
+									<button type="button" id="clear-core-prompt">清空</button>
+								</div>
+							</div>
+						</div>
+						<button type="button" class="secondary-button" id="no-prompt-plugin" data-icon="plugin" hidden>安装提示插件</button>
+					</div>
+					<div class="dialog-actions preference-save">
+						<span id="preferences-result" role="status"></span>
+						<button type="button" class="secondary-button" id="undo-preferences" hidden>放弃改动</button>
+						<button class="primary-button" id="save-preferences" type="submit">保存到当前档案</button>
+					</div>
 				</form>
 			</section>
 			<section class="settings-panel" hidden id="library" aria-label="会话管理">

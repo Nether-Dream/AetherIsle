@@ -49,6 +49,10 @@ async function startPage( override = {}, handler = () => {} ) {
 		if( result ) { return result; }
 		if( url === "/api/status" ) { return json( { profile: "星澜", workspace: "D:/AetherIsle", personal: { ...info, ...override } } ); }
 		if( url.startsWith( "/api/personal/integrations" ) ) { return json( { plugins: [], servers: [] } ); }
+		if( url === "/api/personal/prompt-preview" ) {
+			const { prompt_order, core_prompt } = JSON.parse( opts.body );
+			return json( { rows: prompt_order.map( item => ( { item, state: item.enabled ? "active" : "off" } ) ), text: core_prompt } );
+		}
 		if( url === "/api/sessions" ) { return json( { sessions: [ { id: "test", title: "留在本机", updated_at: 12 } ] } ); }
 		if( url.endsWith( "/select" ) ) { return json( { messages: [ { role: "user", content: "内容" } ] } ); }
 		if( url.endsWith( "/usage" ) ) { return json( { requests_with_usage: 1, usage: { input_tokens: 30, output_tokens: 4 } } ); }
@@ -59,10 +63,12 @@ async function startPage( override = {}, handler = () => {} ) {
 	// 每个页面使用独立的模拟剪贴板，不访问系统剪贴板。
 	const navigator = window.navigator;
 	const ctx = vm.createContext( { document, window, navigator, HTMLElement: window.HTMLElement, Event: window.Event, fetch, FileReader, AbortController,
-		JSON, Intl, Date, URL, TextEncoder, setTimeout, clearTimeout, history: { replaceState() {} }, location: { hash: "", pathname: "/", search: "" } } );
+		JSON, Intl, Date, URL, TextEncoder, setTimeout, clearTimeout, history: { state: override.history || null, replaceState( next ) { this.state = next; } }, location: { hash: "", pathname: "/", search: "", reload() { this.reloaded = true; } } } );
 	vm.runInContext( load( "model-picker.js" ), ctx );
 	vm.runInContext( load( "personal-ui.js" ), ctx );
 	vm.runInContext( load( "profile-import.js" ), ctx );
+	vm.runInContext( load( "general.js" ), ctx );
+	vm.runInContext( load( "profile-prompts.js" ), ctx );
 	vm.runInContext( load( "management.js" ), ctx );
 	vm.runInContext( load( "attachments.js" ), ctx );
 	vm.runInContext( load( "drafts.js" ), ctx );
@@ -71,7 +77,7 @@ async function startPage( override = {}, handler = () => {} ) {
 	const result = vm.runInContext( load( "app.js" ).split( "\nstart();" )[0] + "\n({ start, selectSession, state, elements, get drafts() { return drafts; } });", ctx );
 	await result.start();
 	assert.equal( result.state.ready, true, result.elements.notice.textContent );
-	return { ...result, calls, id, document, window, navigator, ipc };
+	return { ...result, calls, id, document, window, navigator, ipc, history: ctx.history, location: ctx.location };
 }
 
 // linkedom 没有原生键盘事件。沿真实事件路径冒泡，检查默认行为是否被接管。
@@ -943,7 +949,7 @@ test( "核心提示用档案值，明确清空后不回填，恢复默认也要�
 	const { id } = await startPage( { default_core_prompt: "来自运行时的两句默认提示" }, ( url, body ) => {
 		if( url === "/api/personal/preferences" ) { saved.push( body.core_prompt ); return new Response( null, { status: 204 } ); }
 	} );
-	const open = () => id( "personal-settings" ).click();
+	const open = () => id( "nav-preferences" ).click();
 	const save = () => id( "preferences-form" ).onsubmit( { preventDefault() {} } );
 	open();
 	const core = id( "core-prompt" );
@@ -970,7 +976,7 @@ test( "默认档案没有预设名字，保存本地称呼不会自动开启共�
 	} );
 	assert.equal( document.querySelector( ".welcome h1" ).textContent, "新会话" );
 	await selectSession( "test" );
-	id( "personal-settings" ).click();
+	id( "nav-preferences" ).click();
 	id( "agent-name" ).value = "星澜";
 	id( "user-name" ).value = "梦";
 	await id( "preferences-form" ).onsubmit( { preventDefault() {} } );
@@ -985,6 +991,9 @@ test( "设置是独立页面，模型只有一份表单，切换页面清空密�
 	elements.prompt.value = "仍未发出的内容";
 	id( "personal-settings" ).click();
 	assert.equal( document.querySelector( ".shell" ).hidden, true );
+	assert.equal( id( "general" ).hidden, false );
+	id( "nav-preferences" ).click();
+	assert.equal( id( "general" ).hidden, true );
 	assert.equal( id( "preferences" ).hidden, false );
 	assert.equal( id( "preferences" ).closest( "dialog" ), null );
 	assert.ok( !id( "personal-nav" ).contains( id( "model-library" ) ) );
@@ -1251,7 +1260,9 @@ test( "插件只在启用后注册独立页面，插件文字不会作为 HTML �
 	id( "nav-plugins" ).click();
 	await tick();
 	assert.equal( id( "extension-pages" ).childElementCount, 0 );
-	await id( "plugin-list" ).querySelector( "button" ).onclick();
+	const toggle = id( "plugin-list" ).querySelector( "input.switch" );
+	toggle.checked = true;
+	await toggle.onchange();
 	assert.ok( enabled );
 	id( "extension-pages" ).querySelector( "button" ).click();
 	assert.equal( id( "extension" ).hidden, false );
@@ -1382,4 +1393,107 @@ test( "接入新会话需明确选择，创建会话不会发送草稿", async (
 	assert.deepEqual( mutations[1][1], { action: "connect", name: "demo", session: "test" } );
 	assert.equal( id( "session-tools" ).textContent, "工具 · 1" );
 	assert.equal( elements.prompt.value, "只是草稿" );
+} );
+
+function globalSettings( extra = {} ) {
+	return { revision: "first", use_background: true, ctrl_enter: false, return_to_chat: false, images: [], selected: null, ...extra };
+}
+
+test( "切换档案默认保留所在管理页，全局开关可以选择回到聊天", async () => {
+	for( const returnToChat of [ false, true ] ) {
+		const { id, history, location } = await startPage( { agent_id: "a", general: globalSettings() }, ( path, body ) => {
+			if( path === "/api/personal/profiles" ) {
+				return json( { current: "a", profiles: [ { id: "a", name: "甲" }, { id: "b", name: "乙" } ] } );
+			}
+			if( path === "/api/personal/general" ) {
+				assert.equal( body.revision, "first" );
+				assert.equal( body.return_to_chat, true );
+				assert.ok( !Object.hasOwn( body, "identity" ) );
+				return json( globalSettings( body ) );
+			}
+		} );
+		id( "personal-settings" ).click();
+		const control = id( "return-to-chat" );
+		assert.equal( control.checked, false );
+		if( returnToChat ) { control.checked = true; await control.onchange(); }
+		id( "manage-profiles" ).click();
+		await tick();
+		await id( "profile-list" ).querySelectorAll( ".profile-select" )[1].onclick();
+		assert.equal( location.reloaded, true );
+		assert.equal( history.state?.settings?.page, returnToChat ? undefined : "profiles" );
+		if( !returnToChat ) {
+			const next = await startPage( { history: history.state } );
+			assert.equal( next.id( "profiles" ).hidden, false );
+		}
+	}
+} );
+
+test( "快捷切换可显示停用档案，恢复前不能切换，当前档案没有可操作的停用开关", async () => {
+	let enabled = false;
+	const requests = [];
+	const { id } = await startPage( { agent_id: "a" }, ( path, body ) => {
+		if( path !== "/api/personal/profiles" ) { return; }
+		if( body ) { requests.push( body ); enabled = body.enabled; }
+		return json( { current: "a", profiles: [ { id: "a", name: "甲" }, { id: "b", name: "乙", enabled } ] } );
+	} );
+	await id( "profile-switcher" ).onclick();
+	const list = id( "quick-profile-list" );
+	assert.equal( list.childElementCount, 1 );
+	id( "show-inactive" ).checked = true;
+	await id( "show-inactive" ).onchange();
+	assert.equal( list.childElementCount, 2 );
+	assert.ok( list.lastElementChild.querySelector( "button" ).disabled );
+	const toggle = list.lastElementChild.querySelector( ".switch" );
+	toggle.checked = true;
+	await toggle.onchange();
+	assert.deepEqual( requests, [ { action: "enable", name: "乙", id: "b", enabled: true } ] );
+	assert.equal( list.lastElementChild.querySelector( "button" ).disabled, false );
+	id( "quick-profile-manage" ).click();
+	await tick();
+	assert.ok( id( "profile-list" ).querySelector( ".switch" ).disabled );
+} );
+
+test( "背景和发送快捷键以通用设置为准，保存失败恢复选择，不影响称呼", async () => {
+	const digest = "a".repeat( 64 );
+	const general = globalSettings( { ctrl_enter: true, selected: digest, images: [ { id: digest, name: "自定义.png" } ] } );
+	const { id, document } = await startPage( { general, preferences: { plain: true, ctrl_enter: false, identity: { agent: "甲" } } }, path => {
+		if( path === "/api/personal/general" ) { return new Response( "版本已变化", { status: 409 } ); }
+	} );
+	id( "personal-settings" ).click();
+	assert.ok( id( "ctrl-enter" ).checked && id( "sky" ).checked );
+	assert.ok( document.querySelector( ".main-panel" ).style.getPropertyValue( "--sky" ).includes( digest ) );
+	assert.equal( id( "background-list" ).childElementCount, 2 );
+	id( "sky" ).checked = false;
+	await id( "sky" ).onchange();
+	assert.ok( id( "sky" ).checked );
+	assert.match( id( "general-result" ).textContent, /版本已变化/ );
+	id( "nav-preferences" ).click();
+	assert.equal( id( "agent-name" ).value, "甲" );
+} );
+
+test( "右键插入、移动、关闭和保存提示，保留正文与未提交编辑", async () => {
+	let saved;
+	const { id, document, window } = await startPage( { default_core_prompt: "核心" }, ( url, body ) => {
+		if( url === "/api/personal/preferences" ) { saved = body; return new Response( null, { status: 204 } ); }
+	} );
+	await id( "nav-preferences" ).onclick();
+	const list = id( "prompt-list" );
+	const event = new window.Event( "contextmenu", { bubbles: true, cancelable: true } );
+	list.firstElementChild.dispatchEvent( event );
+	assert.ok( event.defaultPrevented );
+	document.querySelector( ".session-popup" ).lastElementChild.click();
+	id( "prompt-title" ).value = "插入";
+	id( "prompt-text" ).value = "内容";
+	id( "prompt-edit-form" ).onsubmit( { preventDefault() {} } );
+	list.lastElementChild.querySelector( "[data-icon=up]" ).click();
+	const toggle = list.lastElementChild.querySelector( ".switch" );
+	toggle.checked = false;
+	toggle.onchange();
+	id( "nav-plugins" ).click();
+	await id( "nav-preferences" ).onclick();
+	assert.equal( list.childElementCount, 2 );
+	await id( "preferences-form" ).onsubmit( { preventDefault() {} } );
+	assert.equal( saved.core_prompt, "核心" );
+	assert.deepEqual( saved.prompt_order, [ { kind: "custom", name: "插入", text: "内容", enabled: true }, { kind: "core", enabled: false } ] );
+	assert.equal( id( "preferences-form" ).dataset.dirty, undefined );
 } );

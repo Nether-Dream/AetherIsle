@@ -49,7 +49,7 @@ impl Personal {
 		let mut config = match service.config( self.profile.clone(), Some( workspace.into() ), &selected ) {
 			Ok( value ) => value, Err( error ) => return Err( error ),
 		};
-		config.system_prompt = self.preferences.prompt();
+		self.preferences.apply_prompt( &mut config );
 		Ok( config )
 	}
 

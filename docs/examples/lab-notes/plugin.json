@@ -1,0 +1,17 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "lab-notes",
+  "version": "1.0.0",
+  "description": "实验记录 · 区分实测值和计算值，保留原始单位",
+  "author": {
+    "name": "ND-Astralan"
+  },
+  "extensions": {
+    "aetherisle.scope": "profile",
+    "aetherisle.page": "实验记录",
+    "aetherisle.context": {
+      "api": 1,
+      "hint": "整理实验记录时，将实测值、计算值和待核对项分开，保留原始数值与单位，不补写未提供的测量数据。"
+    }
+  }
+}

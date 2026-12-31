@@ -141,7 +141,7 @@ pub(super) async fn connect( State( state ): State< Arc< ChatState > >, Json( ch
 	service.models.insert( 0, selected.clone() );
 	if service.models.len() > 1024 { return Err( invalid( "每个服务最多保留 1024 个模型" ) ); }
 	let mut config = match service.config( saved.profile.clone(), workspace, &selected ) { Ok( value ) => value, Err( error ) => return Err( ApiError( error ) ) };
-	config.system_prompt = saved.preferences.prompt();
+	saved.preferences.apply_prompt( &mut config );
 	if !choice.confirm && ( !local || !saved.endpoint().is_empty() ) && ( saved.endpoint() != config.base_url || saved.provider != config.launch.provider ) {
 		return Err( invalid( "请确认服务变更，后续发送会携带当前会话上下文" ) );
 	}

@@ -29,6 +29,7 @@ mod session_models;
 use session_models::RequestModel;
 mod portable;
 mod integrations;
+mod general;
 mod drafts;
 
 const INDEX: &str = include_str!( concat!( env!( "OUT_DIR" ), "/index.html" ) );
@@ -37,11 +38,14 @@ const JAVASCRIPT: &str = include_str!( concat!( env!( "OUT_DIR" ), "/app.js" ) )
 const COMPOSER_ACTIONS: &str = include_str!( concat!( env!( "OUT_DIR" ), "/composer-actions.js" ) );
 const SIDEBAR_JS: &str = include_str!( concat!( env!( "OUT_DIR" ), "/sidebar.js" ) );
 const SIDEBAR_CSS: &str = include_str!( concat!( env!( "OUT_DIR" ), "/sidebar.css" ) );
+const SETTINGS_CSS: &str = include_str!( concat!( env!( "OUT_DIR" ), "/settings.css" ) );
 const ATTACHMENTS_JS: &str = include_str!( concat!( env!( "OUT_DIR" ), "/attachments.js" ) );
 const DRAFTS_JS: &str = include_str!( concat!( env!( "OUT_DIR" ), "/drafts.js" ) );
 const MODEL_PICKER: &str = include_str!( concat!( env!( "OUT_DIR" ), "/model-picker.js" ) );
 const PROFILE_IMPORT_JS: &str = include_str!( concat!( env!( "OUT_DIR" ), "/profile-import.js" ) );
 const MANAGEMENT_JS: &str = include_str!( concat!( env!( "OUT_DIR" ), "/management.js" ) );
+const GENERAL_JS: &str = include_str!( concat!( env!( "OUT_DIR" ), "/general.js" ) );
+const PROFILE_PROMPTS_JS: &str = include_str!( concat!( env!( "OUT_DIR" ), "/profile-prompts.js" ) );
 const PERSONAL_UI: &str = include_str!( concat!( env!( "OUT_DIR" ), "/personal-ui.js" ) );
 const WORKBENCH_JS: &str = include_str!( concat!( env!( "OUT_DIR" ), "/workbench.js" ) );
 const WORKBENCH_CSS: &str = include_str!( concat!( env!( "OUT_DIR" ), "/workbench.css" ) );
@@ -227,6 +231,8 @@ fn chat_routes( state: Arc< ChatState > ) -> Router {
 	let mut app = Router::new()
 		.route( "/profile-import.js", get( || async { ( [ ( header::CONTENT_TYPE, "text/javascript; charset=utf-8" ) ], PROFILE_IMPORT_JS ) } ) )
 		.route( "/management.js", get( || async { ( [ ( header::CONTENT_TYPE, "text/javascript; charset=utf-8" ) ], MANAGEMENT_JS ) } ) )
+		.route( "/general.js", get( || async { ( [ ( header::CONTENT_TYPE, "text/javascript; charset=utf-8" ) ], GENERAL_JS ) } ) )
+		.route( "/profile-prompts.js", get( || async { ( [ ( header::CONTENT_TYPE, "text/javascript; charset=utf-8" ) ], PROFILE_PROMPTS_JS ) } ) )
 		.route( "/personal-ui.js", get( || async { ( [ ( header::CONTENT_TYPE, "text/javascript; charset=utf-8" ) ], PERSONAL_UI ) } ) )
 		.route( "/icons.css", get( icons::get_icons ) )
 		.route( "/app.css", get( || async { ( [ ( header::CONTENT_TYPE, "text/css; charset=utf-8" ) ], CSS ) } ) )
@@ -235,6 +241,7 @@ fn chat_routes( state: Arc< ChatState > ) -> Router {
 		.route( "/composer-actions.js", get( || async { ( [ ( header::CONTENT_TYPE, "text/javascript; charset=utf-8" ) ], COMPOSER_ACTIONS ) } ) )
 		.route( "/sidebar.js", get( || async { ( [ ( header::CONTENT_TYPE, "text/javascript; charset=utf-8" ) ], SIDEBAR_JS ) } ) )
 		.route( "/sidebar.css", get( || async { ( [ ( header::CONTENT_TYPE, "text/css; charset=utf-8" ) ], SIDEBAR_CSS ) } ) )
+		.route( "/settings.css", get( || async { ( [ ( header::CONTENT_TYPE, "text/css; charset=utf-8" ) ], SETTINGS_CSS ) } ) )
 		.route( "/attachments.js", get( || async { ( [ ( header::CONTENT_TYPE, "text/javascript; charset=utf-8" ) ], ATTACHMENTS_JS ) } ) )
 		.route( "/drafts.js", get( || async { ( [ ( header::CONTENT_TYPE, "text/javascript; charset=utf-8" ) ], DRAFTS_JS ) } ) )
 		.route( "/workbench.js", get( || async { ( [ ( header::CONTENT_TYPE, "text/javascript; charset=utf-8" ) ], WORKBENCH_JS ) } ) )
@@ -275,12 +282,15 @@ fn chat_routes( state: Arc< ChatState > ) -> Router {
 			.route( "/api/sessions/{id}/revisions/{revision}/restore", post( restore_revision ) )
 			.route( "/api/personal/integrations", get( integrations::list ).post( integrations::change ) )
 			.route( "/api/personal/preferences", post( save_preferences ) )
+			.route( "/api/personal/prompt-preview", post( preview_prompt ) )
 			.route( "/api/personal/usage", get( profile_usage ) )
 			.route( "/api/personal/drafts/{key}", get( drafts::load ).post( drafts::save ) )
 			.route( "/api/personal/probe", post( probe_model ) )
 			.route( "/api/personal/providers", get( personal_models::providers ) )
 			.route( "/api/personal/models", post( personal_models::models ) )
 			.route( "/api/personal/connect", post( personal_models::connect ) )
+			.route( "/api/personal/general", post( general::change ).layer( DefaultBodyLimit::max( 12 * 1024 * 1024 ) ) )
+			.route( "/backgrounds/{id}", get( general::picture ) )
 			.route( "/N90-FHD.jpg", get( background ) )
 			.route( "/", get( || async { Html( INDEX.replace( "data-mode=\"full\"", "data-mode=\"personal\"" ) ) } ) );
 	} else {
@@ -374,7 +384,12 @@ async fn status( State( state ): State< Arc< ChatState > > ) -> Json< serde_json
 				profile = current;
 			}
 			let model = if settings.problem.is_some() { String::new() } else { settings.model.clone() };
-			( settings.session, personal_models::info( &settings, state.desktop ), model )
+			let mut details = personal_models::info( &settings, state.desktop );
+			match general::General::open( &settings ) {
+				Ok( shared ) => details[ "general" ] = json!( shared ),
+				Err( error ) => details[ "general_error" ] = json!( error.to_string() ),
+			}
+			( settings.session, details, model )
 		},
 		None => {
 			let info = match state.engine.runtime_info() { Ok( value ) => value, Err( _ ) => serde_json::Value::Null };
@@ -383,6 +398,14 @@ async fn status( State( state ): State< Arc< ChatState > > ) -> Json< serde_json
 		},
 	};
 	Json( json!( { "profile": profile, "selected": selected, "personal": personal, "model": model, "workspace": state.workspace, "active_sessions": state.active.lock().await.keys().collect::< Vec< _ > >(), "shutting_down": state.shutdown.is_cancelled() } ) )
+}
+
+// 预览只接收用户可编辑的草案，不写配置。插件正文、可用性及预算统一由运行时计算。
+async fn preview_prompt( State( state ): State< Arc< ChatState > >, Json( next ): Json< crate::personal::Preferences > ) -> Result< Json< aetherisle_runtime::extensions::PromptPreview >, ApiError > {
+	let Some( settings ) = &state.personal else { return Err( ApiError( AgentError::NotFound( "个人档案".into() ) ) ); };
+	if let Err( error ) = next.validate() { return Err( ApiError( error ) ); }
+	let saved = settings.lock().await;
+	Ok( Json( next.compose( &saved ).1 ) )
 }
 
 async fn save_preferences( State( state ): State< Arc< ChatState > >, headers: HeaderMap, Json( mut next ): Json< crate::personal::Preferences > ) -> Result< Response, ApiError > {
@@ -396,13 +419,14 @@ async fn save_preferences( State( state ): State< Arc< ChatState > >, headers: H
 	}
 	// 老页面只提交显示偏好时，不能把用户的自定义或清空选择改回默认。
 	if next.core_prompt.is_none() { next.core_prompt.clone_from( &saved.preferences.core_prompt ); }
-	let prompt = next.prompt();
-	if prompt != saved.preferences.prompt() {
-		if !active.is_empty() { return Err( ApiError( AgentError::Busy( "请等当前回复完成后再修改核心提示或共享称呼".into() ) ) ); }
-		let context = aetherisle_runtime::extensions::Hints::load_for( &saved.root, &saved.profile, &prompt );
+	if next.prompt_order.is_none() { next.prompt_order.clone_from( &saved.preferences.prompt_order ); }
+	if next.prompt() != saved.preferences.prompt() || next.plan() != saved.preferences.plan() {
+		if !active.is_empty() { return Err( ApiError( AgentError::Busy( "请等当前回复完成后再修改提示词或共享称呼".into() ) ) ); }
+		let context = next.compose( &saved ).0;
 		if let Err( error ) = state.engine.replace_context( Arc::new( context ), || saved.update_preferences( next ) ) { return Err( ApiError( error ) ); }
-		saved.revision = Some( Uuid::new_v4() );
 	} else if let Err( error ) = saved.update_preferences( next ) { return Err( ApiError( error ) ); }
+	// 本地称呼和头像也需要并发保护，避免另一个旧窗口把它们写回去。
+	saved.revision = Some( Uuid::new_v4() );
 	let revision = match saved.revision { Some( id ) => id.to_string(), None => String::new() };
 	Ok( ( StatusCode::NO_CONTENT, [ ( "x-aetherisle-revision", revision.clone() ), ( "x-aiws-revision", revision ) ] ).into_response() )
 }

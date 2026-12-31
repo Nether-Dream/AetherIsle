@@ -109,6 +109,39 @@ impl PortableProfile {
 		Ok( () )
 	}
 
+	// 旧档案没有此文件时默认启用。停用只改变选择器可用性，不移动会话或删除配置。
+	pub fn enabled( home: &Path ) -> Result< bool, AgentError > {
+		let file = home.join( "enabled.json" );
+		match fs::symlink_metadata( &file ) {
+			Err( error ) if error.kind() == std::io::ErrorKind::NotFound => return Ok( true ),
+			Err( error ) => return Err( io( error ) ),
+			Ok( _ ) => (),
+		}
+		let raw = match bounded( &file, 32 ) { Ok( raw ) => raw, Err( error ) => return Err( error ) };
+		serde_json::from_str::< bool >( &raw ).map_err( |_| invalid( "档案开关格式无效，未改变启用状态" ) )
+	}
+
+	pub fn set_enabled( root: &Path, id: Uuid, name: &str, enabled: bool ) -> Result< (), AgentError > {
+		let profile = match Self::named( root, name ) { Ok( profile ) => profile, Err( error ) => return Err( error ) };
+		let profiles = root.join( "profiles" );
+		let _change = match lock( &profiles.join( ".selection.lock" ), true ) { Ok( lock ) => lock, Err( error ) => return Err( error ) };
+		let dirs = match Self::scan( &profiles ) { Ok( dirs ) => dirs, Err( error ) => return Err( error ) };
+		let selection = match Self::selection( &profiles, &dirs ) { Ok( value ) => value, Err( error ) => return Err( error ) };
+		if id != profile.agent_id || !matches!( Self::named( root, name ), Ok( latest ) if latest.agent_id == id ) {
+			return Err( AgentError::Busy( "档案已变化，请刷新后再试".into() ) );
+		}
+		if !enabled && selection.active == id { return Err( invalid( "请先切换到其他档案，再停用此档案" ) ); }
+		super::write_json( &profile.home.join( "enabled.json" ), &enabled )
+	}
+
+	pub fn require_enabled( &self ) -> Result< (), AgentError > {
+		match Self::enabled( &self.home ) {
+			Ok( true ) => Ok( () ),
+			Ok( false ) => Err( invalid( "档案已停用，请在档案管理中重新启用" ) ),
+			Err( error ) => Err( error ),
+		}
+	}
+
 	pub fn rename_display( root: &Path, id: Uuid, old: &str, new: &str ) -> Result< (), AgentError > {
 		let profile = match Self::named( root, old ) { Ok( value ) => value, Err( error ) => return Err( error ) };
 		let _change = match lock( &root.join( "profiles/.selection.lock" ), true ) { Ok( file ) => file, Err( error ) => return Err( error ) };
@@ -229,6 +262,7 @@ impl PortableProfile {
 		let entries = match Self::scan( profiles ) { Ok( entries ) => entries, Err( error ) => return Err( error ) };
 		let mut record = match Self::selection( profiles, &entries ) { Ok( record ) => record, Err( error ) => return Err( error ) };
 		if !entries.iter().any( |entry| entry.1 == self.agent_id && profiles.join( &entry.0 ) == self.home ) { return Err( invalid( "档案已改变，请刷新" ) ); }
+		if let Err( error ) = self.require_enabled() { return Err( error ); }
 		record.active = self.agent_id;
 		super::write_json( &profiles.join( "selection.json" ), &record )
 	}

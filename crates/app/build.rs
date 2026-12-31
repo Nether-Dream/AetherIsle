@@ -16,7 +16,7 @@ fn main() -> ExitCode {
 		None => { eprintln!( "缺少 OUT_DIR" ); return ExitCode::FAILURE; },
 	};
 	let assets = manifest.join( "../../assets/web" );
-	for name in [ "index.html", "app.css", "icons.css", "app.js", "sidebar.css", "sidebar.js", "composer-actions.js", "attachments.js", "drafts.js", "personal-ui.js", "profile-import.js", "management.js", "model-picker.js", "workbench.js", "workbench.css", "markdown.js", "markdown-it.js", "markdown-it.LICENSE", "export-template.html" ] {
+	for name in [ "index.html", "app.css", "icons.css", "app.js", "sidebar.css", "sidebar.js", "composer-actions.js", "attachments.js", "drafts.js", "personal-ui.js", "profile-import.js", "general.js", "profile-prompts.js", "settings.css", "management.js", "model-picker.js", "workbench.js", "workbench.css", "markdown.js", "markdown-it.js", "markdown-it.LICENSE", "export-template.html" ] {
 		let source = assets.join( name );
 		println!( "cargo:rerun-if-changed={}", source.display() );
 		if let Err( error ) = fs::copy( &source, output.join( name ) ) {

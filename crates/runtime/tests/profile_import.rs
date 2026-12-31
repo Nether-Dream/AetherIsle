@@ -54,6 +54,23 @@ fn repeated_rename_keeps_the_active_home_and_allows_reusing_a_label() {
 	assert_eq!( checked( PortableProfile::open( &dir.0 ) ).agent_id, id );
 }
 
+#[ test ]
+fn availability_is_reversible_and_an_inactive_profile_cannot_be_selected() {
+	let dir = Fixture::create();
+	let active = checked( PortableProfile::open( &dir.0 ) );
+	let second = checked( PortableProfile::create( &dir.0, "乙" ) );
+	assert!( checked( PortableProfile::enabled( &second.home ) ) );
+	assert!( PortableProfile::set_enabled( &dir.0, active.agent_id, &active.name, false ).is_err() );
+	checked( PortableProfile::set_enabled( &dir.0, second.agent_id, "乙", false ) );
+	checked( PortableProfile::rename_display( &dir.0, second.agent_id, "乙", "乙二" ) );
+	assert!( second.activate().is_err() );
+	assert_eq!( checked( PortableProfile::open( &dir.0 ) ).agent_id, active.agent_id );
+	assert!( PortableProfile::set_enabled( &dir.0, active.agent_id, "乙二", true ).is_err() );
+	checked( PortableProfile::set_enabled( &dir.0, second.agent_id, "乙二", true ) );
+	checked( second.activate() );
+	assert_eq!( checked( PortableProfile::open( &dir.0 ) ).name, "乙二" );
+}
+
 #[ tokio::test ]
 async fn copy_preserves_original_id_messages_and_independent_attachment_bytes() {
 	let dir = Fixture::create();
@@ -77,6 +94,7 @@ async fn copy_preserves_original_id_messages_and_independent_attachment_bytes() 
 	// 当前切到副档案时，主档案仍应读取程序根目录中的配置。
 	let other = checked( PortableProfile::create( &old, "其他档案" ) );
 	checked( other.activate() );
+	checked( PortableProfile::set_enabled( &old, id, "default", false ) );
 	drop( other );
 	let migrate = || PortableProfile::import_profile( &new, &original, id, "default", "导入的档案", |raw, key| {
 		assert_eq!( raw, key.to_string() );
@@ -99,6 +117,7 @@ async fn copy_preserves_original_id_messages_and_independent_attachment_bytes() 
 	assert!( migrate().is_err() );
 	let imported = checked( PortableProfile::named( &new, "导入的档案" ) );
 	assert_eq!( imported.agent_id, id );
+	assert!( checked( PortableProfile::enabled( &imported.home ) ) );
 	assert_eq!( checked( fs::read_to_string( imported.home.join( "config/personal.json" ) ) ), id.to_string() );
 	assert_eq!( checked( PortableProfile::open( &new ) ).agent_id, current.agent_id );
 	// 修改自建样本的原件，副本仍要能独立读回，防止误用硬链接。

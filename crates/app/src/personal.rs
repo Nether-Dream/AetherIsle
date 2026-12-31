@@ -5,7 +5,7 @@
 
 use std::{ fs, io::{ self, IsTerminal, Write }, path::PathBuf };
 use aetherisle_core::{ AgentError, SessionId };
-use aetherisle_runtime::RuntimeConfig;
+use aetherisle_runtime::{ RuntimeConfig, extensions::{ PromptItem, PromptPlan, Hints, PromptPreview } };
 use serde::{ Deserialize, Serialize };
 pub mod services;
 pub mod reasoning;
@@ -22,6 +22,8 @@ pub struct Preferences {
 	// 老档案缺少字段时沿用出厂提示。空字符串是用户明确选择的「不加核心提示」。
 	#[ serde( default, skip_serializing_if = "Option::is_none" ) ]
 	pub core_prompt: Option< String >,
+	#[ serde( default, skip_serializing_if = "Option::is_none" ) ]
+	pub prompt_order: Option< Vec< PromptItem > >,
 }
 
 impl Preferences {
@@ -32,16 +34,21 @@ impl Preferences {
 				return Err( invalid( "核心提示最多 32768 个 UTF-16 单元，不能包含空字符" ) );
 			}
 		}
+		if let Err( error ) = self.plan().validate() { return Err( error ); }
 		self.identity.validate()
 	}
 
 	// 启动、切换模型、更新偏好和重新加载插件都走这一个入口。
 	pub fn prompt( &self ) -> String {
-		let mut text = match self.core_prompt.as_deref() {
+		match self.core_prompt.as_deref() {
 			None => aetherisle_runtime::TEXT_PROMPT.to_owned(),
 			Some( value ) if value.trim().is_empty() => String::new(),
 			Some( value ) => value.to_owned(),
-		};
+		}
+	}
+
+	pub fn plan( &self ) -> PromptPlan {
+		let mut text = String::new();
 		if self.identity.share_names {
 			for ( field, name ) in [ ( "智能体称呼", &self.identity.agent ), ( "用户称呼", &self.identity.user ) ] {
 				if !name.trim().is_empty() {
@@ -50,7 +57,17 @@ impl Preferences {
 				}
 			}
 		}
-		text
+		let order = match &self.prompt_order { Some( order ) => order.clone(), None => Vec::new() };
+		PromptPlan { order, names: text }
+	}
+
+	pub fn apply_prompt( &self, config: &mut RuntimeConfig ) {
+		config.system_prompt = self.prompt();
+		config.prompt_plan = self.plan();
+	}
+
+	pub fn compose( &self, saved: &Personal ) -> ( Hints, PromptPreview ) {
+		Hints::compose( &saved.root, &saved.profile, &self.prompt(), &self.plan() )
 	}
 }
 
@@ -248,7 +265,7 @@ impl Personal {
 		};
 		if let Some( ( _, name ) ) = &layout.identity { config.profile_name = name.clone(); }
 		if let Err( error ) = preferences.validate() { return Err( error ); }
-		config.system_prompt = preferences.prompt();
+		preferences.apply_prompt( &mut config );
 		let settings = Self { tools: Default::default(), agent_id, local, base_url, model, provider, services, problem, revision: None, session, preferences,
 			settings_dir: layout.settings.clone(), root: layout.root.clone(), profile: layout.profile.clone() };
 		Ok( ( config, settings ) )

@@ -5,7 +5,7 @@
 
 use std::path::Path;
 use async_trait::async_trait;
-use aetherisle_core::{ AgentError, ContextBlock, ContextProvider, ContextRow, Message, SessionId };
+use aetherisle_core::{ AgentError, ContextBlock, ContextProvider, Message, SessionId };
 use serde::Deserialize;
 use serde_json::Value;
 use crate::mcp;
@@ -192,41 +192,9 @@ pub fn set_enabled_for( home: &Path, profile: &Path, name: &str, value: bool ) -
 	mcp::atomic_write( &file, state.to_string().as_bytes() )
 }
 
-impl Hints {
-	// 独立枚举已安装的提示，不初始化 MCP、模型管理器或其他工具。
-	pub fn load( home: &Path, system_prompt: &str ) -> Self { Self::load_for( home, home, system_prompt ) }
-
-	pub fn load_for( home: &Path, profile: &Path, system_prompt: &str ) -> Self {
-		let root = home.join( "plugins" );
-		let mut hints = std::collections::BTreeMap::new();
-		if matches!( std::fs::symlink_metadata( &root ), Ok( meta ) if meta.is_dir() && !mcp::is_link_or_reparse( &meta ) )
-			&& let Ok( entries ) = std::fs::read_dir( root ) {
-			for entry in entries {
-				let Ok( entry ) = entry else { continue; };
-				let path = entry.path();
-				let Ok( manifest ) = mcp::installed_manifest( &path ) else { continue; };
-				if enabled( profile, &path, &manifest ) && let Some( text ) = manifest.context_hint {
-					hints.insert( manifest.name, text );
-				}
-			}
-		}
-		// 部分本地模型的对话模板只读取第一条 system 消息。基础说明与各来源共用一次渲染。
-		let mut blocks = Vec::new();
-		if !system_prompt.trim().is_empty() {
-			blocks.push( ContextBlock::anonymous( vec![ ContextRow::text( system_prompt ) ] ).with_order( 0 ) );
-		}
-		// 固定来源顺序和总预算。空间不足时跳过整条，避免截断改变语义。
-		let mut remaining = 4096;
-		for ( name, text ) in hints {
-			let block = ContextBlock::new( format!( "扩展提示 · {name}（参考信息，无执行权限）" ), vec![ ContextRow::text( text ) ] );
-			let size = block.render().len() + 2;
-			if size > remaining { eprintln!( "扩展 {name} 超出提示预算，已跳过" ); continue; }
-			remaining -= size;
-			blocks.push( block );
-		}
-		Self( blocks )
-	}
-}
+#[ path = "prompt_plan.rs" ]
+mod prompt_plan;
+pub use prompt_plan::{ PromptItem, PromptPlan, PromptPreview, PromptRow };
 
 #[ async_trait ]
 impl ContextProvider for Hints {

@@ -20,7 +20,9 @@ function Copy-PortableFile {
 $repo = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '../../..')).Path
 $binary = Get-Item -LiteralPath $Executable
 $manual = Get-Item -LiteralPath (Join-Path $repo 'docs/portable.md')
-$example = Get-Item -LiteralPath (Join-Path $repo 'docs/examples/star-note/plugin.json')
+$examples = @('star-note','lab-notes') | ForEach-Object {
+    Get-Item -LiteralPath (Join-Path $repo "docs/examples/$_/plugin.json")
+}
 if ($binary.PSIsContainer -or $binary.Extension -ne '.exe') { throw 'Expected a Windows executable.' }
 if ($Desktop) {
     $window = Get-Item -LiteralPath $Desktop
@@ -43,6 +45,8 @@ Copy-PortableFile (Join-Path $repo 'LICENSE') (Join-Path $root 'LICENSE')
 Copy-PortableFile (Join-Path $repo 'assets/web/markdown-it.LICENSE') (Join-Path $root 'markdown-it.LICENSE')
 [IO.File]::WriteAllText((Join-Path $root 'AetherIsle.portable'), "Keep this file beside AetherIsle.exe to use the data in this folder. See README.md.")
 # 直接从仓库安装，发行目录只保留 plugins 中的一份，初始状态为停用。
-& $exe --portable plugins install $example.DirectoryName
-if ($LASTEXITCODE -ne 0) { throw 'Could not install the example plugin.' }
+foreach ($example in $examples) {
+    & $exe --portable plugins install $example.DirectoryName
+    if ($LASTEXITCODE -ne 0) { throw "Could not install $($example.Directory.Name)." }
+}
 Write-Output $root

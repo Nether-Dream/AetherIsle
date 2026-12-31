@@ -9,7 +9,7 @@ use tokio::{ fs, io::AsyncReadExt };
 const DEFAULTS: &str = include_str!( concat!( env!( "OUT_DIR" ), "/icons.css" ) );
 const LIMIT: usize = 128 * 1024;
 
-fn plain( meta: &std::fs::Metadata ) -> bool {
+pub(super) fn plain( meta: &std::fs::Metadata ) -> bool {
 	if meta.is_symlink() { return false; }
 	#[ cfg( windows ) ] {
 		use std::os::windows::fs::MetadataExt;

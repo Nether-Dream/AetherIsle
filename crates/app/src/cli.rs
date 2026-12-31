@@ -484,7 +484,14 @@ async fn minimal_chat( cli: Cli ) -> Result< u8, AgentError > {
 		let info = json!( { "name": profile.name, "agent_id": profile.agent_id, "directory": profile.home } );
 		return match action {
 			crate::profiles::ProfileAction::List => match aetherisle_runtime::PortableProfile::directories( &home ) {
-				Ok( entries ) => print_report( &json!( { "current": profile.name, "profiles": entries.into_iter().map( |( name, id, directory )| json!( { "name": name, "agent_id": id, "directory": directory } ) ).collect::< Vec< _ > >() } ) ),
+				Ok( entries ) => {
+					let mut rows = Vec::new();
+					for ( name, id, directory ) in entries {
+						let enabled = match aetherisle_runtime::PortableProfile::enabled( &directory ) { Ok( flag ) => flag, Err( error ) => return Err( error ) };
+						rows.push( json!( { "name": name, "agent_id": id, "directory": directory, "enabled": enabled } ) );
+					}
+					print_report( &json!( { "current": profile.name, "profiles": rows } ) )
+				},
 				Err( error ) => Err( error ),
 			},
 			crate::profiles::ProfileAction::Use { .. } => match profile.activate() { Ok( () ) => print_report( &info ), Err( error ) => Err( error ) },

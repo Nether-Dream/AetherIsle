@@ -246,7 +246,8 @@ const personalUI = ( () => {
 		"待发队列": "queue", "历史版本": "history", "复制会话 ID": "copy",
 	};
 	const operations = Object.keys( operationIcons );
-	const menuIcons = { ...operationIcons, "归档": "archive", "恢复": "restore", "通用设置": "settings",
+	const menuIcons = { ...operationIcons, "归档": "archive", "恢复": "restore", "档案设置": "settings",
+		"在上方插入": "plus", "在下方插入": "plus", "编辑段落": "rename", "移除段落": "close", "插件设置": "plugin",
 		"切换到此档案": "switch", "复制档案名称": "copy", "复制档案 ID": "copy" };
 	function available() {
 		return state.ready && !busy() && !working && !state.loading && !state.managing &&
@@ -409,7 +410,8 @@ const personalUI = ( () => {
 					if( !fork && state.selected === id ) { elements.title.textContent = title; }
 					await refresh();
 					dialog.close();
-					if( fork && state.selected === id ) { await go( result.id ); }
+					if( fork && state.selected === id && el( "library" ).hidden ) { await go( result.id ); }
+					else if( fork ) { libraryNotice( "已创建分支" ); }
 				}, "primary-button" );
 				if( fork ) {
 					for( const link of state.links ) {

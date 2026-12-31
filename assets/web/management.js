@@ -28,7 +28,7 @@ const management = ( () => {
 		note.hidden = !value;
 	}
 	function locked() {
-		return pending || el( "picker-close" ).disabled || el( "library" ).inert ||
+		return pending || ( page === "general" && el( "general-fields" ).inert && Boolean( info.general ) ) || el( "picker-close" ).disabled || el( "library" ).inert ||
 			( page === "preferences" && el( "save-preferences" ).disabled );
 	}
 	function exitPage() {
@@ -44,10 +44,27 @@ const management = ( () => {
 		message();
 		generation++;
 	}
+	// 浏览器只记住页面位置。档案切换时清掉旧会话的 URL，绝不传递表单或对话内容。
+	function remember( switching = false ) {
+		const settings = page && !( switching && info.general?.return_to_chat ) ?
+			{ page, plugin: currentPlugin, top: el( page ).scrollTop || 0 } : null;
+		history.replaceState( settings ? { settings } : null, "", location.pathname + location.search + ( switching ? "" : location.hash ) );
+	}
+	function restore( saved ) {
+		const target = Array.from( el( "management" ).querySelectorAll( "[data-page]" ) ).find( b => b.dataset.page === saved.page );
+		if( saved.page === "extension" ) {
+			pluginSettings( saved.plugin );
+		} else if( target && !target.hidden ) {
+			target.click();
+			if( page === "profiles" ) { profileScroll = Number( saved.top ) || 0; }
+		}
+	}
+	let profileScroll = 0;
 	function leave() {
 		if( !page || locked() ) { return; }
 		exitPage();
 		page = "";
+		remember();
 		el( "management" ).hidden = true;
 		document.querySelector( ".shell" ).hidden = false;
 		elements.scroll.scrollTop = scroll;
@@ -60,6 +77,7 @@ const management = ( () => {
 		if( first ) { scroll = elements.scroll.scrollTop; }
 		exitPage();
 		page = next;
+		currentPlugin = plugin;
 		document.querySelector( ".shell" ).hidden = true;
 		el( "management" ).hidden = false;
 		el( next ).hidden = false;
@@ -70,8 +88,9 @@ const management = ( () => {
 				item.scrollIntoView?.( { block: "nearest", inline: "nearest" } );
 			} else { item.removeAttribute( "aria-current" ); }
 		}
+		remember();
 		if( next === "profiles" ) { loadProfiles(); }
-		if( first || next === "plugins" || next === "mcp" ) { loadExtensions(); }
+		if( first || next === "plugins" || next === "mcp" ) { loading = loadExtensions(); }
 		return true;
 	}
 	function row( target, title, detail ) {
@@ -93,12 +112,15 @@ const management = ( () => {
 				headers: modelRevision ? { "x-aetherisle-revision": modelRevision } : {}, body: JSON.stringify( body ) } ) ).json();
 			if( body.action === "use" ) {
 				if( desktop ) { window.ipc.postMessage( "draft:" ); }
-				history.replaceState( null, "", "/" );
+				remember( true );
 				location.reload();
 				return;
 			}
 			if( body.action === "server" && !body.enabled ) { labels.clear(); }
-			if( path === "profiles" ) {
+			if( path === "profiles" && body.action === "enable" ) {
+				message();
+				await loadProfiles( el( "quick-profiles" ).open );
+			} else if( path === "profiles" ) {
 				el( "profile-name" ).value = "";
 				message( "已创建，可在列表中切换。" );
 				await loadProfiles();
@@ -117,6 +139,7 @@ const management = ( () => {
 		el( "active-profile" ).textContent = display;
 		el( "workspace-name" ).textContent = display;
 		el( "profile-switcher" ).title = "切换档案，当前为" + display;
+		el( "profile-switcher" ).setAttribute( "aria-label", el( "profile-switcher" ).title );
 		document.querySelector( ".workspace-label" ).textContent = display;
 		document.querySelector( ".welcome h1" ).textContent = assistantName || ( name === "default" ? "新会话" : name );
 	}
@@ -178,9 +201,13 @@ const management = ( () => {
 	}
 
 	function useProfile( item, line ) {
-		if( locked() || item.id === currentProfileId ) { return; }
+		if( locked() || item.enabled === false || item.id === currentProfileId ) { return; }
 		if( busy() || state.loading || state.attachmentLoading || state.managing || state.closing || queuePosting || submitting ) {
 			message( "任务结束后可切换档案。" );
+			return;
+		}
+		if( el( "preferences-form" ).dataset.dirty ) {
+			message( "档案设置有未保存的改动，请先保存或放弃改动。" );
 			return;
 		}
 		const hasDraft = [ ...draftBySession ].some( ( [ id, value ] ) => id !== state.selected && value );
@@ -188,7 +215,7 @@ const management = ( () => {
 			if( el( "quick-profiles" ).open ) { message( "请先处理未发送的文字和附件，再切换档案。" ); return; }
 			if( !line.querySelector( ".discard-drafts" ) ) {
 				const confirm = button( "放弃未发内容并切换", () => {
-					if( !busy() && !state.loading && !state.attachmentLoading ) { change( "profiles", { action: "use", ...item } ); }
+					if( !busy() && !state.loading && !state.attachmentLoading ) { change( "profiles", { action: "use", name: item.name, id: item.id } ); }
 				} );
 				confirm.classList.add( "discard-drafts" );
 				line.append( confirm );
@@ -196,20 +223,26 @@ const management = ( () => {
 			message( "还有未发出的内容，可以先返回聊天处理。" );
 			return;
 		}
-		return change( "profiles", { action: "use", ...item } );
+		return change( "profiles", { action: "use", name: item.name, id: item.id } );
 	}
 	// 两个入口共用档案 ID 校验、草稿保护和切换请求。旧窗口或上一次展开的结果不能覆盖新列表。
 	async function loadProfiles( quick = false ) {
 		const version = ++profileLoad, list = el( quick ? "quick-profile-list" : "profile-list" );
 		const current = () => version === profileLoad && ( quick ? el( "quick-profiles" ).open : page === "profiles" );
-		list.replaceChildren();
+		const top = quick ? list.scrollTop : profileScroll || el( "profiles" ).scrollTop;
 		if( !currentProfileId ) { list.textContent = "当前使用独立数据目录，切换档案请从 AetherIsle 主程序打开。"; return; }
 		try {
 			const data = await ( await api( "/api/personal/profiles" ) ).json();
 			if( !current() ) { return; }
 			if( data.current !== currentProfileId ) { message( "档案已切换，请保留草稿并刷新页面。" ); return; }
-			if( quick ) { message(); }
+			list.replaceChildren();
+			if( quick ) {
+				message();
+				el( "inactive-filter" ).hidden = !data.profiles.some( p => p.enabled === false );
+			}
 			for( const item of data.profiles ) {
+				const enabled = item.enabled !== false;
+				if( quick && !enabled && !el( "show-inactive" ).checked ) { continue; }
 				const active = item.id === data.current;
 				const title = profileTitle( item.name );
 				if( active && item.name !== statusInfo.profile ) { updateName( statusInfo, item.name ); }
@@ -221,11 +254,27 @@ const management = ( () => {
 					return useProfile( item, line );
 				} );
 				select.className = "profile-select";
+				select.disabled = !enabled;
+				if( !enabled ) { select.append( text( "span", "已停用" ) ); }
+				const toggle = document.createElement( "input" );
+				toggle.className = "switch";
+				toggle.type = "checkbox";
+				toggle.setAttribute( "role", "switch" );
+				toggle.checked = enabled;
+				toggle.disabled = active;
+				toggle.title = active ? "请先切换到其他档案" : ( enabled ? "停用" : "启用" ) + title;
+				toggle.setAttribute( "aria-label", "启用档案 " + title );
+				toggle.onchange = async () => {
+					if( !current() || locked() || active ) { toggle.checked = enabled; return; }
+					toggle.disabled = true;
+					await change( "profiles", { action: "enable", id: item.id, name: item.name, enabled: toggle.checked } );
+					if( current() ) { toggle.checked = enabled; toggle.disabled = false; }
+				};
 				if( active ) {
 					select.setAttribute( "aria-current", "true" );
 					select.append( text( "span", "正在使用" ) );
 				}
-				if( quick ) { line.append( select ); list.append( line ); continue; }
+				if( quick ) { line.append( select ); if( !active ) { line.append( toggle ); } list.append( line ); continue; }
 				const more = button( "", () => menu() );
 				more.dataset.icon = "more";
 				more.className = "session-more";
@@ -233,8 +282,8 @@ const management = ( () => {
 				function menu( event ) {
 					event?.preventDefault();
 					if( locked() ) { return; }
-					const entries = active ? [ [ "通用设置", () => el( "nav-preferences" ).click() ] ] :
-						[ [ "切换到此档案", () => useProfile( item, line ) ] ];
+					const entries = active ? [ [ "档案设置", () => el( "nav-preferences" ).click() ] ] :
+						enabled ? [ [ "切换到此档案", () => useProfile( item, line ) ] ] : [];
 					entries.push( [ "重命名", () => renameProfile( item ) ] );
 					for( const [ label, value ] of [ [ "复制档案名称", item.name ], [ "复制档案 ID", item.id ] ] ) {
 						entries.push( [ label, async () => {
@@ -245,16 +294,18 @@ const management = ( () => {
 					personalUI.openMenu( more, entries, event );
 				}
 				line.oncontextmenu = menu;
-				line.append( select, more );
+				line.append( select, toggle, more );
 				list.append( line );
 			}
 			if( quick ) { list.querySelector( "[aria-current]" )?.scrollIntoView?.( { block: "nearest" } ); }
+			else { el( "profiles" ).scrollTop = profileScroll || top || 0; profileScroll = 0; }
 		} catch( error ) { if( current() ) { message( error.message ); } }
 	}
 	function profileSwitcher() {
 		if( !currentProfileId ) { return; }
 		const trigger = el( "profile-switcher" ), dialog = el( "quick-profiles" );
 		trigger.hidden = false;
+		el( "show-inactive" ).onchange = () => loadProfiles( true );
 		trigger.parentElement.classList.add( "switchable" );
 		trigger.title = "切换档案，当前为" + el( "active-profile" ).textContent;
 		trigger.setAttribute( "aria-label", trigger.title );
@@ -281,6 +332,14 @@ const management = ( () => {
 		};
 	}
 	const update = body => change( "integrations", body );
+	// 从档案页进入时，未启用的插件也有设置入口。找不到就留在插件管理。
+	async function pluginSettings( name ) {
+		if( !show( "plugins" ) ) { return; }
+		await loading;
+		if( page !== "plugins" ) { return; }
+		Array.from( el( "plugin-list" ).querySelectorAll( "button[data-plugin]" ) ).find( b => b.dataset.plugin === name )?.click();
+	}
+	let currentPlugin = "", loading;
 	function renderPlugins( plugins ) {
 		const list = el( "plugin-list" ), links = el( "extension-pages" );
 		list.replaceChildren();
@@ -289,29 +348,58 @@ const management = ( () => {
 		const channels = { stable: "稳定版", development: "开发版", prerelease: "预发布", unknown: "通道未知" };
 		for( const { manifest, enabled, channel, warnings } of plugins ) {
 			const { name, description, context_hint: hint, scope, page: title } = manifest;
-			const detail = [ scope === "profile" ? "当前档案" : "全局", manifest.version, channels[channel], description ].filter( Boolean ).join( " · " );
-			const line = row( list, name, detail );
+			const scopeText = scope === "profile" ? "当前档案" : "全局";
+			const detail = [ scopeText, manifest.version, channels[channel], description ].filter( Boolean ).join( " · " );
+			const line = row( list, title ? title + " · " + name : name, detail );
 			if( !hint || warnings?.length ) {
 				line.append( text( "small", warnings?.join( " " ) || "此包需要完整运行环境" ) );
 				continue;
 			}
-			const preview = document.createElement( "details" );
-			preview.append( text( "summary", "查看发送给模型的提示" ), text( "p", hint ) );
-			line.firstElementChild.append( preview );
-			const toggle = () => update( { action: "plugin", name, enabled: !enabled } );
-			line.append( button( enabled ? "停用" : "启用", toggle ) );
-			// 页面仅展示声明过的文本，插件不能提供脚本或 HTML。
+			function toggle() {
+				const control = document.createElement( "input" );
+				control.className = "switch";
+				control.type = "checkbox";
+				control.setAttribute( "role", "switch" );
+				control.checked = enabled;
+				control.title = scopeText + " · 启用 " + ( title || name );
+				control.setAttribute( "aria-label", control.title );
+				control.onchange = async () => {
+					const value = control.checked;
+					control.checked = enabled;
+					if( locked() || value === enabled ) { return; }
+					control.disabled = true;
+					try { await update( { action: "plugin", name, enabled: value } ); }
+					finally { control.disabled = false; }
+				};
+				return control;
+			}
+			// 只解释宿主支持的声明，绝不运行清单里的脚本或 HTML。
+			function detailPage() {
+				const view = el( "extension" );
+				const label = text( "label", "启用插件 · " + scopeText );
+				label.className = "switch-line";
+				label.append( toggle() );
+				view.replaceChildren( text( "h2", title || name ), text( "small", name + " · " + detail ), label,
+					text( "h3", "插件提示词" ), text( "p", hint ),
+					button( "调整当前档案的注入顺序", () => el( "nav-preferences" ).click() ),
+					button( "管理插件", () => show( "plugins" ) ) );
+			}
+			function configure() {
+				if( show( "extension", name ) ) { detailPage(); }
+			}
+			const settings = button( "设置", configure );
+			settings.setAttribute( "aria-label", ( title || name ) + " 设置" );
+			settings.dataset.plugin = name;
+			line.append( settings, toggle() );
 			if( enabled && title ) {
-				const link = button( title, () => {
-					if( !show( "extension", name ) ) { return; }
-					el( "extension" ).replaceChildren( text( "h2", title ), text( "small", name + " · " + detail ),
-						text( "h3", "发送给模型的提示" ), text( "p", hint ), button( "管理插件", () => show( "plugins" ) ) );
-				} );
+				const link = button( title, configure );
 				link.dataset.page = "extension";
 				link.dataset.icon = "plugin";
 				link.dataset.plugin = name;
+				if( page === "extension" && currentPlugin === name ) { link.setAttribute( "aria-current", "page" ); }
 				links.append( link );
 			}
+			if( page === "extension" && currentPlugin === name ) { detailPage(); }
 		}
 	}
 	let serverNames = new Set();
@@ -502,5 +590,5 @@ const management = ( () => {
 			if( page && !event.isComposing && !event.defaultPrevented && event.key === "Escape" && !document.querySelector( "dialog[open]" ) ) { leave(); }
 		} );
 	}
-	return { init, show, leave, toolsLabel };
+	return { init, show, restore, leave, toolsLabel, pluginSettings };
 } )();

@@ -28,6 +28,7 @@ pub struct RuntimeConfig {
 	pub max_tool_rounds: usize,
 	pub request_timeout_seconds: u64,
 	pub system_prompt: String,
+	pub prompt_plan: crate::extensions::PromptPlan,
 	pub compression: Option< CompressionOptions >,
 	pub compression_review: Option< CompressionReview >,
 	pub compression_self_review: bool,
@@ -283,7 +284,7 @@ impl RuntimeConfig {
 		let skills = match file.skills { Some( config ) => config, None => crate::SkillsConfig::default() };
 		let tools = match file.tools { Some( config ) => config, None => crate::ToolsConfig::default() };
 		if let Err( error ) = std::fs::create_dir_all( &home ) { return Err( AgentError::Io( format!( "数据目录：{error}" ) ) ); }
-		Ok( Self { launch, profile_root: home.clone(), profile_name: "default".into(), home, workspace, model, base_url, allow_shell, max_tool_rounds, request_timeout_seconds, system_prompt, api_key, compression, compression_review, compression_self_review, local_models, provider, web_tools, skills, tools, bridge: file.bridge, moa: file.moa } )
+		Ok( Self { launch, profile_root: home.clone(), profile_name: "default".into(), home, workspace, model, base_url, allow_shell, max_tool_rounds, request_timeout_seconds, system_prompt, prompt_plan: Default::default(), api_key, compression, compression_review, compression_self_review, local_models, provider, web_tools, skills, tools, bridge: file.bridge, moa: file.moa } )
 	}
 }
 

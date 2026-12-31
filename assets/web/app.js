@@ -1155,12 +1155,9 @@ function connectionSettings( status ) {
 	const apply = ( next ) => {
 		info.preferences = next;
 		personalUI.identity( next.identity || {}, status.profile );
-		ctrlEnter = next.ctrl_enter;
-		document.documentElement.classList.toggle( "plain", next.plain );
-		document.documentElement.classList.toggle( "has-photo", info.photo && !next.plain );
-		document.querySelector( ".keyboard-hint" ).textContent = ctrlEnter ? "Ctrl + Enter 发送 · Enter 换行" : "Enter 发送 · Shift + Enter 换行";
 	};
 	apply( info.preferences );
+	bindGeneral( info );
 	// 聊天区显示会话实际选型，设置页和连接检测始终读取档案默认。
 	renderChatModel = () => {
 		const { id, label, effort, rule, endpoint, problem } = chatModel( info, state.selection );
@@ -1186,7 +1183,7 @@ function connectionSettings( status ) {
 		const level = rule?.enabled ? " · 推理 · " + ( effortNames[effort] || "默认" ) : "";
 		byId( "saved-model" ).textContent = label ? label + level : "尚未配置模型";
 		byId( "saved-model" ).title = id;
-		byId( "saved-url" ).textContent = info.problem || info.endpoint || "可以先浏览会话，发送前再选择模型。";
+		byId( "saved-url" ).textContent = info.problem || info.endpoint || "";
 		probe.hidden = !info.local_url || Boolean( info.services?.[0]?.needs_key );
 		result.textContent = "";
 		probeState = "";
@@ -1213,37 +1210,8 @@ function connectionSettings( status ) {
 	};
 	const settings = byId( "personal-settings" );
 	settings.hidden = false;
-	const corePrompt = byId( "core-prompt" );
-	const resetCore = byId( "reset-core-prompt" );
-	const clearCore = byId( "clear-core-prompt" );
-	// 默认文案由运行时提供。用户主动清空的 "" 不应回退到默认值。
-	const defaultCore = info.default_core_prompt ?? "";
-	const dirtyCore = () => { byId( "preferences-result" ).textContent = "核心提示有改动，保存后生效"; };
-	corePrompt.oninput = dirtyCore;
-	resetCore.onclick = () => { corePrompt.value = defaultCore; dirtyCore(); corePrompt.focus(); };
-	clearCore.onclick = () => { corePrompt.value = ""; dirtyCore(); corePrompt.focus(); };
-	settings.onclick = byId( "nav-preferences" ).onclick = () => {
-		if( !management.show( "preferences" ) ) { return; }
-		personalUI.editIdentity();
-		byId( "sky" ).checked = !info.preferences.plain;
-		byId( "ctrl-enter" ).checked = ctrlEnter;
-		if( !probe.disabled ) { result.textContent = ""; }
-		byId( "preferences-result" ).textContent = "";
-		corePrompt.value = info.preferences.core_prompt ?? defaultCore;
-		byId( "identity-settings" ).open = false;
-	};
-	byId( "preferences-form" ).onsubmit = async ( event ) => {
-		event.preventDefault();
-		const next = { plain: !byId( "sky" ).checked, ctrl_enter: byId( "ctrl-enter" ).checked, identity: personalUI.readIdentity(), core_prompt: corePrompt.value };
-		corePrompt.disabled = resetCore.disabled = clearCore.disabled = byId( "save-preferences" ).disabled = true;
-		try {
-			const response = await api( "/api/personal/preferences", { method: "POST", headers: modelRevision ? { "x-aetherisle-revision": modelRevision } : {}, body: JSON.stringify( next ) } );
-			info.revision = modelRevision = response.headers.get( "x-aetherisle-revision" ) || null;
-			apply( next );
-			byId( "preferences-result" ).textContent = "已保存到当前档案";
-		} catch( error ) { byId( "preferences-result" ).textContent = error.message; }
-		finally { corePrompt.disabled = resetCore.disabled = clearCore.disabled = byId( "save-preferences" ).disabled = false; }
-	};
+	bindProfilePrompts( info, apply );
+	settings.onclick = () => byId( "nav-general" ).click();
 }
 
 // 重建页面时以当前档案的已存草稿为准，旧宿主的未分档案输入不能覆盖它。
@@ -1282,6 +1250,7 @@ function bindWindow() {
 }
 
 async function start() {
+	const previousPanel = personal ? history.state?.settings : null;
 	if( personal ) { personalPage(); }
 	try {
 		const response = await api( "/api/status" );
@@ -1309,6 +1278,7 @@ async function start() {
 		state.ready = !status.shutting_down;
 		if( desktop ) { bindWindow(); }
 		controls();
+		if( personal && previousPanel ) { management.restore( previousPanel ); }
 	} catch( error ) {
 		state.ready = false;
 		byId( "model-name" ).textContent = "未连接";

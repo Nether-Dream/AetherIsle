@@ -188,7 +188,7 @@ fn assemble_model( config: &RuntimeConfig, plugin_root: Option< &std::path::Path
 			Ok( value ) => value, Err( error ) => return Err( error ),
 		};
 	}
-	Ok( if let Some( root ) = plugin_root { model.with_context( Arc::new( crate::extensions::Hints::load_for( root, &config.home, &config.system_prompt ) ) ) } else { model } )
+	Ok( if let Some( root ) = plugin_root { model.with_context( Arc::new( crate::extensions::Hints::compose( root, &config.home, &config.system_prompt, &config.prompt_plan ).0 ) ) } else { model } )
 }
 
 async fn build_text_engine( config: &RuntimeConfig, plugin_root: Option< &std::path::Path >, tools: Option< Arc< crate::SessionTools > > ) -> Result< ( Arc< Engine >, Arc< SqliteStore > ), AgentError > {

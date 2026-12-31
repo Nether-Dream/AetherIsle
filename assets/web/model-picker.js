@@ -458,7 +458,8 @@ async function openModelPicker( info, onChange, initial = info.services?.[0] ) {
 			}, onChange );
 			key.value = "";
 			close.disabled = false;
-			management.leave();
+			status.textContent = "已保存为档案默认";
+			renderSources();
 		} catch( error ) { status.textContent = error.message; }
 		finally { saving = close.disabled = dialog.querySelector( ".picker-columns" ).inert = false; update(); }
 	};
