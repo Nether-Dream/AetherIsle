@@ -30,6 +30,7 @@ use session_models::RequestModel;
 mod portable;
 mod integrations;
 mod general;
+mod task_link;
 mod drafts;
 
 const INDEX: &str = include_str!( concat!( env!( "OUT_DIR" ), "/index.html" ) );
@@ -169,6 +170,11 @@ pub async fn serve( engine: Arc< Engine >, store: Arc< SqliteStore >, mode: Mode
 		Mode::Full( value ) => ( Some( value ), None ),
 		Mode::Personal( settings ) => {
 			if let Err( error ) = settings.save() { return Err( error ); }
+			// 仅刷新用户主动开启的连接信息。端口文件异常要报告，仍可离线打开档案。
+			if settings.agent_id.is_some() && address.ip() == IpAddr::V4( Ipv4Addr::LOCALHOST )
+				&& let Err( error ) = task_link::refresh( &settings.root, address.port() ) {
+				eprintln!( "渠道端口未同步：{error}" );
+			}
 			( None, Some( Mutex::new( settings ) ) )
 		},
 	};
@@ -285,6 +291,9 @@ fn chat_routes( state: Arc< ChatState > ) -> Router {
 			.route( "/api/sessions/{id}/model", post( session_models::change ) )
 			.route( "/api/sessions/{id}/revisions/{revision}/restore", post( restore_revision ) )
 			.route( "/api/personal/tasks", get( work_list ).post( publish_work ) )
+			.route( "/api/personal/tasks/receipt", post( work_receipt ) )
+			.route( "/api/personal/tasks/connection", get( task_link::inspect ).post( task_link::change ) )
+			.route( "/api/personal/tasks/{id}/progress", get( work_progress ).post( report_work ) )
 			.route( "/api/personal/integrations", get( integrations::list ).post( integrations::change ) )
 			.route( "/api/personal/preferences", post( save_preferences ) )
 			.route( "/api/personal/prompt-preview", post( preview_prompt ) )
@@ -464,6 +473,27 @@ async fn publish_work( State( state ): State< Arc< ChatState > >, Json( request 
 	if state.shutdown.is_cancelled() { return Err( ApiError( AgentError::Busy( "服务正在关闭".into() ) ) ); }
 	match state.store.publish_work( &state.workspace, request ).await {
 		Ok( id ) => Ok( Json( json!( { "id": id } ) ) ), Err( error ) => Err( ApiError( error ) ),
+	}
+}
+
+async fn work_receipt( State( state ): State< Arc< ChatState > >, Json( request ): Json< aetherisle_store::WorkReceiptRequest > ) -> Result< Json< aetherisle_store::WorkReceipt >, ApiError > {
+	let mut receipt = match state.store.work_receipt( request ).await {
+		Ok( receipt ) => receipt, Err( error ) => return Err( ApiError( error ) ),
+	};
+	if state.active.lock().await.contains_key( &receipt.id ) { receipt.status = "running".into(); }
+	Ok( Json( receipt ) )
+}
+
+async fn work_progress( State( state ): State< Arc< ChatState > >, Path( id ): Path< SessionId > ) -> Result< Json< Vec< aetherisle_store::WorkProgress > >, ApiError > {
+	match state.store.work_progress( id ).await {
+		Ok( entries ) => Ok( Json( entries ) ), Err( error ) => Err( ApiError( error ) ),
+	}
+}
+
+async fn report_work( State( state ): State< Arc< ChatState > >, Path( id ): Path< SessionId >, Json( update ): Json< aetherisle_store::WorkUpdate > ) -> Result< Json< serde_json::Value >, ApiError > {
+	if state.shutdown.is_cancelled() { return Err( ApiError( AgentError::Busy( "服务正在关闭".into() ) ) ); }
+	match state.store.report_work( id, update ).await {
+		Ok( revision ) => Ok( Json( json!( { "revision": revision } ) ) ), Err( error ) => Err( ApiError( error ) ),
 	}
 }
 

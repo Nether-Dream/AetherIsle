@@ -41,6 +41,9 @@ fn call( id: &str ) -> ToolCall { ToolCall { id: id.into(), name: "read_file".in
 #[ path = "session_ops_tests.rs" ]
 mod session_ops;
 
+#[ path = "work_tests.rs" ]
+mod work;
+
 // ND-Astralan · 用户附件和工具图片共用对象，恢复不依赖原档案。
 #[ tokio::test ]
 async fn media_objects_deduplicate_and_snapshots_travel_without_original_directory() {

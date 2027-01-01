@@ -54,4 +54,12 @@ foreach ($example in $examples) {
 }
 # 仅记录本包中示例清单的版本，用户更换后同名插件不会被误判为随包版本。
 [IO.File]::WriteAllText((Join-Path $root 'config/bundled-plugins.json'), ($versions | ConvertTo-Json))
+# 可选渠道插件由 Hermes 加载。逐个复制发行文件，绝不打包本机账号或 config.json。
+$channel = Join-Path $root 'integrations/aetherisle_channel'
+[void][IO.Directory]::CreateDirectory($channel)
+foreach ($name in @('plugin.yaml', '__init__.py', 'bridge.py', 'config.example.json')) {
+    Copy-PortableFile (Join-Path $PSScriptRoot "aetherisle_channel/$name") (Join-Path $channel $name)
+}
+Copy-PortableFile (Join-Path $PSScriptRoot 'Channel-Task.py') (Join-Path $root 'integrations/Channel-Task.py')
+Copy-PortableFile (Join-Path $repo 'docs/work-panels.md') (Join-Path $root 'integrations/README.md')
 Write-Output $root

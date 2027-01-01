@@ -675,3 +675,19 @@ dialog input:focus { border-color: #b4ce91; }
 	.picker-footer { padding: 12px 0 0; }
 	.picker-sources { border-right: 0; }
 }
+
+/* 窄窗口优先给发送键留位。长模型名可省略，排队与停止操作仍可另起一行。 */
+@media (max-width: 520px) {
+	.chat-stage .composer-toolbar:not(:has(#queue-input:not([hidden]))) { flex-wrap: nowrap; gap: 5px; padding-inline: 8px; }
+	.chat-stage .composer-toolbar .model-pill { padding-inline: 7px; min-width: 36px; }
+	.chat-stage .composer-toolbar :is(#session-tools, #quick-effort) { padding-inline: 6px; }
+	.chat-stage .composer-actions { flex-shrink: 0; margin-left: auto; max-width: 100%; }
+	.chat-stage .composer-toolbar:not(:has(#queue-input:not([hidden]))) .composer-actions { margin-left: 0; }
+	.chat-stage #session-tools { min-width:32px; }
+	.chat-stage .composer-toolbar:has(#quick-effort:not([hidden])) #session-tools { font-size:0; gap:0; }
+	.chat-stage .composer-toolbar:has(#quick-effort:not([hidden])) .model-dot { display:none; }
+}
+@media (max-width: 385px) {
+	.chat-stage #session-tools { font-size:0; gap:0; }
+	.chat-stage .composer-toolbar:has(#quick-effort:not([hidden])) { flex-wrap:wrap; }
+}

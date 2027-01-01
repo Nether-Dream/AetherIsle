@@ -1,5 +1,6 @@
 // AetherIsle · ND-Astralan · 2027-01-01
 // 面板是窗口自己的选择。档案、任务和执行状态来自同一个本机服务。
+const taskPhases = { pending: "待开始", working: "进行中", blocked: "待处理", done: "已完成" };
 function createTaskPanels() {
 	const nav = byId( "panel-switch" ), daily = byId( "open-daily" ), work = byId( "open-work" );
 	const publish = byId( "publish-task" ), dialog = byId( "publish-dialog" );
@@ -11,9 +12,11 @@ function createTaskPanels() {
 	let lastChat = null, lastWork = null, signature = "", active = new Set(), view = 0;
 	const working = () => !board.hidden || tasks.has( state.selected );
 	const source = item => Object.hasOwn( channels, item.channel ) ? channels[item.channel] : item.channel;
-	const status = item => item.archived ? "已归档" : active.has( item.id ) ? "运行中" : statuses[item.status] || "待查看";
+	const turn = item => active.has( item.id ) ? "运行中" : statuses[item.status] || "待查看";
+	const status = item => item.archived ? "已归档" : active.has( item.id ) ? "运行中" : taskPhases[item.phase] || turn( item );
 	const locked = () => !state.ready || state.loading || state.managing || state.attachmentLoading || submitting || queuePosting || posting || state.closing;
-	const failures = new Map();
+	const failures = new Map(), changedSessions = new Set();
+	let seenMessage = 0;
 	const banner = byId( "work-sync" );
 	function syncState( failure ) {
 		banner.hidden = !failure;
@@ -31,13 +34,25 @@ function createTaskPanels() {
 		return node;
 	};
 
+	bindTaskLink();
+	const progress = createTaskProgress( open, source, label );
+	const related = byId( "related-work" ), update = byId( "task-update" );
+	const linked = () => state.selected ? [...tasks.values()].filter( item => item.origin === state.selected ) : [];
+	update.onclick = () => {
+		const item = tasks.get( state.selected );
+		if( item ) { progress.show( [ item ], true ); }
+	};
+	related.onclick = () => progress.show( linked(), false );
+
 	function controlsChanged() {
 		if( !enabled ) { return; }
 		const blocked = Boolean( locked() );
-		for( const button of [ daily, work, publish, byId( "work-all" ), byId( "board-create" ), byId( "task-origin" ) ] ) { button.disabled = blocked; }
+		for( const button of [ daily, work, related, update, publish, byId( "work-all" ), byId( "board-create" ), byId( "task-origin" ) ] ) { button.disabled = blocked; }
 		if( working() ) { elements.newButton.disabled = blocked; }
 		if( board.hidden && tasks.has( state.selected ) ) {
-			byId( "task-progress" ).textContent = busy() ? "运行中" : status( tasks.get( state.selected ) );
+			const item = tasks.get( state.selected );
+			byId( "task-progress" ).textContent = busy() ? "运行中" : item.archived ? "已归档" :
+				item.status === "pending" && item.phase ? "" : turn( item );
 		}
 		if( !board.hidden ) { byId( "current-actions" ).hidden = true; }
 	}
@@ -47,7 +62,8 @@ function createTaskPanels() {
 		const list = [...tasks.values()].filter( row => elements.showArchived.checked || !row.archived );
 		const titles = new Map( state.sessions.map( item => [ item.id, item.title ] ) );
 		const count = key => list.filter( item => status( item ) === key ).length;
-		byId( "work-counts" ).textContent = count( "待开始" ) + " 待开始 · " + count( "运行中" ) + " 运行中";
+		byId( "work-counts" ).textContent = [ "待开始", "运行中", "进行中", "待处理", "已完成" ]
+			.map( phase => [ phase, count( phase ) ] ).filter( ( [ , n ] ) => n ).map( ( [ phase, n ] ) => n + " " + phase ).join( " · " );
 		rows.replaceChildren();
 		for( const item of list ) {
 			if( filter && !( titles.get( item.id ) || "" ).toLocaleLowerCase().includes( filter ) && !item.id.includes( filter ) ) { continue; }
@@ -55,7 +71,8 @@ function createTaskPanels() {
 			row.type = "button";
 			row.append( label( "strong", titles.get( item.id ) || "任务" ), label( "small", source( item ) ),
 				label( "span", status( item ) ), label( "time", displayDate( item.updated ) ) );
-			row.dataset.progress = item.status;
+			row.dataset.progress = item.archived ? "archived" : active.has( item.id ) ? "running" : item.phase || item.status;
+			row.title = titles.get( item.id ) + " · " + turn( item );
 			row.onclick = () => open( item.id );
 			rows.append( row );
 		}
@@ -69,17 +86,26 @@ function createTaskPanels() {
 		daily.setAttribute( "aria-pressed", String( !mode ) );
 		work.setAttribute( "aria-pressed", String( mode ) );
 		document.documentElement.dataset.panel = !mode ? "daily" : board.hidden ? "task" : "board";
-		const pending = all().filter( row => row.status === "pending" ).length;
+		const pending = all().filter( row => status( row ) === "待开始" ).length;
 		byId( "work-pending" ).textContent = String( pending );
 		byId( "work-pending" ).hidden = !pending;
 		byId( "new-label" ).textContent = mode ? "新任务" : "新会话";
 		byId( "nav-label" ).textContent = mode ? "任务" : "会话";
 		elements.search.placeholder = mode ? "搜索任务    Ctrl + K" : "搜索会话    Ctrl + K";
 		publish.hidden = mode;
+		const links = mode ? [] : linked();
+		related.hidden = !links.length;
+		if( links.length ) {
+			const latest = links[0];
+			byId( "linked-count" ).textContent = links.length + " 项关联任务";
+			byId( "linked-title" ).textContent = state.sessions.find( row => row.id === latest.id )?.title || "任务";
+			byId( "linked-state" ).textContent = status( latest ) + " · 查看进度";
+		}
 		strip.hidden = !board.hidden || !item;
 		if( !strip.hidden ) {
 			byId( "task-route" ).textContent = source( item );
-			byId( "task-progress" ).textContent = busy() ? "运行中" : status( item );
+			byId( "task-phase" ).textContent = taskPhases[item.phase] || "";
+			update.textContent = item.archived ? "查看进度" : "更新进度";
 			byId( "task-origin" ).hidden = !item.origin;
 		}
 		if( !board.hidden ) { drawBoard(); }
@@ -102,6 +128,8 @@ function createTaskPanels() {
 		view++;
 		board.hidden = true;
 		if( tasks.has( id ) ) { lastWork = id; } else { lastChat = id; }
+		seenMessage = tasks.get( id )?.message_seq ?? 0;
+		changedSessions.delete( id );
 		// 在本窗口内切换时保留两个阅读位置，搜索词不应让另一个面板看起来为空。
 		elements.search.value = elements.mobileSearch.value = "";
 	}
@@ -109,18 +137,29 @@ function createTaskPanels() {
 	async function open( id ) {
 		if( locked() ) { return; }
 		try {
-			if( id === state.selected ) { selected( id ); renderSessions(); return; }
+			if( id === state.selected ) {
+				const stale = changedSessions.has( id ) || seenMessage !== ( tasks.get( id )?.message_seq ?? 0 );
+				selected( id ); renderSessions();
+				if( stale ) { changed( id ); }
+				return;
+			}
 			if( id ) { await selectSession( id ); }
 			else { await openBlankChat(); }
 		} catch( failure ) { showError( failure ); }
 	}
-	function overview() {
+	async function overview() {
 		if( locked() ) { return; }
-		view++;
-		board.hidden = false;
-		elements.search.value = elements.mobileSearch.value = "";
-		renderSessions();
-		refreshSessions().catch( showError );
+		const epoch = view;
+		try {
+			// 先确认原会话的草稿落盘，冲突时留在输入框，让用户能看到恢复操作。
+			await drafts?.flush();
+			if( locked() || view !== epoch ) { return; }
+			view++;
+			board.hidden = false;
+			elements.search.value = elements.mobileSearch.value = "";
+			renderSessions();
+			await refreshSessions();
+		} catch( failure ) { showError( failure ); }
 	}
 	daily.onclick = () => { if( working() ) { open( lastChat ); } };
 	work.onclick = () => {
@@ -176,10 +215,38 @@ function createTaskPanels() {
 		} finally { posting = false; title.disabled = text.disabled = false; controls(); }
 	};
 
+	function changed( id ) {
+		if( !enabled ) { return; }
+		if( state.selected === id ) { changedSessions.add( id ); }
+		schedule();
+	}
+
+	// 后台读消息不用 /select，避免改写用户在其他窗口选中的续聊位置。
+	async function refreshCurrent( id, signal ) {
+		if( !id || state.selected !== id || state.controller || !board.hidden ) { return; }
+		const epoch = view, seq = tasks.get( id )?.message_seq ?? 0;
+		const data = await ( await api( "/api/sessions/" + encodeURIComponent( id ) + "/messages", { signal } ) ).json();
+		if( !Array.isArray( data.messages ) || typeof data.running !== "boolean" ) { throw Error( "会话状态格式不正确" ); }
+		if( locked() || view !== epoch || state.selected !== id || state.controller || !board.hidden ) { return; }
+		const box = elements.scroll;
+		const y = box.scrollHeight - box.scrollTop - box.clientHeight > 4 ? box.scrollTop : null;
+		state.remoteRunning = data.running;
+		renderMessages( data.messages );
+		if( y !== null ) { box.scrollTop = y; }
+		seenMessage = seq;
+		changedSessions.delete( id );
+		if( !data.running ) {
+			elements.status.textContent = failures.has( id ) ? "需要处理" : "已同步";
+			if( failures.has( id ) ) { notice( failures.get( id ) ); }
+			else if( elements.notice.textContent.startsWith( "此会话正在另一个连接中运行" ) ) { notice( "" ); }
+		}
+		controls();
+	}
+
 	// 一次只查询轻量状态。另一窗口或适配器新发任务时再更新列表，不定时读取消息正文。
 	function schedule() {
 		clearTimeout( timer );
-		if( document.visibilityState === "visible" ) { timer = setTimeout( poll, state.remoteRunning || active.size ? 1300 : 5500 ); }
+		if( document.visibilityState === "visible" ) { timer = setTimeout( poll, !banner.hidden ? 5500 : state.remoteRunning || active.size ? 1300 : board.hidden && changedSessions.has( state.selected ) ? 350 : 5500 ); }
 	}
 	async function poll() {
 		if( pollBusy ) { return; }
@@ -192,22 +259,187 @@ function createTaskPanels() {
 			const data = await ( await api( "/api/personal/tasks", { signal: controller.signal } ) ).json();
 			if( locked() || view !== epoch ) { return; }
 			if( !Array.isArray( data.tasks ) || !Array.isArray( data.active ) ) { throw Error( "任务列表格式不正确" ); }
+			const activityChanged = data.active.length !== active.size || data.active.some( key => !active.has( key ) );
 			active = new Set( data.active );
-			if( signature !== JSON.stringify( data.tasks ) ) { await refreshSessions(); }
-			syncState( null );
-			if( locked() || view !== epoch || state.controller || !id || !board.hidden ) { return; }
-			if( active.has( id ) && !state.remoteRunning ) { state.remoteRunning = true; controls(); }
-			else if( state.remoteRunning && !active.has( id ) ) {
-				await selectSession( id );
+			if( signature !== JSON.stringify( data.tasks ) ) { await refreshSessions( { signal: controller.signal } ); }
+			else if( activityChanged ) { renderSessions(); }
+			if( !locked() && view === epoch && !state.controller && id && board.hidden ) {
+				if( active.has( id ) ) {
+					if( !state.remoteRunning ) { state.remoteRunning = true; controls(); }
+				} else if( state.remoteRunning || changedSessions.has( id ) || seenMessage !== ( tasks.get( id )?.message_seq ?? 0 ) ) {
+					await refreshCurrent( id, controller.signal );
+				}
 			}
+			syncState( null );
 		} catch( failure ) { syncState( failure ); }
 		finally { clearTimeout( deadline ); pollBusy = false; schedule(); }
 	}
 	return {
-		setItems, paint, selected, working, create, controlsChanged, schedule, failed,
+		setItems, paint, selected, working, create, controlsChanged, schedule, failed, changed, refreshCurrent,
 		lastError: id => failures.get( id ), clearError: id => failures.delete( id ),
 		onBoard: () => !board.hidden, available: () => enabled,
 		inPanel: id => !enabled || tasks.has( id ) === working(),
 		subtitle: id => tasks.has( id ) ? status( tasks.get( id ) ) + " · " : "",
+	};
+}
+
+// 进度只存在任务记录里。来源会话共用同一个查看入口，不往消息历史或输入框写入说明。
+function createTaskProgress( open, source, label ) {
+	const dialog = byId( "progress-dialog" ), history = byId( "progress-history" ), form = byId( "progress-form" );
+	const choice = byId( "progress-choice" ), name = byId( "progress-name" ), go = byId( "progress-open" );
+	const phase = byId( "progress-phase" ), note = byId( "progress-note" ), save = byId( "progress-save" );
+	const reload = byId( "progress-reload" ), error = byId( "progress-error" ), close = byId( "progress-close" );
+	const drafts = new Map();
+	let items, current, editing, generation = 0, previous = null, request, writing = false;
+	const url = item => "/api/personal/tasks/" + encodeURIComponent( item.id ) + "/progress";
+	const title = item => state.sessions.find( entry => entry.id === item.id )?.title || "任务";
+	function warning( message = "", retry = false ) {
+		error.textContent = message;
+		error.hidden = !message;
+		reload.hidden = !retry;
+	}
+	function draw( entries ) {
+		history.replaceChildren();
+		if( !entries.length ) { history.append( label( "p", "还没有进度记录" ) ); }
+		for( const entry of entries ) {
+			const row = document.createElement( "article" );
+			row.append( label( "strong", taskPhases[entry.phase] ), label( "time", displayDate( entry.at ) ) );
+			if( entry.note ) { row.append( label( "p", entry.note ) ); }
+			history.append( row );
+		}
+		if( entries.length === 30 ) { history.append( label( "small", "显示最近 30 条进度" ) ); }
+		history.scrollTop = 0;
+	}
+	function remember() {
+		if( !editing ) { return; }
+		request = null;
+		drafts.set( current.id, { phase: phase.value, note: note.value, previous } );
+	}
+	phase.onchange = note.oninput = remember;
+
+	async function read( acknowledge = false ) {
+		const epoch = ++generation, item = current;
+		save.disabled = true;
+		form.hidden = true;
+		warning();
+		history.replaceChildren( label( "p", "正在读取进度…" ) );
+		name.textContent = title( item );
+		try {
+			const entries = await ( await api( url( item ) ) ).json();
+			if( generation !== epoch || !dialog.open ) { return; }
+			if( !Array.isArray( entries ) ) { throw Error( "进度格式不正确" ); }
+			draw( entries );
+			if( !editing ) { return; }
+			const draft = drafts.get( item.id );
+			previous = entries[0]?.revision ?? null;
+			// 上次断线后服务端可能已收到提交，可直接用新读回的记录核对。
+			if( draft?.request && entries.some( entry => entry.revision === draft.request.revision ) ) {
+				drafts.delete( item.id );
+			}
+			const pending = drafts.get( item.id );
+			request = pending?.request ?? null;
+			phase.value = pending?.phase || entries[0]?.phase || "working";
+			note.value = pending?.note || "";
+			form.hidden = false;
+			byId( "progress-audience" ).textContent = item.bound ? "发起任务的 " + source( item ) + " 私聊可查询最新状态和说明。" :
+				item.origin ? "来源会话可查看，不会加入聊天记录。" : "保存在本机任务中。";
+			if( pending && previous !== pending.previous ) {
+				if( !acknowledge ) { warning( "其他窗口已更新，草稿已保留。请先核对最新进度。", true ); return; }
+				remember();
+			}
+			save.disabled = false;
+		} catch( failure ) {
+			if( generation === epoch ) { history.replaceChildren(); warning( failure.message, true ); }
+		}
+	}
+	function show( rows, editable ) {
+		if( !rows.length || writing || dialog.open ) { return; }
+		items = rows;
+		current = items[0];
+		editing = editable && !current.archived;
+		choice.hidden = items.length < 2;
+		name.hidden = !choice.hidden;
+		go.hidden = editable;
+		choice.replaceChildren();
+		if( !choice.hidden ) {
+			for( const item of items ) {
+				const option = label( "option", title( item ) + " · " + ( item.archived ? "已归档" : taskPhases[item.phase] || "查看" ) );
+				option.value = item.id;
+				choice.append( option );
+			}
+			choice.value = current.id;
+		}
+		dialog.showModal();
+		read();
+	}
+	choice.onchange = () => {
+		current = items.find( item => item.id === choice.value );
+		read();
+	};
+	reload.onclick = () => read( true );
+	close.onclick = () => { if( !writing ) { dialog.close(); } };
+	go.onclick = () => { dialog.close(); open( current.id ); };
+	dialog.oncancel = event => { if( writing ) { event.preventDefault(); } };
+	form.onsubmit = async event => {
+		event.preventDefault();
+		if( !editing || writing || save.disabled ) { return; }
+		request ||= { revision: crypto.randomUUID(), previous, phase: phase.value, note: note.value.trim() };
+		drafts.set( current.id, { ...request, request } );
+		writing = close.disabled = phase.disabled = note.disabled = save.disabled = true;
+		warning();
+		try {
+			const reply = await ( await api( url( current ), { method: "POST", body: JSON.stringify( request ) } ) ).json();
+			if( reply.revision !== request.revision ) { throw Error( "更新回执不一致，请核对最新进度。" ); }
+			drafts.delete( current.id );
+			dialog.close();
+			try { await refreshSessions(); }
+			catch( failure ) { showError( Error( "进度已保存，列表刷新失败。" + failure.message ) ); }
+		} catch( failure ) {
+			warning( failure.message, true );
+			save.disabled = failure.status === 409;
+		} finally { writing = close.disabled = phase.disabled = note.disabled = false; }
+	};
+	return { show };
+}
+
+// 本机连接只暴露给用户安装的适配器。界面不索取平台令牌，也不在后台启动机器人。
+function bindTaskLink() {
+	const dialog = byId( "task-link" ), toggle = byId( "link-auto" ), config = byId( "link-config" );
+	const field = byId( "link-platform" ), error = byId( "link-error" ), copy = byId( "link-copy" );
+	const url = "/api/personal/tasks/connection";
+	let details, busy = false;
+	function render() {
+		const channel = field.value || "qq";
+		const endpoint = details.enabled ? { port_file: details.file } : { port: Number( location.port ) };
+		config.value = JSON.stringify( { ...endpoint, profile: details.profile, bindings: [
+			{ channel, instance: "填写机器人编号", owner: channel === "qq" ? "填写用户 OpenID" : "填写私聊用户 ID", hermes_profile: "" }
+		] }, null, 2 );
+		copy.textContent = "复制配置";
+	}
+	async function sync( save ) {
+		if( busy ) { return; }
+		busy = true;
+		error.hidden = config.hidden = true;
+		toggle.disabled = field.disabled = copy.disabled = true;
+		try {
+			if( save ) { await api( url, { method: "POST", body: JSON.stringify( { enabled: toggle.checked } ) } ); }
+			details = await ( await api( url ) ).json();
+			if( !details.profile || details.profile !== currentProfileId ) { throw Error( "需要有效的个人档案" ); }
+			toggle.checked = details.enabled;
+			config.hidden = false;
+			toggle.disabled = field.disabled = copy.disabled = false;
+			render();
+		} catch( failure ) {
+			error.hidden = false;
+			error.textContent = failure.message;
+		} finally { busy = false; }
+	}
+	byId( "link-open" ).onclick = () => { dialog.showModal(); sync( false ); };
+	byId( "link-close" ).onclick = () => dialog.close();
+	toggle.onchange = () => sync( true );
+	field.onchange = render;
+	copy.onclick = async () => {
+		try { await navigator.clipboard.writeText( config.value ); copy.textContent = "已复制"; }
+		catch( failure ) { config.select(); error.hidden = false; error.textContent = "剪贴板不可用，请按 Ctrl + C 复制。"; }
 	};
 }

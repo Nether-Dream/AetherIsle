@@ -92,7 +92,13 @@ function createDrafts() {
 		return writing;
 	}
 
-	function background() { flush().catch( () => {} ); }
+	function background() {
+		// flush 已记录失败和恢复入口。若编辑器暂时隐藏，主面板也要能看到错误。
+		flush().catch( error => {
+			if( panels?.onBoard() ) { showError( error ); }
+			else { status(); }
+		} );
+	}
 	function changed( files = false ) {
 		clearTimeout( timer );
 		status();

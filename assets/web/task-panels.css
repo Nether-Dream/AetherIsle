@@ -6,7 +6,7 @@
 #publish-task:hover, #work-strip button:hover, #panel-switch button[aria-pressed=false]:hover { background:#ffffff0d; color:white; }
 html[data-panel] .topbar { gap:12px; flex-shrink:0; }
 html[data-panel] .topbar .breadcrumb { flex:1; min-width:0; }
-html[data-panel="board"] :is(.chat-stage,.breadcrumb,#current-actions,.bottom-note),
+html[data-panel="board"] :is(.chat-stage,.breadcrumb,#current-actions,.bottom-note,#personal-status),
 html[data-panel="task"] :is(#welcome,.suggestions), html[data-panel="board"] #new-draft, html[data-panel="task"] #new-draft { display:none!important; }
 html[data-panel="board"] .topbar { justify-content:flex-start; }
 html[data-panel="task"] .chat-stage:has(.welcome:not([hidden])) { padding:0; overflow:hidden; }
@@ -57,3 +57,58 @@ html[data-panel="task"] .main-panel:has(.welcome:not([hidden])) {
 	#task-route { display:none; }
 }
 [data-panel] #new-label { font-weight:inherit; }
+
+/* 任务进度与模型回合分开。正文只在用户主动查看时读取。 */
+#related-work { display:flex; align-items:center; min-width:0; gap:14px; padding:10px 24px; text-align:left; border:0; border-bottom:1px solid #353b58; background:#1b2137ec; color:#bdccef; font:inherit; font-size:13px; }
+#related-work:hover { background:#222e4c; }
+#linked-title { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-weight:500; color:#ecf1ff; }
+#linked-count, #linked-state { flex:none; display:flex; align-items:center; gap:7px; }
+#linked-state { margin-left:auto; color:#b4ceff; }
+#work-strip #task-update { margin-left:auto; color:#c9ddff; border:1px solid #475678; }
+#work-strip #task-origin { margin-left:0; }
+#task-phase { font-weight:500; color:#c2d7ff; }
+#task-progress:empty, #task-phase:empty { display:none; }
+#work-rows [data-progress=done] span { color:#7bdac5; }
+#work-rows [data-progress=blocked] span, #progress-error { color:#ffcf9f; }
+#progress-dialog { width:min(500px,94vw); }
+#progress-dialog .progress-name, #progress-dialog .progress-submit { display:flex; justify-content:space-between; gap:12px; align-items:center; }
+.progress-name { margin:8px 0 14px; }
+.progress-name strong { min-width:0; line-height:1.55; overflow-wrap:anywhere; font-weight:500; }
+#progress-dialog button { flex-shrink:0; }
+#progress-dialog select, #progress-dialog textarea { min-width:0; box-sizing:border-box; width:100%; font:inherit; color:#ecf2ff; border:1px solid #465573; background:#12192d; border-radius:8px; padding:9px 11px; }
+#progress-dialog textarea { resize:vertical; line-height:1.6; max-height:32vh; }
+#progress-form { display:grid; gap:10px; margin-top:15px; border-top:1px solid #374260; padding-top:14px; }
+#progress-form label, #progress-history { font-size:14px; }
+#progress-history { overflow:auto; min-height:40px; max-height:30vh; }
+#progress-history article { border-left:2px solid #526ba8; padding:4px 12px; margin:6px 0 12px; }
+#progress-history article:first-child { border-color:#9dbaff; }
+#progress-history strong { color:#c7daff; font-weight:500; }
+#progress-history time, #progress-dialog small, #progress-history > p { color:#b8c4e0; font-size:13px; line-height:1.6; }
+#progress-history time { margin-left:12px; }
+#progress-history p { overflow-wrap:anywhere; white-space:pre-wrap; margin:5px 0; line-height:1.65; }
+#progress-error { margin-block:10px; line-height:1.6; overflow-wrap:anywhere; }
+#progress-form #progress-save { color:#122040; background:#acc5ff; border-color:#acc5ff; }
+@media (max-width:600px) {
+	#related-work { font-size:12px; gap:8px; padding:9px 12px; }
+	#work-strip { gap:5px; }
+	#work-strip #task-progress:not(:last-child):has(+ #task-phase:not(:empty)) { display:none; }
+	#progress-dialog .progress-name { gap:6px; }
+}
+
+.work-heading .work-buttons, .link-settings { display:flex; gap:12px; align-items:center; flex-wrap:wrap; justify-content:flex-end; }
+.work-heading .work-buttons button { font-size:13px; }
+#task-link { width:min(530px,94vw); }
+#task-link p, #task-link small { font-size:13px; line-height:1.7; color:#c4cde6; }
+#task-link #link-error { color:#ffcb9a; }
+#task-link label { font-size:14px; display:flex; align-items:center; gap:6px; }
+#task-link #link-auto { width:16px; height:16px; margin:0; flex:none; }
+#task-link .dialog-actions { margin-top:12px; }
+#task-link label { white-space:nowrap; }
+#link-config { display:block; width:100%; box-sizing:border-box; margin-top:12px; white-space:pre-wrap; overflow-wrap:anywhere; resize:vertical; font:13px/1.6 Consolas,monospace; color:#d9e6ff; background:#101528; border:1px solid #445274; border-radius:8px; padding:12px; }
+#task-link .link-settings { justify-content:space-between; margin:12px 0 8px; }
+#link-platform { padding:8px 12px; background:#1a2540; color:#eff3ff; border:1px solid #445274; border-radius:8px; }
+@media(max-width:660px) {
+	.work-heading { flex-wrap:wrap; gap:6px; }
+	.work-heading .work-buttons { justify-content:flex-start; gap:9px; }
+	#board-create { padding:8px 12px; }
+}

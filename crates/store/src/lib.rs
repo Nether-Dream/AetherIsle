@@ -45,7 +45,7 @@ pub use feedback::{ FeedbackEntry, FeedbackFilter, FeedbackRecord, FeedbackRecor
 pub use legacy::{ LegacyImportMapping, LegacyImportReport };
 pub use management::{ SessionLink, UsageReport, sum_usage };
 pub use session_model::SessionModel;
-pub use work::{ WorkItem, WorkRequest };
+pub use work::{ WorkItem, WorkProgress, WorkReceipt, WorkReceiptRequest, WorkRequest, WorkUpdate };
 pub use session_queue::QueuedInputMode;
 pub use fact_search::{ FACT_SEARCH_SCHEMA, FactRecord, FactQuery, FactSearchMode, RankedFact };
 pub use fact_search::{ FactGraphAction, initialize_fact_graph };
@@ -68,6 +68,7 @@ impl SqliteStore {
 			Ok( opened ) => opened,
 			Err( error ) => return Err( error ),
 		};
+		if let Err( error ) = work::prepare( &connection ) { return Err( error ); }
 		Ok( Self { database: Arc::new( Database { connection: Mutex::new( connection ), _lock: lock } ) } )
 	}
 

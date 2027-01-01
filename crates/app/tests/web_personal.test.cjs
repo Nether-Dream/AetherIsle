@@ -1605,3 +1605,73 @@ test( "工作回合切回日常后继续接收事件，失败和停止回执都�
 	await page.selectSession( "job" );
 	assert.match( page.elements.notice.textContent, /模拟任务失败/ );
 } );
+
+const dualPage = {
+	sessions: [ { id: "chat", title: "日常", updated_at: 10 }, { id: "work", title: "工作", updated_at: 20 } ],
+	tasks: [ { id: "work", channel: "chat", origin: "chat", status: "pending", message_seq: 0 } ]
+};
+
+test( "切到总览先保存草稿，冲突时保留原输入和恢复入口", async () => {
+	const fixture = draftService();
+	const page = await startPage( { drafts: true }, ( path, body ) => {
+		if( path === "/api/sessions" ) { return json( dualPage ); }
+		return fixture.handler( path, body );
+	} );
+	typePrompt( page, "还没保存的内容" );
+	fixture.slots.set( "new", { revision: "other", text: "另一窗口", attachments: [] } );
+	page.id( "open-work" ).click();
+	await tick();
+	assert.equal( page.id( "work-overview" ).hidden, true );
+	assert.equal( page.id( "draft-warning" ).hidden, false );
+	assert.equal( page.elements.prompt.value, "还没保存的内容" );
+	assert.equal( fixture.slots.get( "new" ).text, "另一窗口" );
+} );
+
+test( "停止请求获准但消息刷新失败时保持运行标记，不提前解锁发送", async () => {
+	const page = await startPage( {}, path => {
+		if( path === "/api/sessions" ) { return json( dualPage ); }
+		if( path.endsWith( "/select" ) ) { return json( { messages: [], running: true } ); }
+		if( path.endsWith( "/cancel" ) ) { return json( { cancel_requested: true } ); }
+		if( path.endsWith( "/messages" ) ) { return new Response( "暂时不可用", { status: 503 } ); }
+	} );
+	await page.selectSession( "work" );
+	await page.stopTurn();
+	assert.equal( page.state.remoteRunning, true );
+	assert.equal( page.elements.stop.hidden, false );
+	assert.match( page.elements.notice.textContent, /暂时不可用/ );
+} );
+
+test( "跨面板后台续发只提交本窗口排入的原会话消息，沿用原模型版本", async () => {
+	let stream, runHeaders;
+	const service = { provider: "local", endpoint: "http://127.0.0.1:32101/v1", protocol: "chat_completions", models: [ { id: "fixture" } ] };
+	const page = await startPage( { services: [ service ], saved_model: "fixture", revision: "profile" }, ( path, body, headers ) => {
+		if( path === "/api/sessions" ) { return json( dualPage ); }
+		if( path.endsWith( "/select" ) ) { return json( { messages: [], running: false } ); }
+		if( path.endsWith( "/turns" ) ) { return new Response( new ReadableStream( { start( ctrl ) { stream = ctrl; } } ) ); }
+		if( path === "/api/sessions/chat/queue" ) { return json( body ? { id: "extra" } : [ { id: "extra", text: "下一条" } ] ); }
+		if( path === "/api/sessions/chat/queue/extra/run" ) {
+			runHeaders = headers;
+			return new Response( 'data: {"type":"completed","text":"第二条回答"}\n\n' );
+		}
+	} );
+	await page.selectSession( "chat" );
+	page.state.selection = { version: "chat-v1" };
+	typePrompt( page, "第一条" );
+	const sending = page.sendMessage( { preventDefault() {} } );
+	await tick();
+	typePrompt( page, "下一条" );
+	page.elements.queue.click();
+	await tick();
+	await page.selectSession( "work" );
+	typePrompt( page, "工作草稿" );
+	page.state.selection = { version: "work-v2" };
+	stream.enqueue( new TextEncoder().encode( 'data: {"type":"completed","text":"第一条回答"}\n\n' ) );
+	stream.close();
+	await sending;
+	assert.equal( runHeaders?.["x-aetherisle-selection"], "chat-v1" );
+	assert.equal( runHeaders?.["x-aetherisle-revision"], "profile" );
+	assert.equal( page.elements.prompt.value, "工作草稿" );
+	assert.equal( page.state.selected, "work" );
+	assert.doesNotMatch( page.elements.messages.textContent, /条回答/ );
+	assert.equal( page.calls.filter( url => url.endsWith( "/run" ) ).length, 1 );
+} );

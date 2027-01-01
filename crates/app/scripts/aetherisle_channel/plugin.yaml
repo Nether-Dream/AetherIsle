@@ -1,0 +1,5 @@
+name: aetherisle_channel
+version: 0.1.0
+description: "从已授权的 QQ 或 Telegram 私聊投递工作台任务、查询回执"
+author: "ND-Astralan"
+provides_hooks: [pre_gateway_dispatch]

@@ -548,7 +548,10 @@ const management = ( () => {
 	function toolsLabel( total ) {
 		if( Number.isInteger( total ) ) { labels.set( state.selected, total ); }
 		const count = labels.get( state.selected );
-		el( "session-tools" ).textContent = count ? "工具 · " + count : "工具";
+		const tools = el( "session-tools" );
+		tools.textContent = count ? "工具 · " + count : "工具";
+		tools.setAttribute( "aria-label", tools.textContent );
+		tools.title = tools.textContent;
 	}
 	function init( status ) {
 		info = status.personal;

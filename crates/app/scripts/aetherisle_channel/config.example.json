@@ -1,0 +1,18 @@
+{
+  "port": 8765,
+  "profile": "00000000-0000-0000-0000-000000000001",
+  "bindings": [
+    {
+      "channel": "qq",
+      "instance": "your-qq-bot-id",
+      "owner": "your-user-openid",
+      "hermes_profile": ""
+    },
+    {
+      "channel": "telegram",
+      "instance": "your-telegram-bot-id",
+      "owner": "your-private-user-id",
+      "hermes_profile": ""
+    }
+  ]
+}

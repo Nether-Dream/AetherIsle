@@ -405,9 +405,13 @@ function renderSessions() {
 	controls();
 }
 
-async function refreshSessions() {
-	const response = await api( "/api/sessions" );
+let listRequest = 0, lastList = 0;
+async function refreshSessions( options ) {
+	const ticket = ++listRequest;
+	const response = await api( "/api/sessions", options );
 	const body = await response.json();
+	if( ticket < lastList ) { return; }
+	lastList = ticket;
 	state.sessions = body.sessions.slice().sort( ( left, right ) => right.updated_at - left.updated_at );
 	state.archived = new Set( body.archived || [] );
 	state.links = body.links || [];
@@ -441,7 +445,7 @@ async function selectSession( id, fromManagement = false ) {
 		renderSessions();
 		notice( body.running ? "此会话正在另一个连接中运行。可等待完成后刷新，或点击停止。" : "", true );
 		elements.status.textContent = body.running ? "会话运行中" :
-			panels?.working() && !body.messages.length ? "待开始" : "已恢复会话";
+			panels?.working() && !body.messages.length ? "草稿就绪" : "已恢复会话";
 		if( panels?.lastError( id ) ) { notice( panels.lastError( id ) ); }
 		if( body.running ) { panels?.schedule(); }
 	} finally {
@@ -523,7 +527,7 @@ function clearAccepted( text, attachments ) {
 	updateAttachmentSummary();
 }
 
-async function sendMessage( event, queued = null ) {
+async function sendMessage( event, queued = null, chain = null ) {
 	event.preventDefault();
 	if( panels?.onBoard() ) { return; }
 	if( personal && !queued && isComposerCommand() ) { return; }
@@ -556,6 +560,8 @@ async function sendMessage( event, queued = null ) {
 		const controller = new AbortController();
 		state.controller = controller;
 		owner = controller;
+		chain ||= { profile: currentProfileId, revision, selection: selection?.version, headers: modelHeaders(), entries: new Set() };
+		queuedSessions.set( selected, chain );
 		submitting = true;
 		panels?.clearError( selected );
 		state.loading = false;
@@ -580,7 +586,7 @@ async function sendMessage( event, queued = null ) {
 		if( !input.draft ) { accepted(); }
 		await consumeEvents( response, ( item ) => {
 			if( owner !== state.controller ) {
-				if( [ "completed", "failed", "cancelled", "transport_error" ].includes( item.type ) ) { terminal = true; }
+				if( [ "completed", "failed", "cancelled", "transport_error" ].includes( item.type ) ) { terminal = true; completed = item.type === "completed"; }
 				if( item.type === "failed" || item.type === "transport_error" ) { panels?.failed( selected, item.message ); }
 				return;
 			}
@@ -639,9 +645,10 @@ async function sendMessage( event, queued = null ) {
 			if( terminal ) { waiting.remove(); }
 			scrollToEnd();
 		} );
-		if( owner !== state.controller ) { if( !terminal ) { panels?.failed( selected ); } return; }
-		if( !terminal ) { throw new Error( "连接在本轮结束前断开，已请求停止。请检查已保存的记录后再继续。" ); }
+		if( owner !== state.controller ) { if( !terminal ) { panels?.failed( selected ); } }
+		else if( !terminal ) { throw new Error( "连接在本轮结束前断开，已请求停止。请检查已保存的记录后再继续。" ); }
 	} catch( error ) {
+		completed = false;
 		if( owner && owner !== state.controller ) { panels?.failed( selected, error.message ); return; }
 		if( state.controller ) { state.controller.abort(); }
 		if( submitting && drafts && error.status === 409 ) { drafts.checkConflict(); }
@@ -654,8 +661,8 @@ async function sendMessage( event, queued = null ) {
 	} finally {
 		if( owner && owner !== state.controller ) {
 			waiting.remove();
-			queuedSessions.delete( selected );
-			panels?.schedule();
+			panels?.changed( selected );
+			if( !completed && queuedSessions.get( selected ) === chain ) { queuedSessions.delete( selected ); }
 		} else {
 			submitting = false;
 			waiting.remove();
@@ -685,28 +692,68 @@ async function sendMessage( event, queued = null ) {
 			}
 		}
 	}
-	// 本轮取消、切换模型或队首有早先留下的消息时，保留队列，等用户手动发送。
-	await queueInFlight;
-	const batch = queuedSessions.get( selected );
-	if( !batch ) { return; }
+	await continueQueue( selected, chain, completed );
+}
+
+// 同一个回合链只接续本窗口明确排入的消息。换面板不借用当前会话的模型、草稿或工具权限。
+async function continueQueue( id, chain, completed ) {
+	if( !chain || queuedSessions.get( id ) !== chain ) { return; }
+	const path = "/api/sessions/" + encodeURIComponent( id ) + "/queue";
 	try {
-		if( !completed || busy() || selected !== state.selected || ( personal && byId( "quick-models" ).open ) ) { return; }
-		const pending = await ( await api( "/api/sessions/" + encodeURIComponent( selected ) + "/queue" ) ).json();
-		if( !pending.length || selected !== state.selected || selection !== state.selection || revision !== modelRevision || busy() || state.loading || state.managing ) { return; }
-		if( !batch.has( pending[0].id ) ) {
-			notice( "还有之前的待发消息，请在会话菜单中查看队列。", true );
-			return;
+		while( completed ) {
+			await queueInFlight;
+			if( !chain.entries.size || queuedSessions.get( id ) !== chain || state.closing ) { return; }
+			if( currentProfileId !== chain.profile || modelRevision !== chain.revision ) {
+				throw Error( "档案配置已变化，待发消息留在原会话队列。" );
+			}
+			const pending = await ( await api( path ) ).json();
+			if( !pending.length || queuedSessions.get( id ) !== chain ) { return; }
+			if( !chain.entries.has( pending[0].id ) ) {
+				throw Error( "还有之前的待发消息，请在会话菜单中查看队列。" );
+			}
+			if( currentProfileId !== chain.profile || modelRevision !== chain.revision || state.closing ) {
+				throw Error( "配置或窗口状态已变化，请在原会话继续发送。" );
+			}
+			const next = pending[0];
+			chain.entries.delete( next.id );
+			if( id === state.selected && !panels?.onBoard() && !state.remoteRunning && !state.loading ) {
+				if( busy() || state.managing || state.attachmentLoading || queuePosting ||
+					( personal && byId( "quick-models" ).open ) ||
+					state.selection?.version !== chain.selection ) {
+					throw Error( "请确认会话和模型设置后手动继续队列。" );
+				}
+				await sendMessage( { preventDefault() {} }, next, chain );
+				return;
+			}
+			// 切走后只消费原会话的事件，服务端会再次核对会话与模型版本。
+			const response = await api( path + "/" + encodeURIComponent( next.id ) + "/run",
+				{ method: "POST", headers: chain.headers, body: "{}" } );
+			completed = false;
+			let terminal = false;
+			panels?.schedule();
+			await consumeEvents( response, item => {
+				if( item.type === "completed" ) { terminal = completed = true; }
+				else if( [ "failed", "transport_error", "cancelled" ].includes( item.type ) ) {
+					terminal = true;
+					panels?.failed( id, item.message || "原会话的待发消息已停止。" );
+				}
+			} );
+			if( !terminal ) { throw Error( "待发消息连接中断，请核对原会话记录。" ); }
+			panels?.changed( id );
 		}
-		await sendMessage( { preventDefault() {} }, pending[0] );
-	} catch( error ) { showError( error ); }
-	finally { if( queuedSessions.get( selected ) === batch ) { queuedSessions.delete( selected ); } }
+	} catch( error ) {
+		if( panels?.available() ) { panels.failed( id, error.message ); }
+		else { showError( error ); }
+	} finally {
+		if( queuedSessions.get( id ) === chain ) { queuedSessions.delete( id ); }
+	}
 }
 
 async function queueMessage( mode ) {
 	if( personal && isComposerCommand() ) { return; }
 	if( !modelSelected || submitting || queuePosting || !busy() || state.loading || state.managing || state.attachmentLoading || !state.selected ) { return; }
 	const text = elements.prompt.value, attachments = state.attachments, session = state.selected;
-	const headers = modelHeaders();
+	const headers = modelHeaders(), chain = queuedSessions.get( session );
 	if( !text.trim() && !attachments.length ) { return; } queuePosting = true; controls();
 	try {
 		const input = drafts ? await drafts.submit() : { text, attachments };
@@ -715,10 +762,11 @@ async function queueMessage( mode ) {
 			body: JSON.stringify( { ...input, mode } ),
 		} );
 		const entry = await response.json();
-		if( !queuedSessions.has( session ) ) { queuedSessions.set( session, new Set() ); }
-		queuedSessions.get( session ).add( entry.id );
+		const local = chain && queuedSessions.get( session ) === chain;
+		if( local ) { chain.entries.add( entry.id ); }
 		if( session !== state.selected ) { return; }
 		clearAccepted( text, attachments );
+		if( !local ) { notice( "已保存到此会话队列，其他窗口的回合结束后可手动发送。", true ); return; }
 		notice( mode === "steer" ? "已保存追加要求，未被本轮读取时将排队。" : "已加入队列，当前回合成功结束后继续。", true );
 	} catch( error ) {
 		if( drafts && error.status === 409 ) { drafts.checkConflict(); }
@@ -744,8 +792,9 @@ async function stopTurn() {
 		const waiting = document.querySelector( ".model-wait" );
 		if( waiting && result.cancel_requested ) { waiting.textContent = "正在停止…"; }
 		if( !state.controller ) {
-			state.remoteRunning = false;
-			await selectSession( state.selected );
+			// 请求停止不代表已经停止。刷新失败时保留运行标记，由下一次同步核实。
+			if( panels?.available() ) { await panels.refreshCurrent( id ); }
+			else { await selectSession( id ); }
 		}
 	} catch( error ) {
 		// 停止请求可能在切换后才失败，不能误关另一会话的连接。
@@ -1299,7 +1348,11 @@ async function start() {
 		byId( "workspace-name" ).textContent = workspaceParts.length ? workspaceParts[ workspaceParts.length - 1 ] : "本地工作空间";
 		byId( "workspace-path" ).textContent = status.workspace;
 		byId( "workspace-path" ).title = status.workspace;
-		if( personal ) { byId( "work-path" ).textContent = status.workspace || "本机工作空间"; }
+		if( personal ) {
+			// Windows 的扩展路径前缀仅用于磁盘操作，显示时还原盘符与网络共享名。
+			byId( "work-path" ).textContent = ( status.workspace || "本机工作空间" )
+				.replace( /^\\\\\?\\UNC\\/i, "\\\\" ).replace( /^\\\\\?\\(?=[a-z]:\\)/i, "" );
+		}
 		if( personal ) {
 			if( status.personal ) {
 				currentProfileId = status.personal.agent_id || null;
