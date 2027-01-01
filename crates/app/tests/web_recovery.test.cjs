@@ -34,6 +34,7 @@ function application( fetch ) {
 	assert.ok( end > 0 );
 	const app = vm.runInNewContext( source.slice( 0, end ) + "\n({ state, elements, sendMessage, selectSession, controls });", {
 		document, HTMLElement: window.HTMLElement, fetch, AbortController, TextDecoder, Uint8Array, Error, JSON, Intl, Date,
+		setTimeout, clearTimeout,
 		AetherIsleMarkdown: createMarkdownRenderer( markdownit ), history: { replaceState() {} }, location: { hash: "" },
 	} );
 	app.state.ready = true;
@@ -145,7 +146,10 @@ test( "late queue acknowledgement drains once after completion and keeps a newer
 	stream.enqueue( new TextEncoder().encode( 'data: {"type":"completed","text":"done"}\n\n' ) ); stream.close();
 	await recovery.promise; assert.equal( drains, 0 );
 	queued.resolve( json( { id: "queued-id" } ) ); await pending;
-	assert.equal( drains, 1 ); assert.equal( lists, 2 ); assert.equal( app.elements.prompt.value, "还没发送的草稿" );
+	// 已确认的唯一一项出队后，本窗口不再拉取队列，避免接手其他窗口后来排入的消息。
+	assert.equal( drains, 1 ); assert.equal( lists, 1 ); assert.equal( app.elements.prompt.value, "还没发送的草稿" );
+	assert.equal( app.elements.queue.hidden, true );
+	assert.equal( app.elements.send.disabled, false );
 } );
 
 test( "cancelled turn leaves the saved queue pending without starting another request", async () => {
