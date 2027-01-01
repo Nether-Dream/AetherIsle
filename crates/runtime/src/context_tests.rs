@@ -72,6 +72,41 @@ async fn launch_skills_are_explicit_and_ignore_rules_does_not_rewrite_files() {
 }
 
 #[ tokio::test ]
+async fn host_prefix_survives_a_change_in_retrieval_and_history() {
+	let mut fixture = fixture( false );
+	let home = &fixture.config.home;
+	for directory in [ "skills/preloaded", "memories" ] {
+		if let Err( error ) = std::fs::create_dir_all( home.join( directory ) ) { panic!( "{error}" ); }
+	}
+	write( &fixture.config.workspace.join( "AGENTS.md" ), "工作区约定" );
+	write( &home.join( "memories/USER.md" ), "个人资料" );
+	write( &home.join( "skills/preloaded/SKILL.md" ), "---\nname: preloaded\ndescription: fixture\n---\n技能正文" );
+	fixture.config.launch.skills = vec![ "preloaded".into() ];
+	let library = SkillLibrary::new( home.clone(), fixture.config.workspace.clone(), crate::SkillsConfig::default(), Vec::new() );
+	let context = context( &fixture ).with_skills( Arc::new( library ) );
+	let session = SessionId::new();
+	let mut history = vec![ Message::User { content: "星图".into() } ];
+	let first = match context.context( session, &history ).await {
+		Ok( blocks ) => render_blocks( &blocks ), Err( error ) => panic!( "{error}" ),
+	};
+	if let Err( error ) = fixture.store.fact_put( "preference", "星图采用深色背景" ).await { panic!( "{error}" ); }
+	history.push( Message::User { content: "星图".into() } );
+	let second = match context.context( session, &history ).await {
+		Ok( blocks ) => render_blocks( &blocks ), Err( error ) => panic!( "{error}" ),
+	};
+
+	// 不等待时钟跳秒，直接比较两次真实渲染到首个动态块之前的所有字节。
+	let Some( ( before, _ ) ) = first.split_once( "[来源]会话状态" ) else { panic!( "缺少会话状态" ); };
+	let Some( ( after, tail ) ) = second.split_once( "[来源]记忆提示" ) else { panic!( "没有命中测试资料" ); };
+	assert_eq!( before, after );
+	assert!( tail.contains( "星图采用深色背景" ) );
+	let names: Vec< _ > = second.lines().filter_map( |line| line.strip_prefix( "[来源]" ) ).collect();
+	assert_eq!( names, [ "本地指令", "运行环境", "工具集合", "技能索引", "预加载技能", "本地用户资料", "记忆提示", "会话状态", "客观事实" ] );
+	assert!( second.contains( &ContextRow::field( "历史消息数", "2" ).render() ) );
+	assert!( second.lines().last().is_some_and( |line| line.starts_with( "Unix 时间（UTC）" ) ) );
+}
+
+#[ tokio::test ]
 async fn runtime_snapshot_uses_actual_configuration_without_credentials_or_url_path() {
 	let fixture = fixture( false );
 	let context = context( &fixture );

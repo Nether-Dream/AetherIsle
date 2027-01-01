@@ -2,7 +2,7 @@
 //! ::  Created User  ->  ND-Astralan
 //! ::  Created Time  ->  2026-12-31
 
-use aetherisle_core::{ ContextProvider, SessionId, render_blocks };
+use aetherisle_core::{ ContextBlock, ContextProvider, ContextRow, SessionId, render_blocks };
 use aetherisle_runtime::extensions::{ Hints, PromptItem, PromptPlan, install_document, set_enabled_for };
 use std::{ fs, path::PathBuf };
 use uuid::Uuid;
@@ -96,6 +96,72 @@ async fn preview_matches_real_blocks_and_honours_both_scopes() {
 	assert_eq!( muted.rows[2].state, "inactive" );
 	assert_eq!( muted.rows[4].state, "private" );
 	assert!( !muted.rows[0].content.is_empty() );
+}
+
+#[ tokio::test ]
+async fn a_full_user_plan_stays_together_when_host_blocks_are_added() {
+	let home = Fixture::create();
+	let mut plan = PromptPlan::default();
+	let mut texts = Vec::new();
+	for index in ( 0..512 ).rev() {
+		let text = format!( "段落{index}" );
+		plan.order.push( PromptItem::Custom { name: text.clone(), text: text.clone(), enabled: true } );
+		texts.push( text );
+	}
+	// 显式列表已满，补入的核心、称呼和新插件仍在同一序列内。
+	plan.names = "称呼".into();
+	checked( plan.validate() );
+	checked( install_document( &home.0, GLOBAL.as_bytes() ) );
+	checked( set_enabled_for( &home.0, &home.0, "star-note", true ) );
+	let ( hints, preview ) = Hints::compose( &home.0, &home.0, "核心", &plan );
+	let user = checked( hints.prepare_context( SessionId::new(), &[] ).await ).blocks;
+	assert_eq!( user.len(), 515 );
+	assert!( user.iter().all( |block| block.order < 0 ) );
+	let Some( last ) = user.last() else { panic!( "缺少新插件" ); };
+	assert!( last.render().contains( "star-note" ) );
+	assert_eq!( preview.text, format!( "核心\n\n称呼\n\n{}\n\n{}", texts.join( "\n\n" ), last.render() ) );
+	assert_eq!( render_blocks( &user ), preview.text );
+
+	let mut mixed = vec![
+		ContextBlock::new( "末", vec![ ContextRow::text( "C" ) ] ).with_order( 80 ),
+		ContextBlock::new( "首", vec![ ContextRow::text( "A" ) ] ).with_order( 0 ),
+		ContextBlock::new( "中", vec![ ContextRow::text( "B" ) ] ).with_order( 10 ),
+	];
+	mixed.extend( user );
+	assert_eq!( render_blocks( &mixed ), format!( "{}\n\n[来源]首\nA\n\n[来源]中\nB\n\n[来源]末\nC", preview.text ) );
+	plan.order.push( PromptItem::Core { enabled: false } );
+	assert!( plan.validate().is_err() );
+}
+
+#[ tokio::test ]
+async fn plugin_budget_counts_utf8_headings_and_separators_in_plan_order() {
+	let home = Fixture::create();
+	let mut plan = PromptPlan::default();
+	// 每个插件额度包含来源行和两字节段间隔。第四段多一个字节，跳过后第五段刚好补齐。
+	for ( name, size ) in [ ( "one", 1024 ), ( "two", 1024 ), ( "three", 1024 ), ( "four", 1025 ), ( "five", 1024 ) ] {
+		let mut manifest: serde_json::Value = checked( serde_json::from_str( GLOBAL ) );
+		let heading = format!( "[插件 · {name}]（全局 · 静态提示）\n" );
+		let hint = format!( "星{}", "x".repeat( size - heading.len() - "星".len() - 2 ) );
+		manifest["name"] = name.into();
+		manifest["extensions"]["aetherisle.context"]["hint"] = hint.into();
+		checked( install_document( &home.0, manifest.to_string().as_bytes() ) );
+		checked( set_enabled_for( &home.0, &home.0, name, true ) );
+		plan.order.push( plugin( name, true ) );
+	}
+	plan.order.push( PromptItem::Core { enabled: true } );
+	for ( first, skipped ) in [ ( 0, vec![ "four" ] ), ( 3, vec![ "one", "five" ] ) ] {
+		// 多一字节的段落移到首位后，余下 1023 字节放不下任一完整段。
+		plan.order.swap( 0, first );
+		let ( hints, preview ) = Hints::compose( &home.0, &home.0, "核心", &plan );
+		let blocks = checked( hints.context( SessionId::new(), &[] ).await );
+		assert_eq!( render_blocks( &blocks ), preview.text );
+		assert_eq!( blocks.len(), plan.order.len() - skipped.len() );
+		assert!( preview.text.ends_with( "\n\n核心" ) );
+		for name in skipped {
+			assert!( !preview.text.contains( &format!( "· {name}]" ) ) );
+			assert!( preview.rows.iter().any( |row| row.item == plugin( name, true ) && row.state == "budget" ) );
+		}
+	}
 }
 
 #[ test ]

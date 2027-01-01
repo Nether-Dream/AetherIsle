@@ -65,21 +65,11 @@ pub struct ContextBlock {
 }
 
 impl ContextBlock {
+	/// 标题只用于显示和同序时的比较。具体优先级由组装方通过 with_order 指定。
 	pub fn new( name: impl Into< String >, rows: Vec< ContextRow > ) -> Self {
 		let name = name.into().trim().to_owned();
-		let order = match name.as_str() {
-			"客观事实" => 10,
-			"记忆提示" => 20,
-			"会话状态" => 30,
-			"任务列表" => 40,
-			"记忆生命周期状态" => 50,
-			"运行状态" => 60,
-			"本地模型状态" => 70,
-			"工具集合" => 80,
-			_ => 50,
-		};
 		let name = if name.is_empty() { None } else { Some( name ) };
-		Self { name, order, rows }
+		Self { name, ..Self::anonymous( rows ) }
 	}
 
 	pub fn anonymous( rows: Vec< ContextRow > ) -> Self { Self { name: None, order: 50, rows } }

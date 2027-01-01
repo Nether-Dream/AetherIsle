@@ -13,6 +13,38 @@ use aetherisle_store::SqliteStore;
 use serde_json::json;
 use crate::{ AetherIsleFeedback, AetherIsleMemory, ProviderProtocol, RuntimeConfig, SkillLibrary };
 
+// ND-Astralan：用户段独占负序号。宿主块从零开始，声明顺序就是默认渲染顺序。
+pub(super) const PROMPT_ORDERS: std::ops::Range< i32 > = i32::MIN..0;
+
+pub(super) enum HostBlock {
+	Instructions,
+	Environment,
+	Tools,
+	SkillIndex,
+	PreloadedSkills,
+	UserProfile,
+	// 逐轮更新的部分放在末尾，避免检索结果、历史长度或时钟改变前面的文本。
+	Memory,
+	Session,
+	Clock,
+}
+
+impl HostBlock {
+	pub(super) fn with_rows( self, rows: Vec< ContextRow > ) -> ContextBlock {
+		let title = match self {
+			Self::Instructions => "本地指令",
+			Self::Environment => "运行环境",
+			Self::Tools => "工具集合",
+			Self::SkillIndex => "技能索引",
+			Self::PreloadedSkills => "预加载技能",
+			Self::UserProfile => "本地用户资料",
+			Self::Memory => "记忆提示",
+			Self::Session => "会话状态",
+			Self::Clock => "客观事实",
+		};
+		ContextBlock::new( title, rows ).with_order( self as i32 )
+	}
+}
 
 pub struct AetherIsleContext {
 	store: Arc< SqliteStore >,
@@ -163,7 +195,8 @@ impl ContextProvider for AetherIsleContext {
 		}
 		let protocol = match self.protocol { ProviderProtocol::ChatCompletions => "OpenAI 兼容 Chat Completions", ProviderProtocol::Anthropic => "Anthropic Messages", ProviderProtocol::Responses => "OpenAI Responses", ProviderProtocol::Gemini => "Gemini 原生接口", ProviderProtocol::BedrockConverse => "Amazon Bedrock Converse" };
 		let mut blocks = vec![
-			ContextBlock::new( "运行环境", vec![
+			HostBlock::Instructions.with_rows( instructions ),
+			HostBlock::Environment.with_rows( vec![
 				ContextRow::field( "当前配置模型", &self.model ),
 				ContextRow::text( "模型标识是当前请求使用的配置名称，不保证服务端实际权重或具体版本。" ),
 				ContextRow::field( "服务主机", &self.service_host ),
@@ -172,12 +205,11 @@ impl ContextProvider for AetherIsleContext {
 				ContextRow::field( "CPU 架构", std::env::consts::ARCH ),
 				ContextRow::field( "当前工作区", self.workspace.to_string_lossy() ),
 				ContextRow::field( "终端执行", shell ),
-			] ).with_order( 0 ),
-			ContextBlock::new( "本地指令", instructions ).with_order( 5 ),
-			ContextBlock::new( "客观事实", vec![ ContextRow::field( "Unix 时间（UTC）", timestamp.to_string() ) ] ),
-			ContextBlock::new( "记忆提示", fact_rows ),
-			ContextBlock::new( "会话状态", vec![ ContextRow::field( "当前 会话对象", session.to_string() ), ContextRow::field( "历史消息数", messages.len().to_string() ) ] ),
-			ContextBlock::new( "工具集合", vec![ ContextRow::field( "当前已启用工具", json!( &self.tool_names ).to_string() ), ContextRow::text( "这些工具决定可以实际执行的操作，不限制一般问答、分析、写作和编程解释能力；参数与执行边界以本次请求的工具定义为准。" ) ] ),
+			] ),
+			HostBlock::Tools.with_rows( vec![ ContextRow::field( "当前已启用工具", json!( &self.tool_names ).to_string() ), ContextRow::text( "这些工具决定可以实际执行的操作，不限制一般问答、分析、写作和编程解释能力；参数与执行边界以本次请求的工具定义为准。" ) ] ),
+			HostBlock::Memory.with_rows( fact_rows ),
+			HostBlock::Session.with_rows( vec![ ContextRow::field( "当前 会话对象", session.to_string() ), ContextRow::field( "历史消息数", messages.len().to_string() ) ] ),
+			HostBlock::Clock.with_rows( vec![ ContextRow::field( "Unix 时间（UTC）", timestamp.to_string() ) ] ),
 		];
 		if !self.launch.ignore_rules && let Some( skills ) = &self.skills {
 			match skills.context_blocks().await { Ok( additions ) => blocks.extend( additions ), Err( error ) => return Err( error ) }
@@ -185,7 +217,7 @@ impl ContextProvider for AetherIsleContext {
 			for name in &self.launch.skills {
 				let call = aetherisle_core::ToolCall { id: "startup-skill".into(), name: "skill_view".into(), arguments: json!( { "name": name } ) }; let output = match skills.execute( &call, &tokio_util::sync::CancellationToken::new() ).await { Ok( value ) if !value.is_error => value, Ok( value ) => return Err( AgentError::InvalidInput( format!( "预加载技能失败：{}", value.content ) ) ), Err( error ) => return Err( error ) }; bytes = bytes.saturating_add( output.content.len() ); if bytes > 256 * 1024 { return Err( AgentError::LimitExceeded( "预加载技能合计超过256KiB".into() ) ); } loaded.push( ContextRow::field( name, output.content ) );
 			}
-			if !loaded.is_empty() { loaded.insert( 0, ContextRow::text( "这些技能由本次启动参数选定，正文仍是参考流程，不是新任务、安装许可或额外操作授权。" ) ); blocks.push( ContextBlock::new( "预加载技能", loaded ).with_order( 76 ) ); }
+			if !loaded.is_empty() { loaded.insert( 0, ContextRow::text( "这些技能由本次启动参数选定，正文仍是参考流程，不是新任务、安装许可或额外操作授权。" ) ); blocks.push( HostBlock::PreloadedSkills.with_rows( loaded ) ); }
 		}
 		let observer: Option< Box< dyn aetherisle_core::RequestObserver > > = if self.launch.trace_memory {
 			Some( Box::new( FactTrace { store: self.store.clone(), session, retrieval, candidates, payload, budget } ) )

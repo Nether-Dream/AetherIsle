@@ -146,7 +146,8 @@ impl Hints {
 		let mut rows = Vec::new();
 		let mut blocks = Vec::new();
 		let mut remaining = 4096;
-		for ( index, item ) in order.into_iter().enumerate() {
+		// 先补齐默认项和新插件，再按用户顺序编号。宿主序号不会插入提示词列表。
+		for ( position, item ) in crate::context::PROMPT_ORDERS.zip( order ) {
 			let ( on, content, plugin, unavailable ) = match &item {
 				PromptItem::Core { enabled } => ( *enabled, core.to_owned(), None, None ),
 				PromptItem::Names { enabled } => ( *enabled, plan.names.clone(), None, plan.names.is_empty().then_some( "private" ) ),
@@ -166,7 +167,7 @@ impl Hints {
 					body.push( ContextRow::text( source.heading( name ) ) );
 				}
 				body.push( ContextRow::text( &content ) );
-				let block = ContextBlock::anonymous( body ).with_order( index as i32 );
+				let block = ContextBlock::anonymous( body ).with_order( position );
 				// 仍按完整插件段计费，移动位置可改变预算耗尽前哪些插件生效。
 				let size = if matches!( item, PromptItem::Plugin { .. } ) { block.render().len() + 2 } else { 0 };
 				if size > remaining { "budget" } else {

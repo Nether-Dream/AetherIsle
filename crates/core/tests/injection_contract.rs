@@ -5,15 +5,14 @@
 use aetherisle_core::{ ContextBlock, ContextRow, render_blocks };
 
 #[ test ]
-fn catalog_order_interleaves_core_and_plugin_blocks() {
-	let blocks = vec![
-		ContextBlock::new( "记忆生命周期状态", vec![ ContextRow::text( "lifecycle" ) ] ),
-		ContextBlock::new( "任务列表", vec![ ContextRow::text( "tasks" ) ] ),
-		ContextBlock::new( "客观事实", vec![ ContextRow::text( "facts" ) ] ),
-		ContextBlock::new( "会话状态", vec![ ContextRow::text( "session" ) ] ),
-		ContextBlock::new( "记忆提示", vec![ ContextRow::text( "memory" ) ] ),
-	];
-	assert_eq!( render_blocks( &blocks ), "[来源]客观事实\nfacts\n\n[来源]记忆提示\nmemory\n\n[来源]会话状态\nsession\n\n[来源]任务列表\ntasks\n\n[来源]记忆生命周期状态\nlifecycle" );
+fn labels_do_not_assign_priority_and_explicit_order_wins() {
+	let named = ContextBlock::new( "工具集合", vec![ ContextRow::text( "tools" ) ] );
+	let other = ContextBlock::new( "客观事实", vec![ ContextRow::text( "facts" ) ] );
+	let plain = ContextBlock::anonymous( vec![ ContextRow::text( "plain" ) ] );
+	assert_eq!( named.order, other.order );
+	assert_eq!( other.order, plain.order );
+	let blocks = [ other.with_order( 80 ), plain.with_order( -1 ), named.with_order( 10 ) ];
+	assert_eq!( render_blocks( &blocks ), "plain\n\n[来源]工具集合\ntools\n\n[来源]客观事实\nfacts" );
 }
 
 #[ test ]

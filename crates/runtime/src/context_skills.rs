@@ -4,6 +4,7 @@
 
 use std::{ collections::{ BTreeMap, BTreeSet }, io::Read, path::{ Component, Path, PathBuf } };
 use aetherisle_core::{ AgentError, ContextBlock, ContextRow, ToolCall, ToolOutput, ToolSpec };
+use crate::context::HostBlock;
 use serde::{ Deserialize, Serialize };
 use serde_json::{ Value, json };
 use tokio_util::sync::CancellationToken;
@@ -87,7 +88,7 @@ impl SkillLibrary {
 			if catalog.entries.len() > 200 { index.push( ContextRow::text( "索引最多显示 200 项；其余项和不可加载原因请使用 skills_list 查询。" ) ); }
 		}
 		for warning in catalog.warnings { index.push( ContextRow::text( warning ).warning() ); }
-		Ok( vec![ ContextBlock::new( "本地用户资料", rows ).with_order( 15 ), ContextBlock::new( "技能索引", index ).with_order( 75 ) ] )
+		Ok( vec![ HostBlock::UserProfile.with_rows( rows ), HostBlock::SkillIndex.with_rows( index ) ] )
 	}
 
 	fn execute_sync( &self, call: &ToolCall, cancel: &CancellationToken ) -> Result< Value, AgentError > {
