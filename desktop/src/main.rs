@@ -3,6 +3,8 @@
 #[cfg(all(test, windows))]
 #[path = "../tests/support/faults.rs"]
 mod faults;
+#[cfg(windows)]
+mod folder;
 mod limits;
 #[cfg(windows)]
 mod process;
@@ -99,6 +101,10 @@ fn run(root: PathBuf) {
     let pages = proxy.clone();
     let port = Rc::new(Cell::new(0u16));
     let current = port.clone();
+    #[cfg(windows)]
+    let picker = Rc::new(folder::Picker::default());
+    #[cfg(windows)]
+    let (ipc_picker, ipc_port) = (picker.clone(), port.clone());
     let Ok(window) = WindowBuilder::new()
         .with_title("AetherIsle")
         .with_visible(!cfg!(test))
@@ -146,8 +152,24 @@ fn run(root: PathBuf) {
             }"#,
         )
         .with_ipc_handler(move |msg| {
+            // ND-Astralan · 先检查 WebView2 报告的消息来源，再向窗口线程投递请求。
+            #[cfg(windows)]
+            if (msg.body() == "ready" || msg.body().starts_with(folder::PREFIX))
+                && !ipc_picker.accept(msg.body(), &msg.uri().to_string(), ipc_port.get())
+            {
+                return;
+            }
             let _sent = pages.send_event(UiEvent::Page(msg.body().to_owned()));
         });
+    #[cfg(windows)]
+    let view = {
+        let loading = picker.clone();
+        view.with_on_page_load_handler(move |event, _| {
+            if matches!(event, wry::PageLoadEvent::Started) {
+                loading.reset();
+            }
+        })
+    };
     #[cfg(all(test, windows))]
     let view = if let Ok(port) = std::env::var("AETHERISLE_ATTACHMENT_TEST_PORT") {
         let Ok(port) = port.parse::<u16>() else {
@@ -321,6 +343,8 @@ fn run(root: PathBuf) {
                 }
             }
             Event::UserEvent(UiEvent::Stopped) => {
+                #[cfg(windows)]
+                picker.reset();
                 starting = false;
                 failed = true;
                 if pipe.take().is_some() {
@@ -330,6 +354,15 @@ fn run(root: PathBuf) {
                 }
             }
             Event::UserEvent(UiEvent::Page(msg)) => {
+                #[cfg(windows)]
+                if msg.starts_with(folder::PREFIX) {
+                    if let Some(_) = &pipe
+                        && let Err(error) = picker.handle(&msg, &view, &window, port.get())
+                    {
+                        window.set_title(&format!("AetherIsle · 无法返回文件夹选择结果：{error}"));
+                    }
+                    return;
+                }
                 if msg == "draft-pending" {
                     pending_draft = true;
                 } else if msg == "draft-stored" {
@@ -369,9 +402,17 @@ fn run(root: PathBuf) {
                     let _restored =
                         view.evaluate_script(&format!("window.restoreDraft({text},{position})"));
                     window.set_title("AetherIsle");
+                    #[cfg(windows)]
+                    if let Some(_) = &pipe
+                        && let Err(error) = picker.enable(&view, port.get())
+                    {
+                        window.set_title(&format!("AetherIsle · 无法启用文件夹选择器：{error}"));
+                    }
                 }
             }
             Event::UserEvent(UiEvent::RendererExited) => {
+                #[cfg(windows)]
+                picker.reset();
                 if retries.allow(std::time::Instant::now()) && view.reload().is_ok() {
                     window.set_title("AetherIsle · 恢复页面中…");
                 } else {
@@ -379,6 +420,8 @@ fn run(root: PathBuf) {
                 }
             }
             Event::UserEvent(UiEvent::BrowserExited) => {
+                #[cfg(windows)]
+                picker.reset();
                 window.set_title("AetherIsle · WebView2 已退出，请重新打开窗口")
             }
             _ => {}

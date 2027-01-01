@@ -8,7 +8,7 @@ use crate::{ WorkReceiptRequest, WorkRequest, WorkUpdate };
 fn task( request_id: Uuid ) -> WorkRequest {
 	WorkRequest {
 		request_id, origin: None, channel: "qq".into(), title: "内部标题".into(),
-		text: "原文留在工作台".into(), binding: Some( "a".repeat( 64 ) ),
+		text: "原文留在工作台".into(), binding: Some( "a".repeat( 64 ) ), workspace_id: None,
 	}
 }
 
@@ -72,4 +72,37 @@ async fn work_progress_preserves_history_and_detects_stale_edits() {
 	let Ok( entries ) = store.work_progress( id ).await else { panic!( "读取历史失败" ); };
 	assert_eq!( entries.iter().map( |item| item.note.as_str() ).collect::< Vec< _ > >(), [ "第二条", "第一条" ] );
 	assert!( matches!( store.load_messages( chat.id ).await, Ok( messages ) if messages.is_empty() ) );
+}
+
+#[ tokio::test ]
+async fn workspace_binding_is_atomic_scoped_and_preserves_history() {
+	let Ok( directory ) = TestDirectory::new() else { panic!( "临时目录" ); };
+	let Ok( store ) = SqliteStore::open( directory.database() ) else { panic!( "初始化" ); };
+	let Ok( old ) = store.publish_work( "original", task( Uuid::new_v4() ) ).await else { panic!( "旧任务" ); };
+	assert!( matches!( store.task_workspace( old ).await, Ok( None ) ) );
+	let Ok( path ) = std::env::current_dir() else { panic!( "工作区目录" ); };
+	let path = path.to_string_lossy().into_owned();
+	let Ok( project ) = store.add_workspace( "演示", path.clone() ).await else { panic!( "登记" ); };
+	assert!( store.add_workspace( "重复", path.clone() ).await.is_err() );
+	let request = Uuid::new_v4();
+	let post = |id, workspace_id| WorkRequest { channel: "work".into(), binding: None, workspace_id, ..task( id ) };
+	assert!( store.publish_work( "base", WorkRequest { workspace_id: Some( project ), ..task( request ) } ).await.is_err() );
+	assert!( store.publish_work( "base", post( request, Some( Uuid::new_v4() ) ) ).await.is_err() );
+	let Ok( id ) = store.publish_work( "base", post( request, Some( project ) ) ).await else { panic!( "发布" ); };
+	assert!( matches!( store.publish_work( "base", post( request, None ) ).await, Err( AgentError::Busy( _ ) ) ) );
+	drop( store );
+	let Ok( store ) = SqliteStore::open( directory.database() ) else { panic!( "重启" ); };
+	assert!( matches!( store.task_workspace( id ).await, Ok( Some( value ) ) if value == path ) );
+	assert!( store.assign_workspace( old, project ).await.is_ok() );
+	assert!( store.assign_workspace( old, project ).await.is_err() );
+	assert!( matches!( store.task_workspace( old ).await, Ok( Some( value ) ) if value == path ) );
+	let Ok( items ) = store.workspaces().await else { panic!( "工作区列表" ); };
+	let Ok( version ) = Uuid::parse_str( &items[0].revision ) else { panic!( "版本" ); };
+	assert!( store.update_workspace( project, version, "新名字", true ).await.is_ok() );
+	assert!( matches!( store.update_workspace( project, version, "旧版本", false ).await, Err( AgentError::Busy( _ ) ) ) );
+	assert!( store.task_workspace( id ).await.is_err() );
+	assert!( matches!( store.publish_work( "base", post( request, Some( project ) ) ).await, Ok( retry ) if retry == id ) );
+	assert!( store.publish_work( "base", post( Uuid::new_v4(), Some( project ) ) ).await.is_err() );
+	assert!( matches!( store.work_items().await, Ok( rows ) if rows.len() == 2 && rows.iter().any( |row| row.workspace_id == Some( project.to_string() ) ) ) );
+	assert!( matches!( store.load_draft( Some( id ) ).await, Ok( draft ) if draft.text == "原文留在工作台" ) );
 }

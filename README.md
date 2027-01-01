@@ -2,7 +2,7 @@
 
 **用 Rust 构建的个人智能体工作空间** · [文档索引](docs/README.md) · [项目进度与验收记录](docs/project-status.md) · [核心建设计划](docs/core-roadmap.md) · [使用说明](docs/portable.md) · [迁移状态](docs/migration-status.md)
 
-AetherIsle 由 Nether_Dream 维护。项目参考了 Hermes Agent 的设计和行为，沿用 Studio :: Ep 的早期 Rust 迁移成果。后续重构与开发署名 ND-Astralan。项目采用 [MIT 许可](LICENSE)，保留原作者和第三方组件的署名。
+AetherIsle 由 Nether_Dream 维护。项目参考了 Hermes Agent 的设计和行为，沿用 Studio :: Ep 的早期 Rust 迁移成果。后续重构与开发署名 ND-Astralan。项目采用 [MIT 许可](LICENSE)，保留原作者和第三方组件的署名。工作台交互参考 DeepSeek Harness，详见[第三方声明](THIRD_PARTY_NOTICES.md)。
 
 > **CLI / TUI / WebUI / 桌面端输入 → 流式模型响应（5 协议）→ 工具执行 → SQLite 持久化 → 会话续接、压缩与取消恢复**
 

@@ -72,6 +72,7 @@ async function startPage( override = {}, handler = () => {} ) {
 	vm.runInContext( load( "management.js" ), ctx );
 	vm.runInContext( load( "attachments.js" ), ctx );
 	vm.runInContext( load( "drafts.js" ), ctx );
+	vm.runInContext( load( "workspaces.js" ), ctx );
 	vm.runInContext( load( "task-panels.js" ), ctx );
 	vm.runInContext( load( "sidebar.js" ), ctx );
 	vm.runInContext( load( "composer-actions.js" ), ctx );
@@ -1674,4 +1675,80 @@ test( "跨面板后台续发只提交本窗口排入的原会话消息，沿用�
 	assert.equal( page.state.selected, "work" );
 	assert.doesNotMatch( page.elements.messages.textContent, /条回答/ );
 	assert.equal( page.calls.filter( url => url.endsWith( "/run" ) ).length, 1 );
+} );
+
+const projectA = { id: "root-1", name: "观测记录", path: "D:\\projects\\N90", revision: "one", archived: false };
+const projectPage = {
+	...dualPage, workspaces: [ projectA ],
+	tasks: [ { ...dualPage.tasks[0], workspace_id: projectA.id } ]
+};
+
+test( "工作区只给任务分组，可按目录搜索，归档后不泄漏上次选中的项目", async () => {
+	let body = projectPage;
+	const page = await startPage( {}, path => {
+		if( path === "/api/sessions" ) { return json( body ); }
+	} );
+	const list = page.elements.list;
+	assert.equal( list.querySelector( ".project-group" ), null );
+	await page.selectSession( "work" );
+	assert.equal( list.querySelector( ".project-group strong" ).textContent, projectA.name );
+	assert.equal( page.id( "task-folder" ).hidden, false );
+	page.elements.search.value = "n90";
+	page.elements.search.dispatchEvent( new page.window.Event( "input" ) );
+	assert.ok( list.querySelector( ".session-item" ) );
+	const toggle = list.querySelector( "[aria-expanded]" );
+	toggle.click();
+	assert.equal( toggle.getAttribute( "aria-expanded" ), "false" );
+	body = { ...projectPage, workspaces: [ { ...projectA, archived: true } ] };
+	page.id( "work-all" ).click();
+	await tick();
+	assert.equal( list.querySelector( ".project-group" ), null );
+	assert.equal( page.id( "work-pending" ).hidden, true );
+	assert.equal( page.id( "task-folder" ).hidden, true );
+	page.id( "workspace-filter" ).value = projectA.id;
+	page.id( "workspace-filter" ).onchange();
+	assert.equal( page.id( "work-rows" ).querySelectorAll( "button" ).length, 1 );
+} );
+
+test( "任务切回日常，迟到的文件结果和草稿引用不能跟着过来", async () => {
+	let release;
+	const page = await startPage( {}, path => {
+		if( path === "/api/sessions" ) { return json( projectPage ); }
+		if( path.endsWith( "/files" ) ) { return new Promise( resolve => { release = resolve; } ); }
+	} );
+	await page.selectSession( "work" );
+	assert.equal( page.calls.filter( path => path.endsWith( "/files" ) ).length, 0 );
+	page.id( "task-folder" ).click();
+	assert.equal( page.id( "project-files" ).hidden, false );
+	await page.selectSession( "chat" );
+	typePrompt( page, "日常输入" );
+	release( json( { text: "迟到的原文" } ) );
+	await tick();
+	assert.equal( page.id( "project-files" ).hidden, true );
+	assert.equal( page.id( "file-text" ).textContent, "" );
+	page.id( "insert-text" ).click();
+	assert.equal( page.elements.prompt.value, "日常输入" );
+	assert.equal( page.calls.some( path => path.endsWith( "/turns" ) ), false );
+} );
+
+test( "按任务目录接入 MCP 由用户勾选，普通会话沿用原连接方式", async () => {
+	const writes = [];
+	const page = await startPage( {}, ( path, body ) => {
+		if( path === "/api/sessions" ) { return json( projectPage ); }
+		if( path.startsWith( "/api/personal/integrations" ) ) {
+			if( body ) { writes.push( body ); return json( { revision: "v2" } ); }
+			return json( { plugins: [], servers: [ { name: "local", transport: "stdio", enabled: true, can_use_workspace: true } ] } );
+		}
+	} );
+	await page.selectSession( "work" );
+	page.id( "session-tools" ).click();
+	await tick();
+	const list = page.id( "server-list" );
+	list.querySelector( "button" ).click();
+	const choice = list.querySelector( ".trust input" );
+	assert.ok( choice && !choice.checked );
+	assert.match( list.textContent, /D:\\projects\\N90/ );
+	choice.checked = true;
+	await list.querySelector( ".trust button" ).onclick();
+	assert.deepEqual( writes, [ { action: "connect", name: "local", session: "work", use_workspace: true } ] );
 } );

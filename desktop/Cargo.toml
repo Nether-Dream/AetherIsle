@@ -13,6 +13,8 @@ serde_json = "1"
 [target.'cfg(windows)'.dependencies]
 # 复用 Wry 已有的 WebView2 绑定，订阅进程退出事件。
 webview2-com = "0.38"
+# ND-Astralan · 复用 Tao 和 Wry 已锁定的 Windows COM 文件夹对话框接口。
+windows = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Com", "Win32_UI_Shell"] }
 
 [target.'cfg(windows)'.dev-dependencies]
 windows-core = "0.61"

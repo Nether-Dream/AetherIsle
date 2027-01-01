@@ -112,3 +112,78 @@ html[data-panel="task"] .main-panel:has(.welcome:not([hidden])) {
 	.work-heading .work-buttons { justify-content:flex-start; gap:9px; }
 	#board-create { padding:8px 12px; }
 }
+
+/* 工作区的分组沿用会话行。桌面并排看文件，窄窗口让侧栏浮在对话上方。 */
+#add-folder, .project-head button, .workspace-bar button, .path-input button, #project-files button {
+	display:inline-flex; align-items:center; justify-content:center; min-width:0; gap:7px;
+	background:transparent; color:#beccee; border:0; font:inherit; border-radius:7px; padding:7px; cursor:pointer;
+}
+#add-folder { margin-left:auto; margin-right:4px; padding:4px; }
+#add-folder:hover, .project-head button:hover, .workspace-bar button:hover, .path-input button:hover, #project-files button:hover { color:#fff; background:#324165; }
+.project-group { min-width:0; margin-block:4px 10px; }
+.project-group > div + div { margin:2px 0 0 13px; padding-left:5px; border-left:1px solid #363954; }
+.project-head { display:flex; align-items:center; gap:1px; font-size:13px; }
+.project-head button:first-child { flex:1; justify-content:flex-start; }
+.project-head button[aria-expanded="true"] { color:#dbe6ff; }
+.project-head button:first-child::before { color:#88b5ff; }
+.project-head button[aria-expanded="false"]::before { color:#96a1bc; }
+.project-head button:not(:first-child) { --icon-size:14px; padding:6px; color:#96a6c6; }
+.project-head strong, #work-rows strong small, #file-list button span, #project-label, #file-crumbs button {
+	white-space:nowrap; text-overflow:ellipsis; overflow:hidden; font-weight:500;
+}
+.project-head button[aria-expanded="false"] strong { color:#9ca9c4; }
+.project-group:has(.session-item.active) .project-head button:first-child { color:#9cc6ff; }
+#work-rows strong small { display:block; margin-top:4px; font-size:12px; color:#96a9cb; }
+#work-path:empty { display:none; }
+.workspace-bar, .path-input { display:flex; align-items:center; gap:9px; font-size:13px; }
+.workspace-bar { padding-top:22px; flex-wrap:wrap; }
+.workspace-bar label, #project-label { display:flex; align-items:center; gap:7px; color:#c3d4f3; }
+.workspace-bar button, .path-input button { flex:none; padding:9px 12px; border:1px solid #40537a; }
+#assign-select, #workspace-filter, #workspace-form input:not([type="checkbox"]), #task-workspace, #files-filter {
+	min-width:0; padding:10px 12px; background:#141a30; font:inherit; color:#e2ebff; border:1px solid #445575; border-radius:8px;
+}
+#workspace-filter { max-width:min(310px,100%); text-overflow:ellipsis; }
+#workspace-add { margin-left:auto; }
+#workspace-dialog, #assign-dialog { width:min(480px,94vw); }
+#workspace-form { display:grid; gap:12px; grid-template-columns:minmax(0,1fr); font-size:14px; }
+#workspace-form small { color:#9fadcd; margin-left:4px; }
+#workspace-form input[readonly] { opacity:.8; }
+#workspace-error { margin:0; color:#ffacb5; }
+#workspace-save { background:#acc5ff; color:#122040; border-color:#acc5ff; }
+#assign-select, #workspace-form .path-input input, #task-workspace { flex:1; }
+#task-folder { color:#a6c9ff; border:1px solid #415078; max-width:min(350px,46vw); overflow-wrap:anywhere; text-align:left; }
+#task-folder[aria-expanded="true"] { background:#294475; }
+#project-files { display:flex; flex-direction:column; min-width:0; width:clamp(310px,29vw,550px); background:#171a2c; border-left:1px solid #363d5a; padding:14px; gap:10px; color:#d0dcf5; font-size:13px; }
+#project-files header, .file-navigation, #file-crumbs, #file-actions { display:flex; align-items:center; gap:6px; min-width:0; }
+#project-files header { justify-content:space-between; }
+#project-label { margin:0; font-size:15px; }
+#file-crumbs { flex:1; overflow-x:auto; scrollbar-width:thin; }
+#file-crumbs button { display:block; flex:none; max-width:24ch; text-align:left; padding:5px; }
+#file-crumbs button + button::before { content:"/"; margin-right:8px; color:#6c81a7; }
+#files-status { color:#c0cdeb; line-height:1.5; overflow-wrap:anywhere; }
+#file-list, #file-text { margin:0; overflow:auto; min-height:0; flex:1; scrollbar-width:thin; }
+#file-list button { display:flex; justify-content:flex-start; width:100%; padding:8px 6px; color:#cfd9ed; }
+#file-list button[data-icon="folder"]::before { color:#92baff; }
+#file-list button small { margin-left:auto; flex:none; color:#96aaca; font-variant-numeric:tabular-nums; }
+#file-text { padding:12px; font:13px/1.65 Consolas,monospace; background:#101425; border-radius:9px; tab-size:4; white-space:pre-wrap; overflow-wrap:anywhere; user-select:text; }
+#file-actions { justify-content:flex-end; }
+#file-actions button { background:#242e4c; padding-inline:12px; }
+#file-actions #insert-text { background:#294b92; color:#e9efff; }
+@media(max-width:960px) {
+	#project-files { position:fixed; right:0; inset-block:0; z-index:35; width:min(430px,100vw); box-shadow:-18px 0 50px #03071b60; }
+}
+@media(max-width:620px) {
+	.workspace-bar label { display:none; }
+	.workspace-bar { gap:6px; }
+	#workspace-filter { flex:1; width:0; min-width:108px; padding-inline:6px; }
+	.workspace-bar button { padding:8px; }
+	#work-strip #task-folder { max-width:65vw; }
+}
+
+#link-open { display:inline-flex; gap:7px; align-items:center; }
+#link-open::before { --icon-size:15px; }
+#assign-form { display:grid; gap:12px; grid-template-columns:minmax(0,1fr); }
+#assign-form small, #assign-path { color:#afbfdf; overflow-wrap:anywhere; font-size:13px; margin:0; }
+#assign-error { color:#ffacb5; }
+#server-list .trust label { display:flex; align-items:center; gap:6px; overflow-wrap:anywhere; margin-block:9px; }
+#server-list .trust label input { flex:none; width:auto; }

@@ -21,7 +21,7 @@ pub(super) async fn list( State( state ): State< Arc< ChatState > >, Query( quer
 	let connections = match query.session { Some( id ) => saved.tools.names( id ), None => Default::default() };
 	let servers = match aetherisle_runtime::check_mcp_root( &saved.profile ).and_then( |()| aetherisle_runtime::list_mcp_servers( &saved.profile ) ) {
 		Ok( items ) => items.into_iter().map( |item| json!( {
-			"name": item.name, "enabled": item.enabled, "transport": item.transport, "command": item.command, "tools": connections.get( &item.name )
+			"name": item.name, "enabled": item.enabled, "transport": item.transport, "command": item.command, "can_use_workspace": item.supports_task_directory(), "tools": connections.get( &item.name )
 		} ) ).collect::< Vec< _ > >(),
 		Err( error ) => { warnings.push( error.to_string() ); Vec::new() },
 	};
@@ -35,7 +35,7 @@ pub(super) enum Change {
 	Plugin { name: String, enabled: bool },
 	Import { filename: String, document: String },
 	Server { name: String, enabled: bool },
-	Connect { name: String, session: SessionId },
+	Connect { name: String, session: SessionId, #[ serde( default ) ] use_workspace: bool },
 	Disconnect { name: String, session: SessionId },
 }
 
@@ -70,11 +70,14 @@ pub(super) async fn change( State( state ): State< Arc< ChatState > >, headers: 
 			if let Err( error ) = aetherisle_runtime::check_mcp_root( home ).and_then( |()| aetherisle_runtime::set_mcp_server_enabled( home, &name, enabled ) ) { return Err( ApiError( error ) ); }
 			if !enabled && let Err( error ) = saved.tools.disconnect( None, &name ) { return Err( ApiError( error ) ); }
 		},
-		Change::Connect { name, session } => {
+		Change::Connect { name, session, use_workspace } => {
 			let sessions = match state.store.list_sessions().await { Ok( sessions ) => sessions, Err( error ) => return Err( ApiError( error ) ) };
 			let archived = match state.store.archived_ids().await { Ok( ids ) => ids, Err( error ) => return Err( ApiError( error ) ) };
 			if archived.contains( &session ) || !sessions.iter().any( |row| row.id == session ) { return Err( invalid( "请先打开一个未归档的会话" ) ); }
-			match tokio::time::timeout( Duration::from_secs( 20 ), saved.tools.connect( session, home, &name ) ).await {
+			let directory = if use_workspace {
+				match workspaces::task_root( &state, session ).await { Ok( value ) => Some( value ), Err( error ) => return Err( error ) }
+			} else { None };
+			match tokio::time::timeout( Duration::from_secs( 20 ), saved.tools.connect_at( session, home, &name, directory.as_deref() ) ).await {
 				Ok( Ok( () ) ) => {},
 				Ok( Err( error ) ) => return Err( ApiError( error ) ),
 				Err( _ ) => return Err( invalid( "连接超时，请检查服务配置" ) ),

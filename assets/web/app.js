@@ -364,11 +364,12 @@ function renderSessions() {
 	elements.count.textContent = String( state.sessions.length );
 	for( const list of [ elements.list, elements.mobileList ] ) {
 		list.replaceChildren();
+		const group = panels?.groups( list, filter );
 		let count = 0;
 		for( const session of state.sessions ) {
 			if( panels && !panels.inPanel( session.id ) ) { continue; }
 			if( state.archived.has( session.id ) && !elements.showArchived.checked && session.id !== state.selected ) { continue; }
-			if( filter && !session.title.toLocaleLowerCase().includes( filter ) && !session.id.includes( filter ) ) { continue; }
+			if( filter && !session.title.toLocaleLowerCase().includes( filter ) && !session.id.includes( filter ) && !panels?.matches( session.id, filter ) ) { continue; }
 			count++;
 			const button = document.createElement( "button" );
 			button.type = "button";
@@ -392,10 +393,11 @@ function renderSessions() {
 					showError( error );
 				}
 			} );
-			list.append( personal ? personalUI.row( session, button ) : button );
+			const node = personal ? personalUI.row( session, button ) : button;
+			if( group ) { group( session.id, node ); } else { list.append( node ); }
 		}
 		if( personal ) { elements.count.textContent = String( count ); }
-		if( !count ) {
+		if( !count && !list.childElementCount ) {
 			const empty = document.createElement( "p" );
 			empty.className = "sidebar-empty";
 			empty.textContent = filter ? "没有匹配的会话" : panels?.working() ? "暂无任务" : personal ? "发送第一条消息后，会话会出现在这里。" : "新想法，从第一条消息开始";
@@ -415,7 +417,7 @@ async function refreshSessions( options ) {
 	state.sessions = body.sessions.slice().sort( ( left, right ) => right.updated_at - left.updated_at );
 	state.archived = new Set( body.archived || [] );
 	state.links = body.links || [];
-	panels?.setItems( body.tasks );
+	panels?.setItems( body.tasks, body.workspaces );
 	drafts?.list( body.drafts );
 	renderSessions();
 }
@@ -1348,11 +1350,6 @@ async function start() {
 		byId( "workspace-name" ).textContent = workspaceParts.length ? workspaceParts[ workspaceParts.length - 1 ] : "本地工作空间";
 		byId( "workspace-path" ).textContent = status.workspace;
 		byId( "workspace-path" ).title = status.workspace;
-		if( personal ) {
-			// Windows 的扩展路径前缀仅用于磁盘操作，显示时还原盘符与网络共享名。
-			byId( "work-path" ).textContent = ( status.workspace || "本机工作空间" )
-				.replace( /^\\\\\?\\UNC\\/i, "\\\\" ).replace( /^\\\\\?\\(?=[a-z]:\\)/i, "" );
-		}
 		if( personal ) {
 			if( status.personal ) {
 				currentProfileId = status.personal.agent_id || null;

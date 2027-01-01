@@ -34,6 +34,7 @@ function createTaskPanels() {
 		return node;
 	};
 
+	const folders = createWorkspaces( { label, task: id => tasks.get( id ), create, locked } );
 	bindTaskLink();
 	const progress = createTaskProgress( open, source, label );
 	const related = byId( "related-work" ), update = byId( "task-update" );
@@ -59,17 +60,19 @@ function createTaskPanels() {
 
 	function drawBoard() {
 		const rows = byId( "work-rows" ), filter = elements.search.value.trim().toLocaleLowerCase();
-		const list = [...tasks.values()].filter( row => elements.showArchived.checked || !row.archived );
+		const list = [...tasks.values()].filter( row => ( elements.showArchived.checked || !row.archived ) && folders.visible( row, true ) );
 		const titles = new Map( state.sessions.map( item => [ item.id, item.title ] ) );
 		const count = key => list.filter( item => status( item ) === key ).length;
 		byId( "work-counts" ).textContent = [ "待开始", "运行中", "进行中", "待处理", "已完成" ]
 			.map( phase => [ phase, count( phase ) ] ).filter( ( [ , n ] ) => n ).map( ( [ phase, n ] ) => n + " " + phase ).join( " · " );
 		rows.replaceChildren();
 		for( const item of list ) {
-			if( filter && !( titles.get( item.id ) || "" ).toLocaleLowerCase().includes( filter ) && !item.id.includes( filter ) ) { continue; }
+			if( filter && !( titles.get( item.id ) || "" ).toLocaleLowerCase().includes( filter ) && !item.id.includes( filter ) && !folders.matches( item, filter ) ) { continue; }
 			const row = document.createElement( "button" );
 			row.type = "button";
-			row.append( label( "strong", titles.get( item.id ) || "任务" ), label( "small", source( item ) ),
+			const heading = label( "strong", titles.get( item.id ) || "任务" );
+			if( folders.get( item ) ) { heading.append( label( "small", folders.title( folders.get( item ) ) ) ); }
+			row.append( heading, label( "small", source( item ) ),
 				label( "span", status( item ) ), label( "time", displayDate( item.updated ) ) );
 			row.dataset.progress = item.archived ? "archived" : active.has( item.id ) ? "running" : item.phase || item.status;
 			row.title = titles.get( item.id ) + " · " + turn( item );
@@ -82,16 +85,16 @@ function createTaskPanels() {
 	function paint() {
 		if( !enabled ) { return; }
 		const mode = working(), item = tasks.get( state.selected );
-		if( item && !board.hidden ) { byId( "task-route" ).title = byId( "work-path" ).textContent; }
+		folders.paint( mode, board.hidden ? item : null );
 		daily.setAttribute( "aria-pressed", String( !mode ) );
 		work.setAttribute( "aria-pressed", String( mode ) );
 		document.documentElement.dataset.panel = !mode ? "daily" : board.hidden ? "task" : "board";
-		const pending = all().filter( row => status( row ) === "待开始" ).length;
+		const pending = all().filter( row => !folders.get( row )?.archived && status( row ) === "待开始" ).length;
 		byId( "work-pending" ).textContent = String( pending );
 		byId( "work-pending" ).hidden = !pending;
 		byId( "new-label" ).textContent = mode ? "新任务" : "新会话";
 		byId( "nav-label" ).textContent = mode ? "任务" : "会话";
-		elements.search.placeholder = mode ? "搜索任务    Ctrl + K" : "搜索会话    Ctrl + K";
+		elements.search.placeholder = mode ? "搜索工作区或任务" : "搜索会话    Ctrl + K";
 		publish.hidden = mode;
 		const links = mode ? [] : linked();
 		related.hidden = !links.length;
@@ -111,7 +114,7 @@ function createTaskPanels() {
 		if( !board.hidden ) { drawBoard(); }
 	}
 
-	function setItems( items ) {
+	function setItems( items, workspaces ) {
 		if( !Array.isArray( items ) ) { return; }
 		if( !enabled ) {
 			enabled = true;
@@ -119,7 +122,8 @@ function createTaskPanels() {
 			document.addEventListener( "visibilitychange", schedule );
 			schedule();
 		}
-		signature = JSON.stringify( items );
+		signature = JSON.stringify( [ items, workspaces ] );
+		folders.set( workspaces );
 		tasks = new Map( items.map( item => [ item.id, item ] ) );
 	}
 
@@ -163,17 +167,19 @@ function createTaskPanels() {
 	}
 	daily.onclick = () => { if( working() ) { open( lastChat ); } };
 	work.onclick = () => {
-		if( !working() && lastWork && tasks.has( lastWork ) && !state.archived.has( lastWork ) ) { open( lastWork ); }
+		if( !working() && lastWork && tasks.has( lastWork ) && !folders.get( tasks.get( lastWork ) )?.archived && !state.archived.has( lastWork ) ) { open( lastWork ); }
 		else { overview(); }
 	};
-	byId( "work-all" ).onclick = overview;
+	byId( "work-all" ).onclick = () => { folders.reset(); overview(); };
 	byId( "task-origin" ).onclick = () => open( tasks.get( state.selected )?.origin );
 
-	function create() {
+	function create( explicit ) {
 		if( locked() ) { return; }
 		const origin = working() ? null : state.selected;
 		const channel = working() ? "work" : "chat";
 		const key = channel + ":" + origin;
+		const preferred = typeof explicit === "string" ? explicit : scope === key ? folders.target.value :
+			!working() ? "" : !board.hidden ? folders.selected() : tasks.get( state.selected )?.workspace_id || "";
 		if( scope !== key ) {
 			title.value = text.value = "";
 			request = null;
@@ -181,26 +187,29 @@ function createTaskPanels() {
 		}
 		byId( "publish-heading" ).textContent = working() ? "新建任务" : "发布任务";
 		byId( "publish-source" ).textContent = origin ? "关联当前会话，只把填写的内容放入工作台。" : "任务保存在工作台，打开后可选择模型并发送。";
-		error.hidden = true;
+		error.hidden = folders.prepare( preferred );
+		if( !error.hidden ) { error.textContent = "工作区已归档，请重新选择"; }
+		if( request && ( request.workspace_id || "" ) !== folders.target.value ) { request = null; }
 		dialog.showModal();
 		text.focus();
 	}
 	publish.onclick = byId( "board-create" ).onclick = create;
 	byId( "publish-close" ).onclick = () => { if( !posting ) { dialog.close(); } };
 	dialog.oncancel = event => { if( posting ) { event.preventDefault(); } };
-	title.oninput = text.oninput = () => { request = null; };
+	folders.target.onchange = title.oninput = text.oninput = () => { request = null; };
 	byId( "publish-form" ).onsubmit = async event => {
 		event.preventDefault();
 		if( locked() || !text.value.trim() ) { return; }
 		const show = event.submitter?.id === "publish-open";
 		posting = true;
 		title.disabled = text.disabled = true;
+		folders.disable( true );
 		error.hidden = true;
 		controls();
 		try {
 			// 同一次投递在断线重试时复用编号。没有收到确定回执以前不清空表单。
 			request ||= { request_id: crypto.randomUUID(), title: title.value.trim() || [...text.value.trim().split( /\r?\n/ )[0]].slice( 0, 48 ).join( "" ),
-				text: text.value, channel: working() ? "work" : "chat", origin: working() ? null : state.selected };
+				text: text.value, workspace_id: folders.target.value || undefined, channel: working() ? "work" : "chat", origin: working() ? null : state.selected };
 			const result = await ( await api( "/api/personal/tasks", { method: "POST", body: JSON.stringify( request ) } ) ).json();
 			dialog.close();
 			request = scope = null;
@@ -212,7 +221,7 @@ function createTaskPanels() {
 		} catch( failure ) {
 			if( dialog.open ) { error.textContent = failure.message; error.hidden = false; }
 			else { showError( failure ); }
-		} finally { posting = false; title.disabled = text.disabled = false; controls(); }
+		} finally { posting = false; title.disabled = text.disabled = false; folders.disable( false ); controls(); }
 	};
 
 	function changed( id ) {
@@ -261,7 +270,7 @@ function createTaskPanels() {
 			if( !Array.isArray( data.tasks ) || !Array.isArray( data.active ) ) { throw Error( "任务列表格式不正确" ); }
 			const activityChanged = data.active.length !== active.size || data.active.some( key => !active.has( key ) );
 			active = new Set( data.active );
-			if( signature !== JSON.stringify( data.tasks ) ) { await refreshSessions( { signal: controller.signal } ); }
+			if( signature !== JSON.stringify( [ data.tasks, data.workspaces ] ) ) { await refreshSessions( { signal: controller.signal } ); }
 			else if( activityChanged ) { renderSessions(); }
 			if( !locked() && view === epoch && !state.controller && id && board.hidden ) {
 				if( active.has( id ) ) {
@@ -277,8 +286,14 @@ function createTaskPanels() {
 	return {
 		setItems, paint, selected, working, create, controlsChanged, schedule, failed, changed, refreshCurrent,
 		lastError: id => failures.get( id ), clearError: id => failures.delete( id ),
+		projectPath: id => {
+			const row = folders.get( tasks.get( id ) );
+			return row && !row.archived ? folders.display( row.path ) : "";
+		},
 		onBoard: () => !board.hidden, available: () => enabled,
-		inPanel: id => !enabled || tasks.has( id ) === working(),
+		inPanel: id => !enabled || ( tasks.has( id ) === working() && ( !working() || folders.visible( tasks.get( id ), false ) ) ),
+		groups: ( list, needle ) => working() ? folders.groups( list, needle ) : null,
+		matches: ( id, needle ) => working() && folders.matches( tasks.get( id ), needle ),
 		subtitle: id => tasks.has( id ) ? status( tasks.get( id ) ) + " · " : "",
 	};
 }

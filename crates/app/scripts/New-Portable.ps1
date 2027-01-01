@@ -42,6 +42,7 @@ if ($Desktop) {
 }
 Copy-PortableFile $manual.FullName (Join-Path $root 'README.md')
 Copy-PortableFile (Join-Path $repo 'LICENSE') (Join-Path $root 'LICENSE')
+Copy-PortableFile (Join-Path $repo 'THIRD_PARTY_NOTICES.md') (Join-Path $root 'THIRD_PARTY_NOTICES.md')
 Copy-PortableFile (Join-Path $repo 'assets/web/markdown-it.LICENSE') (Join-Path $root 'markdown-it.LICENSE')
 [IO.File]::WriteAllText((Join-Path $root 'AetherIsle.portable'), "Keep this file beside AetherIsle.exe to use the data in this folder. See README.md.")
 # 直接从仓库安装，发行目录只保留 plugins 中的一份，初始状态为停用。

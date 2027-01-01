@@ -10,13 +10,24 @@ use sha2::{ Digest, Sha256 };
 use uuid::Uuid;
 
 // 任务复用会话 ID、草稿和执行队列。另表保存来源与进度，原来的 work_v1 仍可直接读取。
-const SCHEMA: &str = "
+pub(super) const SCHEMA: &str = "
 	CREATE TABLE IF NOT EXISTS work_v1 (
 		session_id TEXT PRIMARY KEY REFERENCES sessions(id),
 		origin TEXT REFERENCES sessions(id),
 		channel TEXT NOT NULL,
 		request_id TEXT UNIQUE NOT NULL,
 		fingerprint TEXT NOT NULL
+	);
+	CREATE TABLE IF NOT EXISTS workspaces_v1 (
+		id TEXT PRIMARY KEY,
+		name TEXT NOT NULL,
+		path TEXT UNIQUE NOT NULL,
+		archived INTEGER NOT NULL DEFAULT 0 CHECK(archived IN (0,1)),
+		revision TEXT NOT NULL
+	);
+	CREATE TABLE IF NOT EXISTS work_locations_v1 (
+		session_id TEXT PRIMARY KEY REFERENCES work_v1(session_id),
+		workspace_id TEXT NOT NULL REFERENCES workspaces_v1(id)
 	);
 	CREATE INDEX IF NOT EXISTS work_turns_by_session ON turns(session_id);
 	CREATE TABLE IF NOT EXISTS work_bindings_v1 (
@@ -56,6 +67,8 @@ pub struct WorkRequest {
 	// 未绑定的旧投递按原字节计算指纹，重试时不能改变旧任务归属。
 	#[ serde( default, skip_serializing_if = "Option::is_none" ) ]
 	pub binding: Option< String >,
+	#[ serde( default, skip_serializing_if = "Option::is_none" ) ]
+	pub workspace_id: Option< Uuid >,
 }
 
 #[ derive( Serialize ) ]
@@ -70,6 +83,7 @@ pub struct WorkItem {
 	pub revision: Option< String >,
 	pub phase: Option< String >,
 	pub message_seq: i64,
+	pub workspace_id: Option< String >,
 }
 
 #[ derive( Deserialize ) ]
@@ -128,6 +142,7 @@ impl SqliteStore {
 		if request.channel.is_empty() || request.channel.len() > 48
 			|| !request.channel.bytes().all( |b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!( b, b'_' | b'-' ) )
 			|| request.binding.as_ref().is_some_and( |value| matches!( request.channel.as_str(), "work" | "chat" ) || !valid_binding( value ) )
+			|| ( request.workspace_id.is_some() && !matches!( request.channel.as_str(), "work" | "chat" ) )
 			|| ( request.origin.is_some() && request.channel != "chat" )
 			|| request.request_id.is_nil() || workspace.trim().is_empty()
 			|| request.title.trim().is_empty() || request.title.chars().count() > 120
@@ -155,6 +170,11 @@ impl SqliteStore {
 				};
 			}
 			if let Some( id ) = request.origin && let Err( error ) = sessions::require_session( &tx, id ) { return Err( error ); }
+			// 先查重复投递，再检查目录。已接收的请求即使后来归档了工作区，仍应回执原编号。
+			let workspace = match request.workspace_id {
+				Some( key ) => match crate::workspaces::lookup( &tx, key ) { Ok( path ) => path, Err( error ) => return Err( error ) },
+				None => workspace,
+			};
 			let id = SessionId::new();
 			let stamp = match db::now() { Ok( value ) => value, Err( error ) => return Err( error ) };
 			if let Err( error ) = tx.execute( "INSERT INTO sessions(id,title,workspace,created_at,updated_at) VALUES(?1,?2,?3,?4,?4)",
@@ -164,6 +184,10 @@ impl SqliteStore {
 				params![ id.to_string(), Uuid::new_v4().to_string(), request.text ] ) { return Err( db::failure( error ) ); }
 			if let Err( error ) = tx.execute( "INSERT INTO work_v1(session_id,origin,channel,request_id,fingerprint) VALUES(?1,?2,?3,?4,?5)",
 				params![ id.to_string(), request.origin.map( |id| id.to_string() ), request.channel, key, hash ] ) { return Err( db::failure( error ) ); }
+			if let Some( key ) = request.workspace_id
+				&& let Err( error ) = tx.execute( "INSERT INTO work_locations_v1(session_id,workspace_id) VALUES(?1,?2)", params![ id.to_string(), key.to_string() ] ) {
+				return Err( db::failure( error ) );
+			}
 			if let Some( binding ) = request.binding
 				&& let Err( error ) = tx.execute( "INSERT INTO work_bindings_v1(session_id,binding) VALUES(?1,?2)", params![ id.to_string(), binding ] ) {
 				return Err( db::failure( error ) );
@@ -186,17 +210,18 @@ impl SqliteStore {
 					EXISTS(SELECT 1 FROM archived_sessions WHERE session_id=w.session_id),
 					EXISTS(SELECT 1 FROM work_bindings_v1 WHERE session_id=w.session_id),
 					r.revision,r.phase,
-					coalesce((SELECT max(sequence) FROM messages WHERE session_id=w.session_id),0)
+					coalesce((SELECT max(sequence) FROM messages WHERE session_id=w.session_id),0),l.workspace_id
 				FROM work_v1 w JOIN sessions s ON s.id=w.session_id
+				LEFT JOIN work_locations_v1 l ON l.session_id=w.session_id
 				LEFT JOIN work_reports_v1 r ON r.seq=(SELECT max(seq) FROM work_reports_v1 WHERE session_id=w.session_id)
 				ORDER BY updated DESC,s.rowid DESC" ) {
 				Ok( value ) => value, Err( error ) => return Err( db::failure( error ) ),
 			};
 			let rows = match query.query_map( [], |row| {
-				let ( id, origin, channel, status, updated, archived, bound, revision, phase, message_seq ) = match row.try_into() {
+				let ( id, origin, channel, status, updated, archived, bound, revision, phase, message_seq, workspace_id ) = match row.try_into() {
 					Ok( fields ) => fields, Err( error ) => return Err( error ),
 				};
-				Ok( WorkItem { id, origin, channel, status, updated, archived, bound, revision, phase, message_seq } )
+				Ok( WorkItem { id, origin, channel, status, updated, archived, bound, revision, phase, message_seq, workspace_id } )
 			} ) {
 				Ok( rows ) => rows, Err( error ) => return Err( db::failure( error ) ),
 			};

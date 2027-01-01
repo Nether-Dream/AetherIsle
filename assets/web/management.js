@@ -501,7 +501,7 @@ const management = ( () => {
 		el( "mcp-target" ).textContent = archived ? "已归档的会话需要先恢复。" : target ? "当前会话 · " + target.title : "新会话 · 接入时会建立会话，草稿仍由你决定何时发送。";
 		if( !servers.length ) { list.append( text( "p", "本档案尚未添加服务" ) ); }
 		let count = 0;
-		for( const { name, enabled, transport, command, tools } of servers ) {
+		for( const { name, enabled, transport, command, tools, can_use_workspace } of servers ) {
 			const line = row( list, name, [ transport, command, enabled ? "已启用" : "已停用" ].filter( Boolean ).join( " · " ) );
 			if( tools?.length ) {
 				count += tools.length;
@@ -510,6 +510,9 @@ const management = ( () => {
 			} else if( enabled && !archived ) {
 				line.append( button( target ? "接入本会话" : "接入新会话", () => {
 					if( line.querySelector( ".trust" ) ) { return; }
+					const directory = can_use_workspace ? panels?.projectPath( session ) : "";
+					const useFolder = document.createElement( "input" );
+					useFolder.type = "checkbox";
 					const confirm = button( "信任此服务并接入", async () => {
 						if( locked() || busy() || state.loading ) { message( "请等当前操作结束后再接入。" ); return; }
 						if( !state.selected ) {
@@ -518,10 +521,20 @@ const management = ( () => {
 							catch( error ) { message( error.message ); return; }
 							finally { pending = false; }
 						}
-						await update( { action: "connect", name, session: state.selected } );
+						const connection = { action: "connect", name, session: state.selected };
+						if( directory && useFolder.checked ) {
+							if( session !== state.selected || directory !== panels?.projectPath( session ) ) { message( "请重新选择任务。" ); return; }
+							connection.use_workspace = true;
+						}
+						await update( connection );
 					} );
 					const note = text( "div", "本地程序可使用当前系统账户权限。接入后，本会话的模型可自动调用服务并发送参数。" );
 					note.className = "trust";
+					if( directory ) {
+						const local = text( "label", "" );
+						local.append( useFolder, " 在此任务目录启动 · " + directory );
+						note.append( local );
+					}
 					note.append( confirm );
 					line.append( note );
 				} ) );

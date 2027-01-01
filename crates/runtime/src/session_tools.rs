@@ -22,8 +22,17 @@ impl SessionTools {
 	}
 
 	pub async fn connect( &self, session: SessionId, home: &Path, name: &str ) -> Result< (), AgentError > {
+		self.connect_at( session, home, name, None ).await
+	}
+
+	// 只修改本次 stdio 子进程的 cwd，不改主进程或共享的 server.json。
+	pub async fn connect_at( &self, session: SessionId, home: &Path, name: &str, project: Option< &Path > ) -> Result< (), AgentError > {
 		if self.names( session ).contains_key( name ) { return Ok( () ); }
-		let server = match McpTools::load_named( home, name ).await { Ok( server ) => server, Err( error ) => return Err( error ) };
+		let result = match project {
+			Some( directory ) => McpTools::load_at( home, name, directory ).await,
+			None => McpTools::load_named( home, name ).await,
+		};
+		let server = match result { Ok( server ) => server, Err( error ) => return Err( error ) };
 		let specs = server.specifications();
 		if specs.is_empty() { return Err( AgentError::Tool( "未找到可用工具，请检查服务开关、连接和工具过滤设置".into() ) ); }
 		let Ok( mut map ) = self.0.write() else { return Err( busy() ); };

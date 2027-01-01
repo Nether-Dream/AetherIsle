@@ -31,12 +31,14 @@ mod portable;
 mod integrations;
 mod general;
 mod task_link;
+mod workspaces;
 mod drafts;
 
 const INDEX: &str = include_str!( concat!( env!( "OUT_DIR" ), "/index.html" ) );
 const CSS: &str = include_str!( concat!( env!( "OUT_DIR" ), "/app.css" ) );
 const JAVASCRIPT: &str = include_str!( concat!( env!( "OUT_DIR" ), "/app.js" ) );
 const COMPOSER_ACTIONS: &str = include_str!( concat!( env!( "OUT_DIR" ), "/composer-actions.js" ) );
+const WORKSPACES_JS: &str = include_str!( concat!( env!( "OUT_DIR" ), "/workspaces.js" ) );
 const TASK_PANELS_JS: &str = include_str!( concat!( env!( "OUT_DIR" ), "/task-panels.js" ) );
 const TASK_PANELS_CSS: &str = include_str!( concat!( env!( "OUT_DIR" ), "/task-panels.css" ) );
 const SIDEBAR_JS: &str = include_str!( concat!( env!( "OUT_DIR" ), "/sidebar.js" ) );
@@ -247,6 +249,7 @@ fn chat_routes( state: Arc< ChatState > ) -> Router {
 		.route( "/model-picker.js", get( || async { ( [ ( header::CONTENT_TYPE, "text/javascript; charset=utf-8" ) ], MODEL_PICKER ) } ) )
 		.route( "/app.js", get( || async { ( [ ( header::CONTENT_TYPE, "text/javascript; charset=utf-8" ) ], JAVASCRIPT ) } ) )
 		.route( "/composer-actions.js", get( || async { ( [ ( header::CONTENT_TYPE, "text/javascript; charset=utf-8" ) ], COMPOSER_ACTIONS ) } ) )
+		.route( "/workspaces.js", get( || async { ( [ ( header::CONTENT_TYPE, "text/javascript; charset=utf-8" ) ], WORKSPACES_JS ) } ) )
 		.route( "/task-panels.js", get( || async { ( [ ( header::CONTENT_TYPE, "text/javascript; charset=utf-8" ) ], TASK_PANELS_JS ) } ) )
 		.route( "/task-panels.css", get( || async { ( [ ( header::CONTENT_TYPE, "text/css; charset=utf-8" ) ], TASK_PANELS_CSS ) } ) )
 		.route( "/sidebar.js", get( || async { ( [ ( header::CONTENT_TYPE, "text/javascript; charset=utf-8" ) ], SIDEBAR_JS ) } ) )
@@ -291,6 +294,8 @@ fn chat_routes( state: Arc< ChatState > ) -> Router {
 			.route( "/api/sessions/{id}/model", post( session_models::change ) )
 			.route( "/api/sessions/{id}/revisions/{revision}/restore", post( restore_revision ) )
 			.route( "/api/personal/tasks", get( work_list ).post( publish_work ) )
+			.route( "/api/personal/workspaces", post( workspaces::change ) )
+			.route( "/api/personal/tasks/{id}/files", post( workspaces::files ) )
 			.route( "/api/personal/tasks/receipt", post( work_receipt ) )
 			.route( "/api/personal/tasks/connection", get( task_link::inspect ).post( task_link::change ) )
 			.route( "/api/personal/tasks/{id}/progress", get( work_progress ).post( report_work ) )
@@ -500,7 +505,8 @@ async fn report_work( State( state ): State< Arc< ChatState > >, Path( id ): Pat
 async fn work_list( State( state ): State< Arc< ChatState > > ) -> Result< Json< serde_json::Value >, ApiError > {
 	let tasks = match state.store.work_items().await { Ok( rows ) => rows, Err( error ) => return Err( ApiError( error ) ) };
 	let active: Vec< _ > = state.active.lock().await.keys().copied().collect();
-	Ok( Json( json!( { "tasks": tasks, "active": active } ) ) )
+	let workspaces = match state.store.workspaces().await { Ok( rows ) => rows, Err( error ) => return Err( ApiError( error ) ) };
+	Ok( Json( json!( { "tasks": tasks, "active": active, "workspaces": workspaces } ) ) )
 }
 
 async fn list_sessions( State( state ): State< Arc< ChatState > > ) -> Result< Json< serde_json::Value >, ApiError > {
@@ -512,6 +518,10 @@ async fn list_sessions( State( state ): State< Arc< ChatState > > ) -> Result< J
 	if state.personal.is_some() {
 		match state.store.work_items().await {
 			Ok( rows ) => list[ "tasks" ] = json!( rows ),
+			Err( error ) => return Err( ApiError( error ) ),
+		}
+		match state.store.workspaces().await {
+			Ok( rows ) => list[ "workspaces" ] = json!( rows ),
 			Err( error ) => return Err( ApiError( error ) ),
 		}
 		match state.store.draft_keys().await {

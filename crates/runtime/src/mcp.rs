@@ -124,15 +124,27 @@ struct HttpSession {
 	mode: McpProtocolMode,
 }
 
+impl McpServerConfig {
+	// 仅允许用户明确选中的独立程序跟随任务目录。相对命令不能从任意项目里解析。
+	pub fn supports_task_directory(&self) -> bool {
+		matches!(self.transport, McpTransport::Stdio) && self.source_plugin.is_none() && self.plugin_root.is_none()
+			&& self.cwd.is_none() && self.command.as_deref().is_some_and(|command| Path::new(command).is_absolute())
+	}
+}
+
 impl McpTools {
-	pub async fn load(home: &Path) -> Result<Self, AgentError> { Self::discover(home, None).await }
+	pub async fn load(home: &Path) -> Result<Self, AgentError> { Self::discover(home, None, None).await }
 
 	// 只启动用户为本次会话选中的服务，其他服务连握手也不发。
 	pub async fn load_named(home: &Path, name: &str) -> Result<Self, AgentError> {
-		Self::discover(home, Some(name)).await
+		Self::discover(home, Some(name), None).await
 	}
 
-	async fn discover(home: &Path, selected: Option<&str>) -> Result<Self, AgentError> {
+	pub(crate) async fn load_at(home: &Path, name: &str, project: &Path) -> Result<Self, AgentError> {
+		Self::discover(home, Some(name), Some(project)).await
+	}
+
+	async fn discover(home: &Path, selected: Option<&str>, project: Option<&Path>) -> Result<Self, AgentError> {
 		if let Err(error) = check_mcp_root(home) { return Err(error); }
 		let root = home.join("mcp-servers");
 		let entries = match std::fs::read_dir(root) { Ok(entries) => entries, Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Self { servers: Vec::new(), tools: Vec::new(), routes: std::collections::HashMap::new(), http_annotations: std::collections::HashMap::new(), sessions: std::collections::HashMap::new() }), Err(error) => return Err(AgentError::Io(error.to_string())) };
@@ -152,6 +164,13 @@ impl McpTools {
 		let expected_directory = match server_directory(home, &server.name) { Ok(path) => path, Err(_) => { eprintln!("MCP server configuration has an invalid name: {}", entry.file_name().to_string_lossy()); continue; } };
 		if directory != expected_directory { eprintln!("MCP server directory does not match its configured name: {}", entry.file_name().to_string_lossy()); continue; }
 			if !server.enabled || selected.is_some_and(|name| name != server.name) { continue; }
+			if let Some(path) = project {
+				if !server.supports_task_directory() || !path.is_absolute() || !path.is_dir() {
+					return Err(AgentError::InvalidInput("仅可为未指定工作目录且使用绝对程序路径的独立 stdio 服务选择任务目录".into()));
+				}
+				let Some(value) = path.to_str() else { return Err(AgentError::InvalidInput("工作区路径编码不受支持".into())); };
+				server.cwd = Some(value.to_owned());
+			}
 			if let Some(plugin) = server.source_plugin.as_deref() {
 				let plugin_path = match plugin_directory(home, plugin) { Ok(path) => path, Err(_) => { eprintln!("MCP server has an invalid plugin association: {}", server.name); continue; } };
 				if !plugin_enabled(&plugin_path) || !declared_server(home, plugin, &server.name) { eprintln!("MCP server disabled or no longer declared: {}", server.name); continue; }
@@ -160,7 +179,7 @@ impl McpTools {
 			}
 			if !(1..=3600).contains(&server.timeout_seconds) || !(1..=3600).contains(&server.connect_timeout_seconds) { eprintln!("MCP server timeout configuration invalid, skipped: {}", server.name); continue; }
 			let connection = match server.transport { McpTransport::Stdio => discover_stdio_tools(&server).await, McpTransport::StreamableHttp => discover_http_tools(&server).await };
-			let (listed, session) = match connection { Ok(connection) => connection, Err(error) => { eprintln!("MCP server unavailable, skipped: {}: {error}", server.name); continue; } };
+			let (listed, session) = match connection { Ok(connection) => connection, Err(error) if selected.is_some() => return Err(error), Err(error) => { eprintln!("MCP server unavailable, skipped: {}: {error}", server.name); continue; } };
 			let include = match compile_tool_patterns(&server.tools_include) { Ok(patterns) => patterns, Err(error) => { eprintln!("MCP server tool filter invalid, skipped: {}: {error}", server.name); continue; } };
 			let exclude = match compile_tool_patterns(&server.tools_exclude) { Ok(patterns) => patterns, Err(error) => { eprintln!("MCP server tool filter invalid, skipped: {}: {error}", server.name); continue; } };
 			sessions.insert(server.name.clone(), std::sync::Arc::new(tokio::sync::Mutex::new(session)));
