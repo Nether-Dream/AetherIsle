@@ -544,7 +544,9 @@ dialog input:focus { border-color: var(--accent); }
 .chat-stage .composer-toolbar { container-type: inline-size; gap: 7px; justify-content: flex-start; }
 .chat-stage .composer-toolbar:has(#queue-input:not([hidden])) { flex-wrap: wrap; }
 .chat-stage .model-pill { margin-left: auto; }
-.chat-stage .composer-toolbar:not(:has(.model-pill)) .composer-actions { margin-left: auto; }
+[data-mode="full"] .composer-toolbar { flex-wrap:wrap; }
+[data-mode="full"] .composer-toolbar .composer-actions { margin-left:auto; flex-wrap:wrap; justify-content:flex-end; }
+.composer-toolbar .model-pill { min-width:0; }
 .chat-stage .composer-actions { flex: none; max-width: 100%; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
 .chat-stage .composer-toolbar > .keyboard-hint { margin-inline: 6px; }
 @media (max-width: 1160px) {

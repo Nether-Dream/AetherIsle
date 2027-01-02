@@ -1168,10 +1168,8 @@ function personalPage() {
 	nav.hidden = false;
 	nav.prepend( elements.manage );
 	elements.manage.removeAttribute( "aria-haspopup" );
-	byId( "personal-settings" ).removeAttribute( "aria-haspopup" );
-	nav.append( byId( "personal-settings" ) );
 	find( ".topbar-actions" ).hidden = true;
-	elements.attach.after( find( ".keyboard-hint" ), find( ".model-pill" ) );
+	elements.attach.after( find( ".keyboard-hint" ) );
 	const stage = document.createElement( "div" );
 	stage.className = "chat-stage";
 	elements.scroll.before( stage );
@@ -1241,27 +1239,9 @@ function connectionSettings( status ) {
 	}
 	pill.onclick = () => quick( false );
 	const strength = byId( "quick-effort" );
-	pill.after( strength );
-	// 始终只有一套模型和强度控件。左右面板变化也会改变实际可用宽度。
-	const actions = document.querySelector( ".topbar-actions" );
-	const hint = document.querySelector( ".keyboard-hint" );
-	const header = document.querySelector( ".topbar" );
-	function placeModel() {
-		const width = header.clientWidth;
-		if( !width ) { return; }
-		const atTop = width >= 720 && ( document.documentElement.clientWidth || window.innerWidth ) > 860;
-		if( atTop !== actions.contains( pill ) ) {
-			const focused = document.activeElement;
-			if( atTop ) { actions.append( pill, strength ); }
-			else { hint.after( pill, strength ); }
-			actions.hidden = !atTop;
-			if( focused === pill || focused === strength ) { focused.focus( { preventScroll: true } ); }
-		}
-		positionQuickModels();
-	}
-	if( typeof ResizeObserver === "function" ) { new ResizeObserver( placeModel ).observe( header ); }
-	window.addEventListener( "resize", placeModel );
-	placeModel();
+	// 只更新浮层坐标。拉伸窗口或收起侧栏时，工具栏按钮一直留在原处。
+	if( typeof ResizeObserver === "function" ) { new ResizeObserver( positionQuickModels ).observe( elements.form ); }
+	window.addEventListener( "resize", positionQuickModels );
 	strength.onclick = () => { if( !strength.hidden && !strength.disabled ) { quick( true ); } };
 	pill.onkeydown = ( event ) => {
 		if( event.key === "Enter" || event.key === " " ) { event.preventDefault(); pill.click(); }
@@ -1391,8 +1371,11 @@ async function start() {
 		serviceStatus.start( !status.shutting_down );
 		if( !personal ) { state.ready = !status.shutting_down; }
 		await refreshSessions();
-		const requested = location.hash.slice( 1 ) || ( personal && status.selected );
-		if( requested && state.sessions.some( ( session ) => session.id === requested ) ) { await selectSession( requested ); }
+		const link = location.hash.slice( 1 );
+		const requested = link || ( personal && status.selected );
+		// 从链接或渲染恢复进入的会话优先。普通启动从工作台开始，保留以前的续聊位置。
+		const board = !link && panels?.startOnBoard( requested );
+		if( !board && requested && state.sessions.some( ( session ) => session.id === requested ) ) { await selectSession( requested ); }
 		else if( drafts ) { drafts.restore( null, await drafts.read( null ) ); }
 		state.ready = !status.shutting_down;
 		if( desktop ) { bindWindow(); }

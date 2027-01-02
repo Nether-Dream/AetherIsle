@@ -47,6 +47,7 @@ Created Time  ->  2026-10-25 21:50:00 Sun
 			<label class="search-box" data-icon="search"><span class="sr-only">搜索会话</span><input id="search-sessions" type="search" placeholder="搜索会话…" autocomplete="off"></label>
 			<nav id="session-list" class="session-list" aria-label="已保存的会话"><p class="sidebar-empty">正在读取会话…</p></nav>
 			<div id="personal-nav" hidden>
+				<button data-icon="settings" id="personal-settings" class="secondary-button" type="button" hidden>设置</button>
 			</div>
 			<div class="workspace-card"><span class="workspace-icon" aria-hidden="true" data-icon="folder"></span><div><strong id="workspace-name">本地工作空间</strong><span id="workspace-path">正在连接</span></div><span class="connection-dot" id="connection-dot" title="连接状态"></span>
 				<button type="button" id="profile-switcher" aria-haspopup="dialog" aria-controls="quick-profiles" hidden>
@@ -57,15 +58,12 @@ Created Time  ->  2026-10-25 21:50:00 Sun
 		<main class="main-panel">
 			<header class="topbar">
 				<nav id="panel-switch" hidden aria-label="切换面板">
-					<button type="button" id="open-daily" aria-pressed="true">日常</button>
-					<button type="button" id="open-work" aria-pressed="false">工作台 <span id="work-pending" hidden></span></button>
+					<button type="button" id="open-work" aria-pressed="true">工作台 <span id="work-pending" hidden></span></button>
+					<button type="button" id="open-daily" aria-pressed="false">日常</button>
 				</nav>
 				<div class="breadcrumb"><span class="workspace-label">工作空间</span><span class="separator">/</span><strong id="session-title">新会话</strong></div>
-				<button id="publish-task" data-icon="plus" type="button" hidden>发布任务</button>
 				<div class="topbar-actions">
 					<button data-icon="history" id="manage-session" class="secondary-button" type="button" aria-haspopup="dialog" disabled>会话管理</button>
-					<div class="model-pill" data-icon="down"><span class="model-dot"></span><span id="model-name">连接中</span></div>
-					<button data-icon="settings" id="personal-settings" class="secondary-button" type="button" hidden>设置</button>
 				</div>
 				<button id="inspect-toggle" type="button" data-icon="sidebar" aria-label="任务详情" title="任务详情" aria-controls="task-inspector" aria-expanded="false" hidden></button>
 			</header>
@@ -131,8 +129,9 @@ Created Time  ->  2026-10-25 21:50:00 Sun
 					<textarea id="prompt" rows="3" maxlength="262144" autocomplete="off" placeholder="描述你的想法，或写下需要完成的任务…"></textarea>
 					<div class="composer-toolbar">
 						<input id="attachment-files" type="file" multiple hidden>
-						<button data-icon="down" id="quick-effort" type="button" class="secondary-button" aria-haspopup="dialog" aria-controls="quick-models" hidden></button>
 						<button data-icon="plus" id="attach-files" class="attachment-button" type="button" aria-label="添加文件" aria-keyshortcuts="Control+U" title="添加文件 (Ctrl+U) · 也可拖入聊天区或粘贴"></button>
+						<div class="model-pill" data-icon="down"><span class="model-dot"></span><span id="model-name">连接中</span></div>
+						<button data-icon="down" id="quick-effort" type="button" class="secondary-button" aria-haspopup="dialog" aria-controls="quick-models" hidden></button>
 						<div class="composer-actions"><span class="keyboard-hint">Enter 发送 · Shift + Enter 换行</span><button class="secondary-button" id="queue-input" type="button" hidden>稍后发送</button><button class="secondary-button" id="steer-input" type="button" hidden>追加要求</button><button data-icon="stop" class="stop-button" id="stop" type="button" hidden>停止</button><button class="send-button" id="send" type="submit" disabled aria-label="发送消息" data-icon="send"></button></div>
 					</div>
 				</form>
@@ -333,7 +332,7 @@ Created Time  ->  2026-10-25 21:50:00 Sun
 	<!-- ND-Astralan · 管理区与聊天区共用同一个应用状态，来回切换保留草稿和阅读位置。 -->
 	<div id="management" hidden>
 		<aside class="settings-nav">
-			<button data-icon="back" id="return-chat" type="button">返回主界面</button>
+			<button data-icon="back" id="return-chat" type="button">返回工作台</button>
 			<button id="manage-profiles" data-page="profiles" type="button">
 				<span data-icon="star" aria-hidden="true"></span>
 				<span class="settings-profile"><span>档案管理</span><strong id="active-profile"></strong></span>

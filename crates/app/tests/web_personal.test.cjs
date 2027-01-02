@@ -77,6 +77,7 @@ async function startPage( override = {}, handler = () => {} ) {
 	vm.runInContext( load( "sidebar.js" ), ctx );
 	vm.runInContext( load( "composer-actions.js" ), ctx );
 	const result = vm.runInContext( load( "app.js" ).split( "\nstart();" )[0] + "\n({ start, selectSession, sendMessage, stopTurn, state, elements, get drafts() { return drafts; } });", ctx );
+	ctx.location.hash = override.hash || "";
 	await result.start();
 	assert.equal( result.state.ready, true, result.elements.notice.textContent );
 	return { ...result, calls, id, document, window, navigator, ipc, history: ctx.history, location: ctx.location };
@@ -1647,12 +1648,60 @@ const dualPage = {
 	tasks: [ { id: "work", channel: "chat", origin: "chat", status: "pending", message_seq: 0 } ]
 };
 
+test( "默认进工作台，切回上次会话才读取，设置返回、发布任务均保留草稿", async () => {
+	const page = await startPage( {}, path => {
+		if( path === "/api/status" ) { return json( { workspace: "D:/workspace", personal: info, selected: "chat" } ); }
+		if( path === "/api/sessions" ) { return json( dualPage ); }
+	} );
+	const { id, elements, calls } = page;
+	assert.ok( !id( "work-overview" ).hidden && id( "open-work" ).getAttribute( "aria-pressed" ) === "true" );
+	assert.equal( calls.some( path => path.endsWith( "/select" ) ), false );
+	assert.deepEqual( [...id( "panel-switch" ).children].map( node => node.id ), [ "open-work", "open-daily" ] );
+	assert.equal( id( "personal-settings" ).parentElement, id( "personal-nav" ) );
+	id( "personal-settings" ).click();
+	assert.equal( id( "return-chat" ).textContent, "返回工作台" );
+	id( "return-chat" ).click();
+	assert.ok( !id( "work-overview" ).hidden );
+	id( "open-daily" ).click();
+	await tick();
+	assert.equal( page.state.selected, "chat" );
+	typePrompt( page, "草稿不作为任务正文" );
+	elements.scroll.scrollTop = 35;
+	id( "personal-settings" ).click();
+	assert.equal( id( "return-chat" ).textContent, "返回日常" );
+	id( "return-chat" ).click();
+	assert.equal( elements.scroll.scrollTop, 35 );
+	elements.attach.click();
+	id( "composer-command-task" ).click();
+	assert.ok( id( "publish-dialog" ).open );
+	assert.equal( id( "task-body" ).value, "" );
+	assert.equal( elements.prompt.value, "草稿不作为任务正文" );
+	id( "publish-close" ).click();
+	await page.selectSession( "work" );
+	elements.attach.click();
+	assert.equal( id( "composer-command-task" ), null );
+	assert.equal( calls.some( path => path === "/api/personal/tasks" ), false );
+} );
+
+test( "指定会话链接和新草稿优先于默认工作台，工作任务可以直接续接", async () => {
+	const handler = path => {
+		if( path === "/api/status" ) { return json( { workspace: "D:/workspace", personal: info, selected: "work" } ); }
+		if( path === "/api/sessions" ) { return json( dualPage ); }
+	};
+	for( const [ hash, expected ] of [ [ "#chat", "chat" ], [ "#new", null ], [ "", "work" ] ] ) {
+		const page = await startPage( { hash }, handler );
+		assert.equal( page.state.selected, expected );
+		assert.ok( page.id( "work-overview" ).hidden );
+	}
+} );
+
 test( "切到总览先保存草稿，冲突时保留原输入和恢复入口", async () => {
 	const fixture = draftService();
 	const page = await startPage( { drafts: true }, ( path, body ) => {
 		if( path === "/api/sessions" ) { return json( dualPage ); }
 		return fixture.handler( path, body );
 	} );
+	page.id( "open-daily" ).click();
 	typePrompt( page, "还没保存的内容" );
 	fixture.slots.set( "new", { revision: "other", text: "另一窗口", attachments: [] } );
 	page.id( "open-work" ).click();
@@ -1724,6 +1773,7 @@ test( "工作区只给任务分组，可按目录搜索，归档后不泄漏上�
 		if( path === "/api/sessions" ) { return json( body ); }
 	} );
 	const list = page.elements.list;
+	page.id( "open-daily" ).click();
 	assert.equal( list.querySelector( ".project-group" ), null );
 	await page.selectSession( "work" );
 	assert.equal( list.querySelector( ".project-group strong" ).textContent, projectA.name );
@@ -1873,7 +1923,7 @@ test( "详情抽屉的标签互斥，离开文件页不接收迟到的原文，E
 	assert.equal( page.calls.filter( path => path.endsWith( "/files" ) ).length, 1 );
 } );
 
-test( "左右栏改变可用宽度时只移动原模型和推理按钮，缩放不会重读目录", async () => {
+test( "左右栏改变宽度时模型和推理按钮固定在输入栏，缩放不会重读目录", async () => {
 	const page = await startPage( {}, path => {
 		if( path === "/api/sessions" ) { return json( projectPage ); }
 		if( path.endsWith( "/files" ) ) { return json( { entries: [] } ); }
@@ -1890,7 +1940,8 @@ test( "左右栏改变可用宽度时只移动原模型和推理按钮，缩放�
 	await page.selectSession( "work" );
 	resize( 1280, 256, 728 );
 	assert.ok( !id( "task-inspector" ).hidden && !id( "task-inspector" ).hasAttribute( "aria-modal" ) );
-	assert.ok( header.contains( pill ) && header.contains( id( "quick-effort" ) ) );
+	assert.ok( toolbar.contains( pill ) && toolbar.contains( id( "quick-effort" ) ) );
+	assert.ok( !header.contains( pill ) && !header.contains( id( "personal-settings" ) ) );
 	id( "task-folder" ).click();
 	await tick();
 	assert.equal( id( "project-files" ).hidden, false );
@@ -1905,7 +1956,7 @@ test( "左右栏改变可用宽度时只移动原模型和推理按钮，缩放�
 	resize( 360, 0, 360 );
 	resize( 1440, 256, 1184 );
 	assert.equal( document.querySelectorAll( ".model-pill" ).length, 1 );
-	assert.ok( id( "task-inspector" ).hidden && header.contains( pill ) );
+	assert.ok( id( "task-inspector" ).hidden && toolbar.contains( pill ) && toolbar.contains( id( "quick-effort" ) ) );
 } );
 
 test( "任务切回日常，迟到的文件结果和草稿引用不能跟着过来", async () => {

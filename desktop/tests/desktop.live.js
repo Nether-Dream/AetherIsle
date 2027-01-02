@@ -33,6 +33,12 @@ window.addEventListener( "load", async () => {
 		await until( () => window.restoreDraft && !input.disabled, "加载桌面" );
 		const width = () => document.querySelector( ".sidebar" ).getBoundingClientRect().width;
 		await until( () => el( "sidebar-resize" ), "侧栏加载" );
+		if( !location.hash ) {
+			check( !el( "work-overview" ).hidden, "首次进入工作台" );
+			check( el( "personal-nav" ).contains( el( "personal-settings" ) ), "设置应位于左栏底部" );
+			el( "open-daily" ).click();
+			await until( () => el( "work-overview" ).hidden && !input.disabled, "切换到日常" );
+		}
 		if( window.checkReopen ) {
 			await until( () => Math.abs( width() - 247 ) < 1, "跨端口恢复侧栏宽度" );
 			await until( () => el( "session-title" ).textContent === "桌面验收" && answered(), "重开会话和历史" );
@@ -46,7 +52,8 @@ window.addEventListener( "load", async () => {
 			// 使用真实的本地任务和草稿接口。外层同时检查全程没有新增模型请求。
 			const original = location.hash;
 			const job = "整理观测记录", draft = "分开记录拍摄时间、曝光与天空状况。";
-			el( "publish-task" ).click();
+			el( "attach-files" ).click();
+			el( "composer-command-task" ).click();
 			check( el( "publish-dialog" ).open, "从日常发布任务" );
 			type( "task-title", job );
 			type( "task-body", draft );

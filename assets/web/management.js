@@ -71,8 +71,9 @@ const management = ( () => {
 		document.querySelector( ".shell" ).hidden = false;
 		elements.scroll.scrollTop = scroll;
 		resizePrompt();
-		// 工作台总览没有可见的输入框，返回时把焦点留在顶栏。
-		const target = panels?.onBoard() ? el( "personal-settings" ) : elements.prompt;
+		// 总览没有输入框。窄屏的设置入口会随左栏一起收起，改聚焦工作台按钮。
+		const entry = document.querySelector( ".shell" ).dataset.sidebar === "narrow" ? el( "open-work" ) : el( "personal-settings" );
+		const target = panels?.onBoard() ? entry : elements.prompt;
 		target.focus( { preventScroll: true } );
 	}
 	function focusLink( item ) {
@@ -128,7 +129,10 @@ const management = ( () => {
 			return false;
 		}
 		const first = !page;
-		if( first ) { scroll = elements.scroll.scrollTop; }
+		if( first ) {
+			scroll = elements.scroll.scrollTop;
+			el( "return-chat" ).textContent = panels?.working() ? "返回工作台" : "返回日常";
+		}
 		exitPage();
 		page = next;
 		currentPlugin = plugin;

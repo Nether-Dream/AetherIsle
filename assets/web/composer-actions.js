@@ -18,6 +18,7 @@ function bindComposerActions() {
 	const { prompt, attach } = elements;
 	const commands = [
 		[ "file", "添加文件", "选择本机文件 · Ctrl + U" ],
+		[ "task", "发布任务", "关联当前会话，放入工作台" ],
 		[ "model", "选择模型", "切换模型或配置连接" ],
 		[ "effort", "推理强度", "调整当前模型的推理强度" ],
 		[ "tools", "工具", "管理可用工具" ],
@@ -51,6 +52,10 @@ function bindComposerActions() {
 	}
 	// 每次打开和执行前重新检查。工具按钮在连接初始化时才创建，推理按钮随模型变化。
 	function action( [ name, label ] ) {
+		if( name === "task" ) {
+			if( !panels?.available() || panels.working() || state.archived.has( state.selected ) ) { return null; }
+			return () => panels.create();
+		}
 		if( name === "file" ) {
 			const picker = byId( "attachment-files" );
 			return picker && !picker.disabled ? () => picker.click() : null;
@@ -109,7 +114,7 @@ function bindComposerActions() {
 			row.tabIndex = -1;
 			row.id = "composer-command-" + name;
 			row.dataset.command = name;
-			row.dataset.icon = name;
+			row.dataset.icon = name === "task" ? "plan" : name;
 			row.setAttribute( "role", "option" );
 			for( const [ css, text ] of [ [ "label", label ], [ "key", "/" + name ], [ "detail", detail ] ] ) {
 				const span = document.createElement( "span" );

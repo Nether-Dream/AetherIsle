@@ -85,6 +85,10 @@ window.addEventListener( "load", async () => {
 		const input = el( "prompt" );
 		await until( () => window.restoreDraft && !input.disabled, "加载桌面" );
 		const status = await ( await fetch( "/api/status" ) ).json();
+		if( !el( "work-overview" ).hidden ) {
+			el( "open-daily" ).click();
+			await until( () => el( "work-overview" ).hidden && !input.disabled, "切换到输入区" );
+		}
 		if( status.profile === "第二份" ) {
 			check( status.personal.preferences.core_prompt == null, "新档案串入了自定义提示" );
 			check( !el( "messages" ).children.length && !input.value && el( "attachment-summary" ).hidden, "档案串入草稿或历史" );

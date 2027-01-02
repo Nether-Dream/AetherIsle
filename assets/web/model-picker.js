@@ -253,7 +253,7 @@ function quickModels( info, onChange, strengthOnly = false, session = null ) {
 	if( strengthOnly ) { list.querySelector( '[aria-pressed="true"]' )?.focus(); } else { search.focus(); }
 }
 
-// 顶栏优先向下展开，输入框内向上展开，避免跨屏缩放后菜单留在原来的位置。
+// 根据输入框上下的实际空余高度展开，避免跨屏缩放后菜单留在原来的位置。
 function positionQuickModels() {
 	const dialog = byId( "quick-models" );
 	if( !dialog.open ) { return; }

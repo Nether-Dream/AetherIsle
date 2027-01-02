@@ -63,7 +63,7 @@ function settingsPage( { profile = "first", tasks = false, plugins = [] } = {} )
 	dialog.showModal = () => { dialog.open = true; dialog.setAttribute( "open", "" ); };
 	dialog.close = () => { dialog.open = false; dialog.removeAttribute( "open" ); };
 	const history = { replaceState( next ) { this.state = next; } };
-	const panels = { available: () => tasks, onBoard: () => !id( "work-overview" ).hidden };
+	const panels = { available: () => tasks, onBoard: () => !id( "work-overview" ).hidden, working: () => !id( "work-overview" ).hidden };
 	const api = async ( url, options = {} ) => {
 		calls.push( url );
 		if( url === "/api/personal/integrations" ) { return json( { plugins, servers: [] } ); }

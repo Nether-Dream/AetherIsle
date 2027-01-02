@@ -3,7 +3,7 @@
 const taskPhases = { pending: "待开始", working: "进行中", blocked: "待处理", done: "已完成" };
 function createTaskPanels() {
 	const nav = byId( "panel-switch" ), daily = byId( "open-daily" ), work = byId( "open-work" );
-	const publish = byId( "publish-task" ), dialog = byId( "publish-dialog" );
+	const dialog = byId( "publish-dialog" );
 	const title = byId( "task-title" ), text = byId( "task-body" ), error = byId( "publish-error" );
 	const board = byId( "work-overview" ), strip = byId( "work-strip" );
 	const channels = { chat: "日常对话", work: "工作台", qq: "QQ", telegram: "Telegram", local: "本机" };
@@ -64,7 +64,7 @@ function createTaskPanels() {
 	function controlsChanged() {
 		if( !enabled ) { return; }
 		const blocked = Boolean( locked() );
-		for( const button of [ daily, work, related, jump, update, publish, byId( "work-all" ), byId( "board-create" ), byId( "task-origin" ) ] ) { button.disabled = blocked; }
+		for( const button of [ daily, work, related, jump, update, byId( "work-all" ), byId( "board-create" ), byId( "task-origin" ) ] ) { button.disabled = blocked; }
 		inspector.refresh();
 		if( working() ) { elements.newButton.disabled = blocked; }
 		if( board.hidden && tasks.has( state.selected ) ) {
@@ -112,7 +112,6 @@ function createTaskPanels() {
 		byId( "new-label" ).textContent = mode ? "新任务" : "新会话";
 		byId( "nav-label" ).textContent = mode ? "任务" : "会话";
 		elements.search.placeholder = mode ? "搜索工作区或任务" : "搜索会话    Ctrl + K";
-		publish.hidden = mode;
 		const links = mode ? [] : linked();
 		related.hidden = byId( "task-links" ).hidden = !links.length;
 		jump.dataset.task = links[0]?.id || "";
@@ -139,13 +138,25 @@ function createTaskPanels() {
 		if( !enabled ) {
 			enabled = true;
 			nav.hidden = false;
-			nav.append( byId( "personal-settings" ) );
 			document.addEventListener( "visibilitychange", schedule );
 			schedule();
 		}
 		signature = JSON.stringify( [ items, workspaces ] );
 		folders.set( workspaces );
 		tasks = new Map( items.map( item => [ item.id, item ] ) );
+	}
+
+	function startOnBoard( previous ) {
+		if( !enabled ) { return false; }
+		if( previous && state.sessions.some( row => row.id === previous ) && !state.archived.has( previous ) ) {
+			const task = tasks.get( previous );
+			if( task && !task.archived && !folders.get( task )?.archived ) { return false; }
+			if( !task ) { lastChat = previous; }
+		}
+		// 不先加载上次的对话或调用 /select，用户切回时再恢复。
+		board.hidden = false;
+		renderSessions();
+		return true;
 	}
 
 	function selected( id ) {
@@ -164,7 +175,7 @@ function createTaskPanels() {
 		try {
 			if( id === state.selected ) {
 				const stale = changedSessions.has( id ) || seenMessage !== ( tasks.get( id )?.message_seq ?? 0 );
-				selected( id ); renderSessions();
+				selected( id ); renderSessions(); controls();
 				if( stale ) { changed( id ); }
 				return;
 			}
@@ -214,7 +225,7 @@ function createTaskPanels() {
 		dialog.showModal();
 		text.focus();
 	}
-	publish.onclick = byId( "board-create" ).onclick = create;
+	byId( "board-create" ).onclick = create;
 	byId( "publish-close" ).onclick = () => { if( !posting ) { dialog.close(); } };
 	dialog.oncancel = event => { if( posting ) { event.preventDefault(); } };
 	folders.target.onchange = title.oninput = text.oninput = () => { request = null; };
@@ -305,7 +316,7 @@ function createTaskPanels() {
 		finally { clearTimeout( deadline ); pollBusy = false; schedule(); }
 	}
 	return {
-		setItems, paint, selected, working, create, controlsChanged, schedule, failed, changed, refreshCurrent,
+		setItems, paint, startOnBoard, selected, working, create, controlsChanged, schedule, failed, changed, refreshCurrent,
 		lastError: id => failures.get( id ), clearError: id => failures.delete( id ),
 		projectPath: id => {
 			const row = folders.get( tasks.get( id ) );
