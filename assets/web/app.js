@@ -171,7 +171,7 @@ async function api( path, options = {} ) {
 
 function scrollToEnd() { elements.scroll.scrollTop = elements.scroll.scrollHeight; }
 
-function message( role, text, attachments = [], index = null ) {
+function message( role, text, attachments = [], index = null, incoming = false ) {
 	elements.welcome.hidden = true;
 	const article = document.createElement( "article" );
 	article.className = "message " + role;
@@ -183,6 +183,7 @@ function message( role, text, attachments = [], index = null ) {
 	const label = document.createElement( "span" );
 	label.textContent = role === "user" ? "你" : role === "system" ? "会话提示" : assistantName;
 	heading.append( avatar, label );
+	if( incoming ) { heading.dataset.sender = panels?.sender( state.selected ) || "渠道来信"; }
 	if( personal ) { personalUI.heading( heading, role ); }
 	const body = document.createElement( "div" );
 	body.className = "message-body";
@@ -342,7 +343,7 @@ function renderMessages( messages ) {
 	elements.welcome.hidden = messages.length > 0;
 	for( const [index,item] of messages.entries() ) {
 		if( item.role === "user" || item.role === "user_rich" || item.role === "system" ) {
-			message( item.role === "user_rich" ? "user" : item.role, item.content, item.attachments || [], index );
+			message( item.role === "user_rich" ? "user" : item.role, item.content, item.attachments || [], index, item.incoming );
 			if( personal && item.role !== "system" && index > 0 ) { personalUI.branch( elements.messages.lastElementChild, index ); }
 		} else if( item.role === "assistant" || item.role === "assistant_rich" ) {
 			if( item.content ) { message( "assistant", item.content ); }
@@ -424,12 +425,12 @@ async function refreshSessions( options ) {
 	state.sessions = body.sessions.slice().sort( ( left, right ) => right.updated_at - left.updated_at );
 	state.archived = new Set( body.archived || [] );
 	state.links = body.links || [];
-	panels?.setItems( body.tasks, body.workspaces );
+	panels?.setItems( body.tasks, body.workspaces, body.social );
 	drafts?.list( body.drafts );
 	renderSessions();
 }
 
-async function selectSession( id, fromManagement = false ) {
+async function selectSession( id, fromManagement = false, pane ) {
 	if( ( busy() && ( !panels?.available() || submitting || queuePosting || ( state.controller && id === state.selected ) ) ) || state.loading || state.attachmentLoading || ( state.managing && !fromManagement ) ) { return; }
 	state.loading = true;
 	controls();
@@ -442,7 +443,7 @@ async function selectSession( id, fromManagement = false ) {
 		if( personal ) { switchDraft( id, record ); }
 		// 旧连接继续消费事件，只有当前窗口仍在看的那一轮可以改动消息和输入框。
 		state.controller = null;
-		panels?.selected( id );
+		panels?.selected( id, pane );
 		state.selected = id;
 		if( personal ) { setSelection( body.selection ); management.toolsLabel( body.tool_count ); }
 		state.remoteRunning = body.running;

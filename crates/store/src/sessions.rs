@@ -47,11 +47,18 @@ impl SqliteStore {
 
 	// 此视图只用于界面。列表不读附件文件，个别图片不可用也能继续浏览文字。
 	pub async fn message_previews( &self, session: SessionId ) -> Result< Vec< Message >, AgentError > {
+		match self.conversation_preview( session ).await {
+			Ok( ( messages, _ ) ) => Ok( messages ), Err( error ) => Err( error ),
+		}
+	}
+
+	// 来信标记和消息在同一次读取中取得，避免另一窗口撤销消息后下标错位。
+	pub async fn conversation_preview( &self, session: SessionId ) -> Result< ( Vec< Message >, Vec< usize > ), AgentError > {
 		self.run( move |connection| {
 			if let Err( error ) = require_session( connection, session ) { return Err( error ); }
-			let rows = match read_rows( connection, session, None, true ) { Ok( rows ) => rows, Err( error ) => return Err( error ) };
+			let ( rows, incoming ) = match read_rows( connection, session, None, true ) { Ok( data ) => data, Err( error ) => return Err( error ) };
 			if let Err( error ) = pending_calls( &rows ) { return Err( error ); }
-			Ok( rows )
+			Ok( ( rows, incoming ) )
 		} ).await
 	}
 
@@ -75,15 +82,22 @@ impl SqliteStore {
 }
 
 pub(crate) fn read_messages( connection: &Connection, session: SessionId, turn: Option< TurnId > ) -> Result< Vec< Message >, AgentError > {
-	read_rows( connection, session, turn, false )
+	read_rows( connection, session, turn, false ).map( |( rows, _ )| rows )
 }
 
-fn read_rows( connection: &Connection, session: SessionId, turn: Option< TurnId >, preview: bool ) -> Result< Vec< Message >, AgentError > {
+fn read_rows( connection: &Connection, session: SessionId, turn: Option< TurnId >, preview: bool ) -> Result< ( Vec< Message >, Vec< usize > ), AgentError > {
 	let turn = match turn {
 		Some( turn ) => Some( turn.to_string() ),
 		None => None,
 	};
-	let mut statement = match connection.prepare( "SELECT body FROM messages WHERE session_id = ?1 AND (?2 IS NULL OR turn_id = ?2) ORDER BY sequence" ) {
+	// 只给渠道实际投递的回合加来信标记。同一条查询按顺序读出，撤销后也不会把本机提问标成来信。
+	let track = preview && match crate::social::exists( connection ) { Ok( value ) => value, Err( error ) => return Err( error ) };
+	let sql = if track {
+		"SELECT m.body,e.turn_id IS NOT NULL FROM messages m
+		 LEFT JOIN social_events_v1 e ON m.turn_id=e.turn_id AND m.session_id=e.session_id
+		 WHERE m.session_id=?1 AND (?2 IS NULL OR m.turn_id=?2) ORDER BY m.sequence"
+	} else { "SELECT body FROM messages WHERE session_id = ?1 AND (?2 IS NULL OR turn_id = ?2) ORDER BY sequence" };
+	let mut statement = match connection.prepare( sql ) {
 		Ok( statement ) => statement,
 		Err( error ) => return Err( db::failure( error ) ),
 	};
@@ -92,6 +106,7 @@ fn read_rows( connection: &Connection, session: SessionId, turn: Option< TurnId 
 		Err( error ) => return Err( db::failure( error ) ),
 	};
 	let mut messages = Vec::new();
+	let mut incoming = Vec::new();
 	loop {
 		let row = match rows.next() {
 			Ok( Some( row ) ) => row,
@@ -103,6 +118,11 @@ fn read_rows( connection: &Connection, session: SessionId, turn: Option< TurnId 
 			Err( error ) => return Err( db::failure( error ) ),
 		};
 		if preview {
+			if track {
+				match row.get::< _, bool >( 1 ) {
+					Ok( true ) => incoming.push( messages.len() ), Ok( false ) => {}, Err( error ) => return Err( db::failure( error ) ),
+				}
+			}
 			match serde_json::from_str( &body ) {
 				Ok( message ) => messages.push( message ),
 				Err( error ) => return Err( AgentError::Storage( format!( "无法显示消息：{error}" ) ) ),
@@ -115,7 +135,7 @@ fn read_rows( connection: &Connection, session: SessionId, turn: Option< TurnId 
 		};
 		messages.push( message );
 	}
-	Ok( messages )
+	Ok( ( messages, incoming ) )
 }
 
 pub(crate) fn insert_message( connection: &Connection, session: SessionId, turn: TurnId, message: &Message ) -> Result< (), AgentError > {

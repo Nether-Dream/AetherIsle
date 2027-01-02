@@ -70,6 +70,11 @@ html[data-panel="task"] .chat-stage .conversation-scroll { scrollbar-gutter:stab
 [data-panel] #new-label { font-weight:inherit; }
 
 /* 任务进度与模型回合分开。正文只在用户主动查看时读取。 */
+#social-strip { display:flex; align-items:center; gap:10px; padding:6px 14px; background:#10192ac7; border-bottom:1px solid var(--border); color:var(--secondary); font-size:13px; }
+#social-strip span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+#social-strip button { flex:none; margin-left:auto; color:var(--accent); padding:6px 8px; border:0; border-radius:7px; background:transparent; }
+#social-strip button:hover { background:var(--hover); }
+#social-strip[hidden], #social-strip button[hidden] { display:none; }
 #task-links {
 	display:flex; align-items:center; gap:12px; margin:14px auto 0; width:min(860px,100% - 32px);
 	container-type:inline-size;

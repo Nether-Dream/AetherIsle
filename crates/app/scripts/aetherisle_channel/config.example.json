@@ -6,12 +6,16 @@
       "channel": "qq",
       "instance": "your-qq-bot-id",
       "owner": "your-user-openid",
+      "social": false,
+      "tasks": true,
       "hermes_profile": ""
     },
     {
       "channel": "telegram",
       "instance": "your-telegram-bot-id",
       "owner": "your-private-user-id",
+      "social": false,
+      "tasks": true,
       "hermes_profile": ""
     }
   ]

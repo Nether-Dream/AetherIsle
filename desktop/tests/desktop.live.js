@@ -37,7 +37,7 @@ window.addEventListener( "load", async () => {
 			check( !el( "work-overview" ).hidden, "首次进入工作台" );
 			check( el( "personal-nav" ).contains( el( "personal-settings" ) ), "设置应位于左栏底部" );
 			el( "open-daily" ).click();
-			await until( () => el( "work-overview" ).hidden && !input.disabled, "切换到日常" );
+			await until( () => el( "work-overview" ).hidden && !input.disabled, "切换到社交" );
 		}
 		if( window.checkReopen ) {
 			await until( () => Math.abs( width() - 247 ) < 1, "跨端口恢复侧栏宽度" );
@@ -54,7 +54,7 @@ window.addEventListener( "load", async () => {
 			const job = "整理观测记录", draft = "分开记录拍摄时间、曝光与天空状况。";
 			el( "attach-files" ).click();
 			el( "composer-command-task" ).click();
-			check( el( "publish-dialog" ).open, "从日常发布任务" );
+			check( el( "publish-dialog" ).open, "从社交发布任务" );
 			type( "task-title", job );
 			type( "task-body", draft );
 			el( "publish-open" ).click();
@@ -66,7 +66,7 @@ window.addEventListener( "load", async () => {
 			if( details.hidden ) { el( "inspect-toggle" ).click(); }
 			check( el( "inspect-rows" ).textContent.includes( job ), "任务详情未显示当前任务" );
 			details.querySelector( '[aria-controls="inspect-context"]' ).click();
-			check( el( "inspect-fields" ).textContent.includes( "日常对话" ), "任务缺少来源" );
+			check( el( "inspect-fields" ).textContent.includes( "社交对话" ), "任务缺少来源" );
 			await preview( "workbench" );
 			if( details.hasAttribute( "aria-modal" ) ) { el( "files-close" ).click(); }
 			el( "task-origin" ).click();

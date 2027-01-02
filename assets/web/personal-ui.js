@@ -41,6 +41,11 @@ const personalUI = ( () => {
 		span.dataset.icon = role === "user" ? "user" : "star";
 	}
 	function heading( head, role ) {
+		if( head.dataset.sender ) {
+			head.firstElementChild.dataset.icon = "user";
+			head.children[1].textContent = head.dataset.sender;
+			return;
+		}
 		if( role !== "assistant" && role !== "user" ) { return; }
 		const key = role === "user" ? "user" : "agent";
 		avatar( head.firstElementChild, key, profile[key + "_avatar"] );
@@ -116,8 +121,9 @@ const personalUI = ( () => {
 		all.disabled = working || !checks.size;
 		all.checked = total > 0 && total === checks.size;
 		all.indeterminate = total > 0 && total < checks.size;
-		const summary = state.sessions.length + " 条会话 · " + state.archived.size + " 已归档";
-		el( "library-count" ).textContent = summary + ( checks.size === state.sessions.length ? "" : " · 当前 " + checks.size ) + " · 选中 " + total;
+		const visible = state.sessions.filter( row => !panels?.privateToSocial( row.id ) );
+		const summary = visible.length + " 条会话 · " + visible.filter( row => state.archived.has( row.id ) ).length + " 已归档";
+		el( "library-count" ).textContent = summary + ( checks.size === visible.length ? "" : " · 当前 " + checks.size ) + " · 选中 " + total;
 		for( const [ id, label, count ] of [ [ "batch-archive", "归档所选", archive.length ], [ "batch-restore", "恢复所选", restore.length ] ] ) {
 			el( id ).disabled = working || !count;
 			el( id ).textContent = count ? label + " (" + count + ")" : label;
@@ -139,6 +145,7 @@ const personalUI = ( () => {
 			if( version !== generation ) { return; }
 			const children = new Set( state.links.map( link => link.child ) );
 			for( const session of rows ) {
+				if( panels?.privateToSocial( session.id ) ) { continue; }
 				const archived = state.archived.has( session.id );
 				if( ( scope === "active" && archived ) || ( scope === "archive" && !archived ) || ( scope === "branch" && !children.has( session.id ) ) ) { continue; }
 				const line = node( "div", null, "library-line" ), check = node( "input" );

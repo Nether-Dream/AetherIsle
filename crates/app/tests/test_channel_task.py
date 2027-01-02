@@ -1,5 +1,6 @@
 # AetherIsle · ND-Astralan · 2027-01-01
 """不用网关账号、端口或模型即可验证的私聊契约。"""
+import asyncio
 import json
 import sys
 import unittest
@@ -35,6 +36,41 @@ class ChannelTests(unittest.TestCase):
             self.event.text = "/status"
             self.assertIsNone(self.adapter.prepare(event=self.event))
             post.assert_not_called()
+
+    def test_social_needs_explicit_binding_and_matching_admission(self):
+        adapter = Channel(dict(profile=str(self.profile), port=8765,
+                               bindings=[dict(channel="qq", owner=s, instance="device1", social=True) for s in ("A", "B")]))
+        self.assertFalse(adapter.bindings)
+        source = dict(platform="qqbot", user_id="A", chat_id="A", chat_type="dm", user_name="同名")
+        self.event.text = self.raw["content"] = "提到默认工作区"
+        def admit(target, sender, text):
+            return asyncio.run(target.admitted(platform="qqbot", source=dict(source, user_id=sender, chat_id=sender),
+                                               message_id=11, text=text))
+        with patch.object(bridge, "_post", return_value={}) as post:
+            self.adapter.prepare(event=self.event)
+            admit(self.adapter, "A", self.event.text)
+            adapter.prepare(event=self.event)
+            admit(adapter, "A", "改写")
+            adapter.prepare(event=self.event)
+            admit(adapter, "B", self.event.text)
+            post.assert_not_called()
+            self.assertIsNone(admit(adapter, "A", self.event.text))
+            admit(adapter, "A", self.event.text)
+            post.assert_called_once()
+            self.assertTrue(post.call_args.kwargs["social"])
+            self.assertEqual(post.call_args.args[2], dict(channel="qq", instance="device1", sender="A",
+                             message_id="11", display_name="同名", text=self.event.text))
+
+    def test_social_transport_supports_new_channels_without_task_fields(self):
+        hello = dict(profile=str(self.profile), protocol="AetherIsle.tasks.v1")
+        with patch.object(bridge.http.client, "HTTPConnection") as factory:
+            conn = factory.return_value
+            conn.getresponse.side_effect = [Record(status=200, read=lambda n: json.dumps(hello).encode()),
+                                            Record(status=200, read=lambda n: json.dumps(dict(id=str(uuid.uuid4()))).encode())]
+            event = dict(self.packet, text="来信", workspace_id="ignored")
+            self.assertIn("received", bridge.receive(8765, self.profile, "example", "A", event, instance="bot"))
+            self.assertEqual(conn.request.call_args.args[:2], ("POST", "/api/personal/social/messages"))
+            self.assertNotIn("workspace_id", json.loads(conn.request.call_args.args[2]))
 
     def test_non_user_events_cannot_create_tasks(self):
         with patch.object(bridge, "_post") as post:

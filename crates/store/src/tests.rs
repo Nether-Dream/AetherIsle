@@ -44,6 +44,9 @@ mod session_ops;
 #[ path = "work_tests.rs" ]
 mod work;
 
+#[ path = "social_tests.rs" ]
+mod social;
+
 // ND-Astralan · 用户附件和工具图片共用对象，恢复不依赖原档案。
 #[ tokio::test ]
 async fn media_objects_deduplicate_and_snapshots_travel_without_original_directory() {

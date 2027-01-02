@@ -34,7 +34,7 @@ def _endpoint(endpoint):
     return data["port"], str(uuid.UUID(data["process"]))
 
 
-def _post(port, profile, data, receipt, process):
+def _post(port, profile, data, receipt, process, *, social=False):
     conn = http.client.HTTPConnection("127.0.0.1", port, timeout=6)
     try:
         # 先检查档案与进程标识，端口变更时不给其他服务发送正文。
@@ -50,18 +50,18 @@ def _post(port, profile, data, receipt, process):
         if (meta["protocol"] != "AetherIsle.tasks.v1" or meta["profile"] != str(profile)
                 or (process and (meta["process"] != process or meta["enabled"] is not True))):
             return {"error": "服务端口或档案已更换，请重新读取配置"}
-        path = "/api/personal/tasks" + ("/receipt" if receipt else "")
+        path = "/api/personal/social/messages" if social else "/api/personal/tasks" + ("/receipt" if receipt else "")
         conn.request("POST", path, _encode(data), headers)
         response = conn.getresponse()
         raw = response.read(16385)
         if response.status != 200:
             error = "本机服务拒绝请求"
             if response.status == 404:
-                error = "没有匹配本次私聊的任务，或服务版本不支持查询"
+                error = "服务版本不支持社交收件" if social else "没有匹配本次私聊的任务，或服务版本不支持查询"
             elif response.status == 409:
                 if "档案已切换".encode() in raw:
                     error = "当前启用的档案与渠道绑定不符"
-                elif "同一投递编号".encode() in raw:
+                elif "同一投递编号".encode() in raw or "同一消息编号".encode() in raw:
                     error = "同一消息编号已有不同内容，请检查原消息"
                 else:
                     error = "服务繁忙或档案状态已变更"
@@ -88,6 +88,27 @@ def _post(port, profile, data, receipt, process):
         return result
     finally:
         conn.close()
+
+
+def receive(port, profile, channel, owner, event, *, instance):
+    """通用私聊收件接口。渠道插件在鉴权后提供稳定的发送人、事件编号和原文。"""
+    if (not isinstance(profile, uuid.UUID) or not profile.int or not _valid_id(channel)
+            or not _valid_id(instance) or not _valid_id(owner) or not isinstance(event, dict)
+            or event.get("sender") != owner or event.get("private") is not True
+            or not _valid_id(event.get("id")) or not isinstance(event.get("text"), str)
+            or not event["text"].strip() or event["text"].lstrip().startswith("/")):
+        return {"error": "需要已授权的普通私聊原文和消息编号"}
+    data = dict(channel=channel, instance=instance, sender=owner, message_id=event["id"], text=event["text"])
+    label = event.get("display_name")
+    if _valid_id(label) and len(label) <= 60 and label.isprintable():
+        data["display_name"] = label
+    try:
+        port, process = _endpoint(port)
+        if type(port) is not int or not 0 < port < 65536:
+            return {"error": "请检查本机服务端口"}
+        return _post(port, profile, data, False, process, social=True)
+    except (KeyError, ValueError, TypeError, AttributeError, OSError, RecursionError, http.client.HTTPException) as exc:
+        return {"error": "社交收件结果未知，请核对连接并按原消息编号重试", "reason": type(exc).__name__}
 
 
 def forward(port, profile, channel, owner, event, *, instance):

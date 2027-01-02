@@ -6,11 +6,13 @@ function createTaskPanels() {
 	const dialog = byId( "publish-dialog" );
 	const title = byId( "task-title" ), text = byId( "task-body" ), error = byId( "publish-error" );
 	const board = byId( "work-overview" ), strip = byId( "work-strip" );
-	const channels = { chat: "日常对话", work: "工作台", qq: "QQ", telegram: "Telegram", local: "本机" };
+	const channels = { chat: "社交对话", work: "工作台", qq: "QQ", telegram: "Telegram", local: "本机" };
 	const statuses = { pending: "待开始", running: "运行中", completed: "本轮已回复", cancelled: "已停止", failed: "本轮失败", interrupted: "已中断" };
 	let tasks = new Map(), enabled = false, posting = false, request, scope, timer, pollBusy = false;
 	let lastChat = null, lastWork = null, signature = "", active = new Set(), view = 0;
-	const working = () => !board.hidden || tasks.has( state.selected );
+	let social = new Map(), linkedView = false;
+	const record = id => tasks.get( id ) || social.get( id );
+	const working = () => !board.hidden || tasks.has( state.selected ) || linkedView;
 	const source = item => Object.hasOwn( channels, item.channel ) ? channels[item.channel] : item.channel;
 	const turn = item => active.has( item.id ) ? "运行中" : statuses[item.status] || "待查看";
 	const status = item => item.archived ? "已归档" : active.has( item.id ) ? "运行中" : taskPhases[item.phase] || turn( item );
@@ -34,8 +36,24 @@ function createTaskPanels() {
 		return node;
 	};
 
-	const folders = createWorkspaces( { label, task: id => tasks.get( id ), create, locked } );
+	const folders = createWorkspaces( { label, task: record, create, locked } );
 	bindTaskLink();
+	const contact = byId( "social-strip" ), unlink = byId( "unlink-conversation" ), link = byId( "link-conversation" );
+	const sender = id => {
+		const peer = social.get( id );
+		return peer && peer.channel !== "local" ? peer.label + " · " + source( peer ) : "";
+	};
+	unlink.onclick = async () => {
+		const session = state.selected, link_id = social.get( session )?.link_id;
+		if( locked() || !link_id ) { return; }
+		posting = true;
+		controls();
+		try {
+			await api( "/api/personal/workspaces", { method: "POST", body: JSON.stringify( { action: "unlink", session, link_id } ) } );
+			await refreshSessions();
+		} catch( failure ) { showError( failure ); }
+		finally { posting = false; controls(); }
+	};
 	const progress = createTaskProgress( open, source, label );
 	const related = byId( "related-work" ), update = byId( "task-update" );
 	function linked() {
@@ -64,7 +82,7 @@ function createTaskPanels() {
 	function controlsChanged() {
 		if( !enabled ) { return; }
 		const blocked = Boolean( locked() );
-		for( const button of [ daily, work, related, jump, update, byId( "work-all" ), byId( "board-create" ), byId( "task-origin" ) ] ) { button.disabled = blocked; }
+		for( const button of [ daily, work, link, unlink, related, jump, update, byId( "work-all" ), byId( "board-create" ), byId( "task-origin" ) ] ) { button.disabled = blocked; }
 		inspector.refresh();
 		if( working() ) { elements.newButton.disabled = blocked; }
 		if( board.hidden && tasks.has( state.selected ) ) {
@@ -79,6 +97,12 @@ function createTaskPanels() {
 		const rows = byId( "work-rows" ), filter = elements.search.value.trim().toLocaleLowerCase();
 		const list = [...tasks.values()].filter( row => ( elements.showArchived.checked || !row.archived ) && folders.visible( row, true ) );
 		const titles = new Map( state.sessions.map( item => [ item.id, item.title ] ) );
+		for( const row of state.sessions ) {
+			const peer = social.get( row.id );
+			if( !peer?.link_id || !folders.visible( peer, true ) ) { continue; }
+			const archived = state.archived.has( peer.id );
+			if( !archived || elements.showArchived.checked ) { list.push( { ...peer, archived, updated: row.updated_at } ); }
+		}
 		const count = key => list.filter( item => status( item ) === key ).length;
 		byId( "work-counts" ).textContent = [ "待开始", "运行中", "进行中", "待处理", "已完成" ]
 			.map( phase => [ phase, count( phase ) ] ).filter( ( [ , n ] ) => n ).map( ( [ phase, n ] ) => n + " " + phase ).join( " · " );
@@ -88,30 +112,41 @@ function createTaskPanels() {
 			const row = document.createElement( "button" );
 			row.type = "button";
 			const heading = label( "strong", titles.get( item.id ) || "任务" );
-			if( folders.get( item ) ) { heading.append( label( "small", folders.title( folders.get( item ) ) ) ); }
+			heading.append( label( "small", folders.title( folders.get( item ) ) ) );
+			const activity = item.link_id ? ( item.archived ? "已归档" : "已链接" ) : status( item );
 			row.append( heading, label( "small", source( item ) ),
-				label( "span", status( item ) ), label( "time", displayDate( item.updated ) ) );
-			row.dataset.progress = item.archived ? "archived" : active.has( item.id ) ? "running" : item.phase || item.status;
-			row.title = titles.get( item.id ) + " · " + turn( item );
+				label( "span", activity ), label( "time", displayDate( item.updated ) ) );
+			row.dataset.progress = item.link_id ? "linked" : item.archived ? "archived" : active.has( item.id ) ? "running" : item.phase || item.status;
+			row.title = titles.get( item.id ) + " · " + activity;
 			row.onclick = () => open( item.id );
 			rows.append( row );
 		}
-		if( !rows.childElementCount ) { rows.append( label( "p", filter ? "没有匹配的任务" : "还没有待处理的任务" ) ); }
+		if( !rows.childElementCount ) { rows.append( label( "p", filter ? "没有匹配的任务或会话" : "还没有待处理的任务" ) ); }
 	}
 
 	function paint() {
 		if( !enabled ) { return; }
 		const mode = working(), item = tasks.get( state.selected );
 		folders.paint( mode, board.hidden ? item : null );
+		const peer = social.get( state.selected );
+		contact.hidden = !board.hidden || !state.selected || Boolean( item );
+		if( !contact.hidden ) {
+			byId( "social-source" ).textContent = sender( state.selected ) || "本机对话";
+			const location = byId( "social-location" );
+			location.textContent = peer?.link_id ? folders.title( folders.get( peer ) ) : "";
+			location.title = folders.get( peer ) ? folders.display( folders.get( peer ).path ) : "";
+			link.hidden = Boolean( peer?.link_id ) || state.archived.has( state.selected );
+			unlink.hidden = !peer?.link_id;
+		}
 		daily.setAttribute( "aria-pressed", String( !mode ) );
 		work.setAttribute( "aria-pressed", String( mode ) );
-		document.documentElement.dataset.panel = !mode ? "daily" : board.hidden ? "task" : "board";
+		document.documentElement.dataset.panel = !mode ? "daily" : !board.hidden ? "board" : item ? "task" : "linked";
 		const pending = all().filter( row => !folders.get( row )?.archived && status( row ) === "待开始" ).length;
 		byId( "work-pending" ).textContent = String( pending );
 		byId( "work-pending" ).hidden = !pending;
 		byId( "new-label" ).textContent = mode ? "新任务" : "新会话";
 		byId( "nav-label" ).textContent = mode ? "任务" : "会话";
-		elements.search.placeholder = mode ? "搜索工作区或任务" : "搜索会话    Ctrl + K";
+		elements.search.placeholder = mode ? "搜索工作区、任务或会话" : "搜索会话    Ctrl + K";
 		const links = mode ? [] : linked();
 		related.hidden = byId( "task-links" ).hidden = !links.length;
 		jump.dataset.task = links[0]?.id || "";
@@ -133,7 +168,7 @@ function createTaskPanels() {
 		if( !board.hidden ) { drawBoard(); }
 	}
 
-	function setItems( items, workspaces ) {
+	function setItems( items, workspaces, contacts ) {
 		if( !Array.isArray( items ) ) { return; }
 		if( !enabled ) {
 			enabled = true;
@@ -141,7 +176,9 @@ function createTaskPanels() {
 			document.addEventListener( "visibilitychange", schedule );
 			schedule();
 		}
-		signature = JSON.stringify( [ items, workspaces ] );
+		signature = JSON.stringify( [ items, workspaces, contacts ] );
+		social = new Map( ( contacts || [] ).map( item => [ item.id, item ] ) );
+		if( linkedView && !social.get( state.selected )?.link_id ) { linkedView = false; }
 		folders.set( workspaces );
 		tasks = new Map( items.map( item => [ item.id, item ] ) );
 	}
@@ -159,27 +196,29 @@ function createTaskPanels() {
 		return true;
 	}
 
-	function selected( id ) {
+	function selected( id, pane ) {
 		if( !enabled ) { return; }
 		view++;
+		// 同一个会话可以从两处进入，所属视图仅是当前窗口的阅读状态。
+		linkedView = Boolean( social.get( id )?.link_id && ( pane ? pane === "work" : working() ) );
 		board.hidden = true;
 		if( tasks.has( id ) ) { lastWork = id; } else { lastChat = id; }
-		seenMessage = tasks.get( id )?.message_seq ?? 0;
+		seenMessage = record( id )?.message_seq ?? 0;
 		changedSessions.delete( id );
 		// 在本窗口内切换时保留两个阅读位置，搜索词不应让另一个面板看起来为空。
 		elements.search.value = elements.mobileSearch.value = "";
 	}
 
-	async function open( id ) {
+	async function open( id, pane ) {
 		if( locked() ) { return; }
 		try {
 			if( id === state.selected ) {
-				const stale = changedSessions.has( id ) || seenMessage !== ( tasks.get( id )?.message_seq ?? 0 );
-				selected( id ); renderSessions(); controls();
+				const stale = changedSessions.has( id ) || seenMessage !== ( record( id )?.message_seq ?? 0 );
+				selected( id, pane ); renderSessions(); controls();
 				if( stale ) { changed( id ); }
 				return;
 			}
-			if( id ) { await selectSession( id ); }
+			if( id ) { await selectSession( id, false, pane ); }
 			else { await openBlankChat(); }
 		} catch( failure ) { showError( failure ); }
 	}
@@ -197,13 +236,14 @@ function createTaskPanels() {
 			await refreshSessions();
 		} catch( failure ) { showError( failure ); }
 	}
-	daily.onclick = () => { if( working() ) { open( lastChat ); } };
+	daily.onclick = () => { if( working() ) { open( lastChat, "social" ); } };
 	work.onclick = () => {
-		if( !working() && lastWork && tasks.has( lastWork ) && !folders.get( tasks.get( lastWork ) )?.archived && !state.archived.has( lastWork ) ) { open( lastWork ); }
+		if( !working() && social.get( state.selected )?.link_id && !folders.get( social.get( state.selected ) )?.archived ) { open( state.selected, "work" ); }
+		else if( !working() && lastWork && tasks.has( lastWork ) && !folders.get( tasks.get( lastWork ) )?.archived && !state.archived.has( lastWork ) ) { open( lastWork ); }
 		else { overview(); }
 	};
 	byId( "work-all" ).onclick = () => { folders.reset(); overview(); };
-	byId( "task-origin" ).onclick = () => open( tasks.get( state.selected )?.origin );
+	byId( "task-origin" ).onclick = () => open( tasks.get( state.selected )?.origin, "social" );
 
 	function create( explicit ) {
 		if( locked() ) { return; }
@@ -211,7 +251,7 @@ function createTaskPanels() {
 		const channel = working() ? "work" : "chat";
 		const key = channel + ":" + origin;
 		const preferred = typeof explicit === "string" ? explicit : scope === key ? folders.target.value :
-			!working() ? "" : !board.hidden ? folders.selected() : tasks.get( state.selected )?.workspace_id || "";
+			!working() ? "" : !board.hidden ? folders.selected() : record( state.selected )?.workspace_id || "";
 		if( scope !== key ) {
 			title.value = text.value = "";
 			request = null;
@@ -265,7 +305,7 @@ function createTaskPanels() {
 	// 后台读消息不用 /select，避免改写用户在其他窗口选中的续聊位置。
 	async function refreshCurrent( id, signal ) {
 		if( !id || state.selected !== id || state.controller || !board.hidden ) { return; }
-		const epoch = view, seq = tasks.get( id )?.message_seq ?? 0;
+		const epoch = view, seq = record( id )?.message_seq ?? 0;
 		const data = await ( await api( "/api/sessions/" + encodeURIComponent( id ) + "/messages", { signal } ) ).json();
 		if( !Array.isArray( data.messages ) || typeof data.running !== "boolean" ) { throw Error( "会话状态格式不正确" ); }
 		if( locked() || view !== epoch || state.selected !== id || state.controller || !board.hidden ) { return; }
@@ -302,12 +342,12 @@ function createTaskPanels() {
 			if( !Array.isArray( data.tasks ) || !Array.isArray( data.active ) ) { throw Error( "任务列表格式不正确" ); }
 			const activityChanged = data.active.length !== active.size || data.active.some( key => !active.has( key ) );
 			active = new Set( data.active );
-			if( signature !== JSON.stringify( [ data.tasks, data.workspaces ] ) ) { await refreshSessions( { signal: controller.signal } ); }
+			if( signature !== JSON.stringify( [ data.tasks, data.workspaces, data.social ] ) ) { await refreshSessions( { signal: controller.signal } ); }
 			else if( activityChanged ) { renderSessions(); }
 			if( !locked() && view === epoch && !state.controller && id && board.hidden ) {
 				if( active.has( id ) ) {
 					if( !state.remoteRunning ) { state.remoteRunning = true; controls(); }
-				} else if( state.remoteRunning || changedSessions.has( id ) || seenMessage !== ( tasks.get( id )?.message_seq ?? 0 ) ) {
+				} else if( state.remoteRunning || changedSessions.has( id ) || seenMessage !== ( record( id )?.message_seq ?? 0 ) ) {
 					await refreshCurrent( id, controller.signal );
 				}
 			}
@@ -316,20 +356,24 @@ function createTaskPanels() {
 		finally { clearTimeout( deadline ); pollBusy = false; schedule(); }
 	}
 	return {
-		setItems, paint, startOnBoard, selected, working, create, controlsChanged, schedule, failed, changed, refreshCurrent,
+		setItems, paint, startOnBoard, selected, working, create, controlsChanged, schedule, failed, changed, refreshCurrent, sender,
+		privateToSocial: id => working() && social.has( id ) && !social.get( id ).link_id,
 		lastError: id => failures.get( id ), clearError: id => failures.delete( id ),
 		projectPath: id => {
 			const row = folders.get( tasks.get( id ) );
 			return row && !row.archived ? folders.display( row.path ) : "";
 		},
 		onBoard: () => !board.hidden, available: () => enabled,
-		inPanel: id => !enabled || ( tasks.has( id ) === working() && ( !working() || folders.visible( tasks.get( id ), false ) ) ),
+		inPanel: id => !enabled || ( working() ? Boolean( ( tasks.has( id ) || social.get( id )?.link_id ) && folders.visible( record( id ), false ) ) : !tasks.has( id ) ),
 		groups: ( list, needle ) => working() ? folders.groups( list, needle ) : null,
-		matches: ( id, needle ) => working() && folders.matches( tasks.get( id ), needle ),
+		matches: ( id, needle ) => ( working() && folders.matches( record( id ), needle ) ) || sender( id ).toLocaleLowerCase().includes( needle ),
 		subtitle: id => {
 			const item = tasks.get( id );
-			if( !item ) { return ""; }
-			const via = item.origin ? "来自日常 · " : [ "qq", "telegram" ].includes( item.channel ) ? source( item ) + " · " : "";
+			if( !item ) {
+				const peer = social.get( id );
+				return peer ? ( peer.link_id ? "已链接 · " : "" ) + source( peer ) + " · " : "";
+			}
+			const via = item.origin ? "来自社交 · " : item.channel !== "work" && item.channel !== "chat" ? source( item ) + " · " : "";
 			return via + status( item ) + " · ";
 		},
 	};
@@ -481,7 +525,7 @@ function createTaskInspector( { folders, open, source, status, label, locked } )
 			tab = list.id;
 			drawer = false;
 			opener = null;
-			// 归档、返回日常或切换任务时，不保留上一条会话的明细。
+			// 归档、返回社交或切换任务时，不保留上一条会话的明细。
 			rows.replaceChildren();
 			fields.replaceChildren();
 			byId( "inspect-title" ).textContent = byId( "inspect-group" ).textContent = "";
@@ -623,7 +667,7 @@ function bindTaskLink() {
 		const channel = field.value || "qq";
 		const endpoint = details.enabled ? { port_file: details.file } : { port: Number( location.port ) };
 		config.value = JSON.stringify( { ...endpoint, profile: details.profile, bindings: [
-			{ channel, instance: "填写机器人编号", owner: channel === "qq" ? "填写用户 OpenID" : "填写私聊用户 ID", hermes_profile: "" }
+			{ channel, instance: "填写机器人编号", social: byId( "link-social" ).checked, tasks: true, owner: channel === "qq" ? "填写用户 OpenID" : "填写私聊用户 ID", hermes_profile: "" }
 		] }, null, 2 );
 		copy.textContent = "复制配置";
 	}
@@ -648,7 +692,7 @@ function bindTaskLink() {
 	byId( "link-open" ).onclick = () => { dialog.showModal(); sync( false ); };
 	byId( "link-close" ).onclick = () => dialog.close();
 	toggle.onchange = () => sync( true );
-	field.onchange = render;
+	field.onchange = byId( "link-social" ).onchange = render;
 	copy.onclick = async () => {
 		try { await navigator.clipboard.writeText( config.value ); copy.textContent = "已复制"; }
 		catch( failure ) { config.select(); error.hidden = false; error.textContent = "剪贴板不可用，请按 Ctrl + C 复制。"; }

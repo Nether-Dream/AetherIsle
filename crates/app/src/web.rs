@@ -294,6 +294,7 @@ fn chat_routes( state: Arc< ChatState > ) -> Router {
 			.route( "/api/sessions/{id}/model", post( session_models::change ) )
 			.route( "/api/sessions/{id}/revisions/{revision}/restore", post( restore_revision ) )
 			.route( "/api/personal/tasks", get( work_list ).post( publish_work ) )
+			.route( "/api/personal/social/messages", post( receive_social ) )
 			.route( "/api/personal/workspaces", post( workspaces::change ) )
 			.route( "/api/personal/tasks/{id}/files", post( workspaces::files ) )
 			.route( "/api/personal/tasks/receipt", post( work_receipt ) )
@@ -473,6 +474,16 @@ async fn background( State( state ): State< Arc< ChatState > > ) -> Response {
 	StatusCode::NOT_FOUND.into_response()
 }
 
+// 只接收插件已鉴权的私聊，当前档案由本机服务核对。来信不会创建任务或触发模型。
+async fn receive_social( State( state ): State< Arc< ChatState > >, Json( message ): Json< aetherisle_store::SocialMessage > ) -> Result< Json< serde_json::Value >, ApiError > {
+	if state.shutdown.is_cancelled() { return Err( ApiError( AgentError::Busy( "服务正在关闭".into() ) ) ); }
+	let Some( personal ) = &state.personal else { return Err( ApiError( AgentError::NotFound( "个人档案".into() ) ) ); };
+	let Some( profile ) = personal.lock().await.agent_id else { return Err( ApiError( AgentError::InvalidInput( "社交收件需要独立档案".into() ) ) ); };
+	match state.store.receive_social( profile, &state.workspace, message ).await {
+		Ok( id ) => Ok( Json( json!( { "id": id } ) ) ), Err( error ) => Err( ApiError( error ) ),
+	}
+}
+
 // 两个面板与本机渠道适配器通过同一档案投递。只创建任务，不切换用户当前会话。
 async fn publish_work( State( state ): State< Arc< ChatState > >, Json( request ): Json< aetherisle_store::WorkRequest > ) -> Result< Json< serde_json::Value >, ApiError > {
 	if state.shutdown.is_cancelled() { return Err( ApiError( AgentError::Busy( "服务正在关闭".into() ) ) ); }
@@ -506,7 +517,8 @@ async fn work_list( State( state ): State< Arc< ChatState > > ) -> Result< Json<
 	let tasks = match state.store.work_items().await { Ok( rows ) => rows, Err( error ) => return Err( ApiError( error ) ) };
 	let active: Vec< _ > = state.active.lock().await.keys().copied().collect();
 	let workspaces = match state.store.workspaces().await { Ok( rows ) => rows, Err( error ) => return Err( ApiError( error ) ) };
-	Ok( Json( json!( { "tasks": tasks, "active": active, "workspaces": workspaces } ) ) )
+	let social = match state.store.social_sessions().await { Ok( rows ) => rows, Err( error ) => return Err( ApiError( error ) ) };
+	Ok( Json( json!( { "tasks": tasks, "active": active, "workspaces": workspaces, "social": social } ) ) )
 }
 
 async fn list_sessions( State( state ): State< Arc< ChatState > > ) -> Result< Json< serde_json::Value >, ApiError > {
@@ -516,6 +528,10 @@ async fn list_sessions( State( state ): State< Arc< ChatState > > ) -> Result< J
 	let mut list = json!( { "sessions": sessions, "archived": archived, "links": links } );
 	// 列表只标记哪些输入框有草稿，正文和附件在选中后单独读取。
 	if state.personal.is_some() {
+		match state.store.social_sessions().await {
+			Ok( rows ) => list[ "social" ] = json!( rows ),
+			Err( error ) => return Err( ApiError( error ) ),
+		}
 		match state.store.work_items().await {
 			Ok( rows ) => list[ "tasks" ] = json!( rows ),
 			Err( error ) => return Err( ApiError( error ) ),
@@ -866,8 +882,14 @@ async fn select_session( State( state ): State< Arc< ChatState > >, Path( id ): 
 }
 
 async fn messages( State( state ): State< Arc< ChatState > >, Path( id ): Path< SessionId > ) -> Result< Json< serde_json::Value >, ApiError > {
-	match state.store.message_previews( id ).await {
-		Ok( messages ) => Ok( Json( json!( { "messages": display_messages( messages ), "running": state.active.lock().await.contains_key( &id ), "tool_count": state.engine.session_tools( id ).len() } ) ) ),
+	match state.store.conversation_preview( id ).await {
+		Ok( ( messages, incoming ) ) => {
+			let mut rows = display_messages( messages );
+			for index in incoming {
+				if let Some( row ) = rows.get_mut( index ) { row[ "incoming" ] = json!( true ); }
+			}
+			Ok( Json( json!( { "messages": rows, "running": state.active.lock().await.contains_key( &id ), "tool_count": state.engine.session_tools( id ).len() } ) ) )
+		},
 		Err( error ) => Err( ApiError( error ) ),
 	}
 }
@@ -1247,7 +1269,9 @@ mod tests {
 	async fn personal_web_resume_and_routes() {
 		let folder = std::env::temp_dir().join( format!( "aetherisle-web-{}", Uuid::new_v4() ) );
 		assert!( std::fs::create_dir( &folder ).is_ok() );
-		let layout = crate::personal::Layout::new( folder.clone(), None );
+		let layout = crate::personal::Layout {
+			identity: Some( ( Uuid::new_v4(), "星澜".into() ) ), ..crate::personal::Layout::new( folder.clone(), None )
+		};
 		let Ok( ( _, settings ) ) = crate::personal::Personal::open( &layout, true, None, true, false, Some( "http://127.0.0.1:8081/v1".into() ), Some( "fixture".into() ) ).await else { panic!( "配置" ) };
 		let Ok( store ) = SqliteStore::open( folder.join( "state.db" ) ) else { panic!( "数据库" ) };
 		let store = Arc::new( store );
@@ -1269,7 +1293,9 @@ mod tests {
 		assert!( matches!( page.text().await, Ok( html ) if html.contains( "data-mode=\"personal\"" ) ) );
 		let preferences = format!( "{base}/api/personal/preferences" );
 		assert!( matches!( client.post( &preferences ).json( &json!( { "plain": true, "ctrl_enter": true, "model": "other" } ) ).send().await, Ok( r ) if !r.status().is_success() ) );
-		assert!( matches!( client.post( &preferences ).json( &json!( { "plain": true, "ctrl_enter": true } ) ).send().await, Ok( r ) if r.status() == StatusCode::NO_CONTENT ) );
+		let Ok( response ) = client.post( &preferences ).json( &json!( { "plain": true, "ctrl_enter": true } ) ).send().await else { panic!( "保存偏好" ); };
+		assert_eq!( response.status(), StatusCode::NO_CONTENT );
+		let Some( revision ) = response.headers().get( "x-aetherisle-revision" ).cloned() else { panic!( "缺少新配置版本" ); };
 		for route in [ "accounts", "tools", "settings", "interactions" ] {
 			assert!( matches!( client.get( format!( "{base}/api/{route}" ) ).send().await, Ok( response ) if response.status() == StatusCode::NOT_FOUND ) );
 		}
@@ -1304,17 +1330,37 @@ mod tests {
 		let queue = format!( "{url}/{id}/queue" );
 		let rejected = client.post( &queue ).header( "x-aiws-revision", Uuid::new_v4().to_string() ).json( &json!( { "text": "旧页面", "mode": "steer" } ) ).send().await;
 		assert!( matches!( rejected, Ok( response ) if response.status() == StatusCode::CONFLICT ) );
-		read_json( client.post( &queue ).json( &json!( { "text": "先别发送", "mode": "queue" } ) ) ).await;
+		read_json( client.post( &queue ).header( "x-aetherisle-revision", revision.clone() ).json( &json!( { "text": "先别发送", "mode": "queue" } ) ) ).await;
 		let list = read_json( client.get( &queue ) ).await;
 		let Some( entry ) = list[ 0 ][ "id" ].as_str() else { panic!( "未加入队列" ) };
 		let stale = client.post( format!( "{queue}/{entry}/run" ) ).header( "x-aiws-revision", Uuid::new_v4().to_string() ).json( &json!( {} ) ).send().await;
 		assert!( matches!( stale, Ok( response ) if response.status() == StatusCode::CONFLICT ) );
 		assert_eq!( read_json( client.get( &queue ) ).await[ 0 ][ "text" ], "先别发送" );
-		let edit = client.post( format!( "{queue}/{entry}/edit" ) ).json( &json!( { "text": "校订后仍待发", "expected_text": "先别发送" } ) );
+		let edit = client.post( format!( "{queue}/{entry}/edit" ) ).header( "x-aetherisle-revision", revision ).json( &json!( { "text": "校订后仍待发", "expected_text": "先别发送" } ) );
 		assert_eq!( read_json( edit ).await[ "updated" ], true );
 		assert_eq!( read_json( client.get( &queue ) ).await[ 0 ][ "text" ], "校订后仍待发" );
 		assert!( matches!( client.post( &url ).json( &json!( { "title": "网页会话" } ) ).send().await, Ok( response ) if response.status() == StatusCode::CREATED ) );
 		let Ok( saved ) = std::fs::read( folder.join( "personal.json" ) ) else { panic!( "交互位置" ) };
+		// 来信与链接不会抢走本机正在看的会话，也不能由发件人直接指定某个工作区。
+		let mail = format!( "{base}/api/personal/social/messages" );
+		let rooms = format!( "{base}/api/personal/workspaces" );
+		let mut input = json!( { "channel": "example-chat", "instance": "bot", "sender": "visitor",
+			"message_id": "1", "text": "默认工作区", "display_name": "访客" } );
+		let session = read_json( client.post( &mail ).json( &input ) ).await;
+		let Some( peer ) = session[ "id" ].as_str() else { panic!( "社交会话" ); };
+		input[ "workspace_id" ] = json!( "default" );
+		assert!( matches!( client.post( &mail ).json( &input ).send().await, Ok( r ) if r.status().is_client_error() ) );
+		let inbox = read_json( client.get( &url ) ).await;
+		assert_eq!( inbox[ "social" ][ 0 ][ "id" ], peer );
+		assert!( inbox[ "social" ][ 0 ][ "link_id" ].is_null() && !inbox.to_string().contains( "visitor" ) );
+		let link = read_json( client.post( &rooms ).json( &json!( { "action": "link", "session": peer, "workspace_id": "default" } ) ) ).await;
+		let panel = read_json( client.get( format!( "{base}/api/personal/tasks" ) ) ).await;
+		assert_eq!( panel[ "social" ][ 0 ][ "link_id" ], link[ "id" ] );
+		assert_eq!( panel[ "tasks" ], json!( [] ) );
+		read_json( client.post( &rooms ).json( &json!( { "action": "unlink", "session": peer, "link_id": link[ "id" ] } ) ) ).await;
+		let history = read_json( client.get( format!( "{url}/{peer}/messages" ) ) ).await;
+		assert_eq!( history[ "messages" ][ 0 ][ "incoming" ], true );
+		assert_eq!( history[ "messages" ][ 0 ][ "content" ], "默认工作区" );
 		assert!( matches!( client.get( format!( "{url}/{}/messages", first.id ) ).send().await, Ok( response ) if response.status().is_success() ) );
 		assert!( matches!( client.post( format!( "{url}/{}/select", Uuid::new_v4() ) ).json( &json!( {} ) ).send().await, Ok( response ) if response.status() == StatusCode::NOT_FOUND ) );
 		assert!( matches!( std::fs::read( folder.join( "personal.json" ) ), Ok( bytes ) if bytes == saved ) );

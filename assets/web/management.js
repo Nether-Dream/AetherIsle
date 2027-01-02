@@ -131,7 +131,7 @@ const management = ( () => {
 		const first = !page;
 		if( first ) {
 			scroll = elements.scroll.scrollTop;
-			el( "return-chat" ).textContent = panels?.working() ? "返回工作台" : "返回日常";
+			el( "return-chat" ).textContent = panels?.working() ? "返回工作台" : "返回社交";
 		}
 		exitPage();
 		page = next;

@@ -1648,6 +1648,36 @@ const dualPage = {
 	tasks: [ { id: "work", channel: "chat", origin: "chat", status: "pending", message_seq: 0 } ]
 };
 
+test( "社交来信仅显式链接后进入工作区，共用会话且解除保留草稿", async () => {
+	const peer = { id: "chat", channel: "example", label: "访客", message_seq: 1 };
+	const page = await startPage( {}, ( path, data ) => {
+		if( path === "/api/sessions" ) { return json( { ...dualPage, tasks: [], social: [ peer ] } ); }
+		if( path === "/api/personal/workspaces" ) {
+			assert.equal( data.session, "chat" );
+			if( data.action === "link" ) { assert.equal( data.workspace_id, "default" ); peer.link_id = "v1"; }
+			else { assert.equal( data.link_id, "v1" ); peer.link_id = null; }
+			return json( {} );
+		}
+	} );
+	const { id, elements } = page;
+	assert.doesNotMatch( elements.list.textContent, /example/ );
+	await page.selectSession( "chat" );
+	typePrompt( page, "草稿" );
+	id( "link-conversation" ).click();
+	id( "assign-select" ).value = "default";
+	id( "assign-select" ).onchange();
+	await id( "assign-form" ).onsubmit( { preventDefault() {} } );
+	id( "open-work" ).click();
+	await tick();
+	assert.match( elements.list.textContent, /已链接 · example/ );
+	assert.equal( id( "work-strip" ).hidden, true );
+	await id( "unlink-conversation" ).onclick();
+	assert.equal( id( "open-daily" ).getAttribute( "aria-pressed" ), "true" );
+	assert.equal( page.state.selected, "chat" );
+	assert.equal( elements.prompt.value, "草稿" );
+	assert.equal( peer.link_id, null );
+} );
+
 test( "默认进工作台，切回上次会话才读取，设置返回、发布任务均保留草稿", async () => {
 	const page = await startPage( {}, path => {
 		if( path === "/api/status" ) { return json( { workspace: "D:/workspace", personal: info, selected: "chat" } ); }
@@ -1668,7 +1698,7 @@ test( "默认进工作台，切回上次会话才读取，设置返回、发布�
 	typePrompt( page, "草稿不作为任务正文" );
 	elements.scroll.scrollTop = 35;
 	id( "personal-settings" ).click();
-	assert.equal( id( "return-chat" ).textContent, "返回日常" );
+	assert.equal( id( "return-chat" ).textContent, "返回社交" );
 	id( "return-chat" ).click();
 	assert.equal( elements.scroll.scrollTop, 35 );
 	elements.attach.click();
@@ -1767,16 +1797,16 @@ const projectPage = {
 	tasks: [ { ...dualPage.tasks[0], workspace_id: projectA.id } ]
 };
 
-test( "工作区只给任务分组，可按目录搜索，归档后不泄漏上次选中的项目", async () => {
+test( "工作区给任务分组，可按目录搜索，归档后不泄漏上次选中的项目", async () => {
 	let body = projectPage;
 	const page = await startPage( {}, path => {
 		if( path === "/api/sessions" ) { return json( body ); }
 	} );
 	const list = page.elements.list;
 	page.id( "open-daily" ).click();
-	assert.equal( list.querySelector( ".project-group" ), null );
+	assert.equal( list.querySelector( '.project-group[data-workspace="' + projectA.id + '"]' ), null );
 	await page.selectSession( "work" );
-	assert.equal( list.querySelector( ".project-group strong" ).textContent, projectA.name );
+	assert.equal( list.querySelector( '.project-group[data-workspace="' + projectA.id + '"] strong' ).textContent, projectA.name );
 	assert.equal( page.id( "task-folder" ).hidden, false );
 	page.elements.search.value = "n90";
 	page.elements.search.dispatchEvent( new page.window.Event( "input" ) );
@@ -1787,7 +1817,7 @@ test( "工作区只给任务分组，可按目录搜索，归档后不泄漏上�
 	body = { ...projectPage, workspaces: [ { ...projectA, archived: true } ] };
 	page.id( "work-all" ).click();
 	await tick();
-	assert.equal( list.querySelector( ".project-group" ), null );
+	assert.equal( list.querySelector( '.project-group[data-workspace="' + projectA.id + '"]' ), null );
 	assert.equal( page.id( "work-pending" ).hidden, true );
 	assert.equal( page.id( "task-folder" ).hidden, true );
 	page.id( "workspace-filter" ).value = projectA.id;
@@ -1910,7 +1940,7 @@ test( "详情抽屉的标签互斥，离开文件页不接收迟到的原文，E
 	release( json( { text: "过时的文件内容" } ) );
 	await tick();
 	assert.equal( id( "file-text" ).textContent, "" );
-	assert.match( id( "inspect-fields" ).textContent, /观测记录.*日常对话.*模型未选择.*可用工具3.*已载入消息0/ );
+	assert.match( id( "inspect-fields" ).textContent, /观测记录.*社交对话.*模型未选择.*可用工具3.*已载入消息0/ );
 	assert.ok( press( page, "Escape", {}, tab( "inspect-context" ) ) );
 	assert.ok( drawer.hidden && id( "inspector-shade" ).hidden && !main.inert );
 	id( "inspect-toggle" ).click();

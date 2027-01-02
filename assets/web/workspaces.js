@@ -12,14 +12,15 @@ function createWorkspaces( { label, task, create, locked } ) {
 	let roots = new Map(), editing, choosing, saving = false;
 	const get = item => roots.get( item?.workspace_id );
 	const display = value => value.replace( /^\\\\\?\\UNC\\/i, "\\\\" ).replace( /^\\\\\?\\(?=[a-z]:\\)/i, "" );
-	const title = row => row ? row.name + ( row.archived ? " · 已归档" : "" ) : "未分配";
+	const title = row => row ? row.name + ( row.archived ? " · 已归档" : "" ) : "默认工作区";
 	const option = ( key, name ) => Object.assign( label( "option", name ), { value: key } );
 	function options( field, selected ) {
 		field.replaceChildren();
 		if( field === filter ) {
-			field.append( option( "", "全部工作区" ), option( "none", "未分配" ) );
-		} else { field.append( option( "", field === target ? "不关联目录" : "选择工作区" ) ); }
-		const names = new Set(), repeated = new Set();
+			field.append( option( "", "全部工作区" ), option( "none", "默认工作区" ) );
+		} else { field.append( option( "", field === target ? "默认工作区" : "选择工作区" ) ); }
+		if( field === choice && linking ) { field.append( option( "default", "默认工作区" ) ); }
+		const names = new Set( [ "默认工作区" ] ), repeated = new Set();
 		for( const row of roots.values() ) { if( names.has( row.name ) ) { repeated.add( row.name ); } names.add( row.name ); }
 		for( const row of roots.values() ) {
 			if( row.archived && field !== filter ) { continue; }
@@ -116,10 +117,17 @@ function createWorkspaces( { label, task, create, locked } ) {
 		} finally { saving = save.disabled = false; }
 	};
 	const assignSave = byId( "assign-save" ), assignError = byId( "assign-error" );
-	let assigning, assigningBusy = false;
-	attach.onclick = () => {
+	let assigning, assigningBusy = false, linking = false;
+	const note = byId( "assign-note" ), taskNote = note.textContent;
+	attach.onclick = () => choose( false );
+	byId( "link-conversation" ).onclick = () => choose( true );
+	function choose( social ) {
 		if( locked() || assigningBusy ) { return; }
 		assigning = state.selected;
+		linking = social;
+		byId( "assign-heading" ).textContent = social ? "链接到工作区" : "关联工作区";
+		assignSave.textContent = social ? "链接" : "关联";
+		note.textContent = social ? "两处显示同一段对话。对方不会获得工作区文件或工具权限。" : taskNote;
 		assignError.hidden = true;
 		options( choice, "" ); choice.onchange();
 		assign.showModal();
@@ -130,7 +138,7 @@ function createWorkspaces( { label, task, create, locked } ) {
 	choice.onchange = () => {
 		const row = roots.get( choice.value );
 		byId( "assign-path" ).textContent = row ? display( row.path ) : "";
-		assignSave.disabled = !row;
+		assignSave.disabled = !row && !( linking && choice.value === "default" );
 	};
 	byId( "assign-form" ).onsubmit = async event => {
 		event.preventDefault();
@@ -138,8 +146,9 @@ function createWorkspaces( { label, task, create, locked } ) {
 		const workspace_id = choice.value;
 		assigningBusy = assignSave.disabled = choice.disabled = byId( "assign-add" ).disabled = true;
 		try {
-			await api( "/api/personal/workspaces", { method: "POST", body: JSON.stringify( { action: "assign", task: assigning, workspace_id } ) } );
-			collapsed.delete( workspace_id );
+			const change = linking ? { action: "link", session: assigning, workspace_id } : { action: "assign", task: assigning, workspace_id };
+			await api( "/api/personal/workspaces", { method: "POST", body: JSON.stringify( change ) } );
+			collapsed.delete( workspace_id === "default" ? "none" : workspace_id );
 			assign.close();
 			await refreshSessions();
 		} catch( failure ) {
@@ -169,7 +178,7 @@ function createWorkspaces( { label, task, create, locked } ) {
 			const toggle = label( "button", "" );
 			toggle.type = "button";
 			toggle.dataset.icon = "folder";
-			toggle.title = row ? display( row.path ) : "未关联项目目录的任务";
+			toggle.title = row ? display( row.path ) : "默认工作区";
 			toggle.append( label( "strong", title( row ) ) );
 			function expand( yes ) { body.hidden = !yes; toggle.setAttribute( "aria-expanded", String( yes ) ); }
 			expand( Boolean( needle ) || !collapsed.has( id ) );
@@ -201,6 +210,7 @@ function createWorkspaces( { label, task, create, locked } ) {
 			return body;
 		}
 		if( !needle ) {
+			section( null );
 			for( const row of roots.values() ) {
 				if( !row.archived || elements.showArchived.checked ) { section( row ); }
 			}

@@ -11,6 +11,8 @@ use std::{ fs, io::Read, path::{ Component, Path as FsPath, PathBuf } };
 pub(super) enum Change {
 	Add { path: String, name: String },
 	Assign { task: SessionId, workspace_id: Uuid },
+	Link { session: SessionId, workspace_id: String },
+	Unlink { session: SessionId, link_id: Uuid },
 	Update { id: Uuid, revision: Uuid, name: String, archived: bool },
 }
 
@@ -69,6 +71,22 @@ pub(super) async fn change( State( state ): State< Arc< ChatState > >, Json( cha
 			match state.store.add_workspace( label, path.to_owned() ).await {
 				Ok( id ) => id, Err( error ) => return Err( ApiError( error ) ),
 			}
+		},
+		Change::Link { session, workspace_id } => {
+			// 默认工作区没有目录。请求必须明确选择它，不能把缺失或错误的编号当成默认值。
+			let destination = match workspace_id.as_str() {
+				"default" => None,
+				value => match Uuid::parse_str( value ) {
+					Ok( id ) => Some( id ), Err( _ ) => return Err( ApiError( invalid( "请选择工作区" ) ) ),
+				},
+			};
+			match state.store.link_social( session, destination ).await {
+				Ok( link ) => link, Err( error ) => return Err( ApiError( error ) ),
+			}
+		},
+		Change::Unlink { session, link_id } => {
+			if let Err( error ) = state.store.unlink_social( session, link_id ).await { return Err( ApiError( error ) ); }
+			link_id
 		},
 		Change::Assign { task, workspace_id } => {
 			let active = state.active.lock().await;

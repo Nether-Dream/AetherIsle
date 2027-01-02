@@ -59,7 +59,7 @@ Created Time  ->  2026-10-25 21:50:00 Sun
 			<header class="topbar">
 				<nav id="panel-switch" hidden aria-label="切换面板">
 					<button type="button" id="open-work" aria-pressed="true">工作台 <span id="work-pending" hidden></span></button>
-					<button type="button" id="open-daily" aria-pressed="false">日常</button>
+					<button type="button" id="open-daily" aria-pressed="false">社交</button>
 				</nav>
 				<div class="breadcrumb"><span class="workspace-label">工作空间</span><span class="separator">/</span><strong id="session-title">新会话</strong></div>
 				<div class="topbar-actions">
@@ -82,6 +82,11 @@ Created Time  ->  2026-10-25 21:50:00 Sun
 				<div class="work-summary"><span id="work-path"></span><span id="work-counts"></span></div>
 				<div id="work-rows"></div>
 			</section>
+			<div id="social-strip" hidden>
+				<span id="social-source"></span><span id="social-location"></span>
+				<button type="button" data-icon="folder" id="link-conversation" aria-haspopup="dialog">链接到工作区</button>
+				<button type="button" id="unlink-conversation" hidden>解除链接</button>
+			</div>
 			<div id="task-links" hidden>
 				<button id="related-work" type="button" aria-haspopup="dialog" hidden>
 					<span data-icon="history" id="linked-count"></span><strong id="linked-title"></strong><span id="linked-state"></span>
@@ -184,7 +189,7 @@ Created Time  ->  2026-10-25 21:50:00 Sun
 				<button type="button" id="assign-add" data-icon="plus">添加</button>
 			</div>
 			<p id="assign-path"></p>
-			<small>关联后，这项任务会固定使用所选目录。渠道只能查看任务回执。</small>
+			<small id="assign-note">关联后，这项任务会固定使用所选目录。渠道只能查看任务回执。</small>
 			<p id="assign-error" role="alert" hidden></p>
 			<div class="dialog-actions"><button class="primary-button" type="submit" id="assign-save">关联</button></div>
 		</form>
@@ -206,6 +211,7 @@ Created Time  ->  2026-10-25 21:50:00 Sun
 		<div class="link-settings"><select id="link-platform" aria-label="选择渠道"><option value="qq">QQ</option><option value="telegram">Telegram</option></select>
 			<label><input type="checkbox" id="link-auto">自动同步本机端口</label></div>
 		<small>桌面版每次启动会更换端口。开启后，本机各档案共用端口文件，投递仍校验所绑定的档案。</small>
+		<label><input type="checkbox" id="link-social">配置模板中启用社交收件（仅接收已授权私聊，不回发）</label>
 		<textarea readonly rows="12" spellcheck="false" aria-label="渠道插件配置" id="link-config"></textarea>
 		<p role="alert" id="link-error" hidden></p>
 		<div class="dialog-actions"><button class="primary-button" type="button" id="link-copy">复制配置</button></div>

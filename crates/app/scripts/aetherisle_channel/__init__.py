@@ -1,13 +1,16 @@
 # AetherIsle · ND-Astralan · 2027-01-01
 """可选的 Hermes 网关插件，仅使用已有的私聊连接。"""
+import asyncio
+import hashlib
 import json
+import logging
 import secrets
 import threading
 import time
 import uuid
 from pathlib import Path
 
-from .bridge import PLATFORMS, PHASES, STATES, _valid_id, forward, hermes_event
+from .bridge import PLATFORMS, PHASES, STATES, _valid_id, forward, hermes_event, receive
 
 
 def _route(platform, user, chat, chat_type, thread, profile):
@@ -46,6 +49,8 @@ class Channel:
                 raise ValueError("请检查本机服务端口")
         self.profile = uuid.UUID(config["profile"])
         self.bindings = {}
+        self.social = {}
+        self.pending = {}
         self.tickets = {}
         self.lock = threading.Lock()
         if not self.profile.int:
@@ -57,16 +62,24 @@ class Channel:
                     or not isinstance(profile, str) or profile.strip() != profile):
                 raise ValueError("请检查渠道、机器人实例、私聊用户和 Hermes 档案")
             route = _route(PLATFORMS[channel], owner, owner, "dm", "", profile)
-            if route in self.bindings:
+            if route in self.bindings or route in self.social:
                 raise ValueError("同一来源私聊不能同时绑定多个机器人实例")
-            self.bindings[route] = (channel, owner, instance)
-        if not self.bindings:
+            # 旧绑定只接任务。新加的社交联系人默认没有投递任务的权限。
+            social = entry.get("social", False)
+            tasks = entry.get("tasks", not social)
+            if type(tasks) is not bool or type(social) is not bool or not (tasks or social):
+                raise ValueError("每条绑定至少启用社交收件或任务指令之一")
+            if social:
+                self.social[route] = (channel, owner, instance)
+            if tasks:
+                self.bindings[route] = (channel, owner, instance)
+        if not self.bindings and not self.social:
             raise ValueError("请至少配置一条私聊绑定")
 
     def prepare(self, *, event, **_):
         # 此时网关尚未鉴权。只暂存核对过的原件，绝不在这里请求本机服务或发送回复。
         text = getattr(event, "text", None)
-        if not isinstance(text, str) or text.strip().split(maxsplit=1)[:1] != ["/aetherisle"]:
+        if not isinstance(text, str) or not text.strip():
             return None
         if getattr(event, "internal", True) or not getattr(event, "allow_gateway_control", False):
             return None
@@ -75,6 +88,20 @@ class Channel:
         route = _route(platform, getattr(source, "user_id", ""), getattr(source, "chat_id", ""),
                        getattr(source, "chat_type", ""), getattr(source, "thread_id", ""),
                        getattr(source, "profile", ""))
+        if not text.lstrip().startswith("/"):
+            if route in self.social and len(text) <= 65536:
+                channel, owner, _instance = self.social[route]
+                raw = hermes_event(channel, owner, event)
+                if "error" not in raw:
+                    # 鉴权前只暂存摘要，避免把附件转写、拼接引用或其他插件的改写当成原文。
+                    now = time.monotonic()
+                    with self.lock:
+                        self.pending = {k: v for k, v in self.pending.items() if v[0] > now}
+                        if len(self.pending) < 256:
+                            self.pending[route, raw["id"]] = (now + 30, hashlib.sha256(text.encode()).digest())
+            return None
+        if text.strip().split(maxsplit=1)[:1] != ["/aetherisle"]:
+            return None
         reject = {"action": "rewrite", "text": "/aetherisle invalid"}
         if route not in self.bindings or len(text) > 66000:
             return reject
@@ -90,6 +117,22 @@ class Channel:
                 return {"action": "rewrite", "text": "/aetherisle busy"}
             self.tickets[ticket] = (now + 30, route, event_data)
         return {"action": "rewrite", "text": "/aetherisle " + ticket}
+
+    async def admitted(self, *, platform, source, message_id, text, **_):
+        # 此钩子只在 Hermes 通过鉴权之后触发。旁路收件，不接管原网关回复。
+        if not isinstance(source, dict) or platform != source.get("platform") or not isinstance(text, str):
+            return
+        route = _route(platform, source.get("user_id"), source.get("chat_id"), source.get("chat_type"),
+                       source.get("thread_id"), source.get("profile"))
+        with self.lock:
+            staged = self.pending.pop((route, str(message_id)), None)
+        if not staged or staged[0] <= time.monotonic() or staged[1] != hashlib.sha256(text.encode()).digest():
+            return
+        channel, owner, instance = self.social[route]
+        event = dict(id=str(message_id), private=True, sender=owner, text=text, display_name=source.get("user_name"))
+        result = await asyncio.to_thread(receive, self.port, self.profile, channel, owner, event, instance=instance)
+        if "error" in result:
+            logging.getLogger(__name__).warning("AetherIsle 社交收件失败：%s", result["error"])
 
     def handle(self, args):
         # 注册命令经 Hermes 的用户授权和命令权限检查后才执行，线程池会携带原会话的上下文。
@@ -114,3 +157,5 @@ def register(ctx):
     if entry is None:
         raise RuntimeError("无法注册 /aetherisle，请检查命令冲突")
     ctx.register_hook("pre_gateway_dispatch", channel.prepare)
+    if channel.social:
+        ctx.register_hook("post_gateway_admission", channel.admitted)
