@@ -77,8 +77,9 @@ window.addEventListener( "load", async () => {
 	}
 	async function preview( name ) {
 		await pause( 120 );
+		window.previewSaved = false;
 		post( "preview-" + name );
-		await pause( 450 );
+		await until( () => window.previewSaved, "截图未完成 " + name );
 	}
 	try {
 		const input = el( "prompt" );
@@ -118,7 +119,8 @@ window.addEventListener( "load", async () => {
 			await preview( "mapping" );
 			el( "use-model" ).click();
 			await until( () => !el( "quick-effort" ).hidden && !el( "quick-effort" ).disabled, "启用推理调节 " + el( "picker-status" ).textContent );
-			el( "personal-settings" ).click();
+			el( "nav-prompts" ).click();
+			check( !el( "preferences" ).hidden && el( "prompt-settings" ).open, "提示词快捷入口" );
 			const core = el( "core-prompt" );
 			check( core.value === status.personal.default_core_prompt && core.value.length > 0, "缺少默认核心提示" );
 			await preview( "settings" );
@@ -127,8 +129,9 @@ window.addEventListener( "load", async () => {
 			el( "reset-core-prompt" ).click();
 			check( core.value === status.personal.default_core_prompt, "恢复默认" );
 			core.value = "桌面验收的自定义提示";
+			core.dispatchEvent( new Event( "input" ) );
 			el( "save-preferences" ).click();
-			await until( () => el( "preferences-result" ).textContent === "已保存到当前档案", "保存核心提示" );
+			await until( () => !el( "save-preferences" ).disabled && el( "preferences-result" ).textContent === "已保存到当前档案", "保存核心提示" );
 			el( "return-chat" ).click();
 			const setEffort = async level => {
 				el( "quick-effort" ).click();

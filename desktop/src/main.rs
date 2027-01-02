@@ -33,6 +33,8 @@ enum UiEvent {
     BrowserExited,
     #[cfg(test)]
     GpuExited,
+		#[cfg( all( test, windows ) )]
+		PreviewFinished( Result< (), String > ),
 }
 
 // 只读同步管道返回的端口。启动失败时不尝试猜测端口，也不接管外部 Web 服务。
@@ -255,6 +257,22 @@ fn run(root: PathBuf) {
                 *flow = ControlFlow::Exit;
                 return;
             }
+						// 截图异步返回，测试页收到落盘回执后才能切换页面或退出。
+						if let Event::UserEvent( UiEvent::PreviewFinished( result ) ) = &event {
+							match result {
+								Ok( () ) => {
+									if let Err( error ) = view.evaluate_script( "window.previewSaved = true" ) {
+										eprintln!( "无法通知测试页截图已保存 {error}" );
+										*flow = ControlFlow::Exit;
+									}
+								}
+								Err( error ) => {
+									eprintln!( "桌面截图未保存 {error}" );
+									*flow = ControlFlow::Exit;
+								}
+							}
+							return;
+						}
             if let Event::UserEvent(UiEvent::Page(msg)) = &event {
                 if matches!(msg.as_str(), "dragEnter" | "dragOver" | "drop")
                     && std::env::var_os("AETHERISLE_ATTACHMENT_TEST_PORT").is_some()
@@ -274,8 +292,10 @@ fn run(root: PathBuf) {
                         | "preview-welcome"
                         | "preview-settings"
                         | "preview-chat"
+												| "preview-workbench"
+												| "preview-linked"
                 ) {
-                    tests::preview(&view, root.join(format!("{msg}.b64")));
+										tests::preview( &view, root.join( format!( "{msg}.b64" ) ), proxy.clone() );
                     return;
                 }
                 if msg == "check-render" {
@@ -490,20 +510,22 @@ mod tests {
 
     // 仅截取从空目录运行的测试页面，不截取桌面或其他应用。
     #[cfg(windows)]
-    pub(super) fn preview(view: &wry::WebView, path: PathBuf) {
+		pub(super) fn preview( view: &wry::WebView, path: PathBuf, proxy: EventLoopProxy< UiEvent > ) {
         use webview2_com::{CallDevToolsProtocolMethodCompletedHandler, CoTaskMemPWSTR};
         use wry::WebViewExtWindows;
         let name = CoTaskMemPWSTR::from("Page.captureScreenshot");
         let args = CoTaskMemPWSTR::from(r#"{"format":"png","captureBeyondViewport":false}"#);
-        let completed =
-            CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |_, raw| {
-                if let Ok(data) = serde_json::from_str::<serde_json::Value>(&raw) {
-                    if let Some(image) = data["data"].as_str() {
-                        let _saved = std::fs::write(path, image);
-                    }
-                }
-                Ok(())
-            }));
+				let events = proxy.clone();
+				let completed = CallDevToolsProtocolMethodCompletedHandler::create( Box::new( move |status, raw| {
+					let result = match status {
+						Err( error ) => Err( format!( "WebView2 返回错误 {error}" ) ),
+						Ok( () ) => save_preview( &path, &raw ),
+					};
+					if events.send_event( UiEvent::PreviewFinished( result ) ).is_err() {
+						eprintln!( "测试窗口已关闭，无法回传截图结果" );
+					}
+					Ok( () )
+				} ) );
         // SAFETY: 调用发生在控件所属线程，参数在调用期间保持有效。
         let _capture = unsafe {
             view.webview().CallDevToolsProtocolMethod(
@@ -512,7 +534,24 @@ mod tests {
                 &completed,
             )
         };
+				if let Err( error ) = _capture {
+					let result = Err( format!( "无法发起截图 {error}" ) );
+					if proxy.send_event( UiEvent::PreviewFinished( result ) ).is_err() {
+						eprintln!( "测试窗口已关闭，无法回传截图错误" );
+					}
+				}
     }
+		#[cfg( windows )]
+		fn save_preview( path: &Path, raw: &str ) -> Result< (), String > {
+			let data = match serde_json::from_str::< serde_json::Value >( raw ) {
+				Ok( data ) => data,
+				Err( error ) => return Err( format!( "截图响应格式错误 {error}" ) ),
+			};
+			let Some( image ) = data["data"].as_str() else {
+				return Err( String::from( "截图响应缺少图像" ) );
+			};
+			std::fs::write( path, image ).map_err( |error| format!( "{} 写入失败 {error}", path.display() ) )
+		}
     #[cfg(windows)]
     #[test]
     #[ignore = "由 check-portable.cjs 创建空目录及本机模拟模型后运行"]
@@ -553,14 +592,20 @@ mod tests {
         let saved = reading::Reading::load(&root.join("config/reading.json"));
         let position = serde_json::json!(saved.position);
         assert_eq!(position["y"], 320);
-        let Ok(bytes) = std::fs::read(root.join("config/personal.json")) else {
-            panic!("未创建个人设置")
-        };
-        let Ok(config) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
-            panic!("设置格式错误")
-        };
-        assert!(config["session"].is_string() && config["preferences"]["ctrl_enter"] == true);
-        assert_eq!(config["session"], position["id"]);
+				let read_settings = |file: &str| {
+					let Ok( bytes ) = std::fs::read( root.join( "config" ).join( file ) ) else {
+						panic!( "无法读取设置文件 {file}" )
+					};
+					let Ok( config ) = serde_json::from_slice::< serde_json::Value >( &bytes ) else {
+						panic!( "设置文件 {file} 格式错误" )
+					};
+					config
+				};
+				let config = read_settings( "personal.json" );
+				assert!( config["session"].is_string() );
+				assert_eq!( config["session"], position["id"] );
+				// 发送快捷键保存在全局设置里，档案中的旧字段只供兼容。
+				assert_eq!( read_settings( "interface.json" )["ctrl_enter"], true );
     }
     #[cfg(windows)]
     #[test]

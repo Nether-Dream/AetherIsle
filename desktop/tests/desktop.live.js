@@ -18,8 +18,9 @@ window.addEventListener( "load", async () => {
 	}
 	async function preview( name ) {
 		await pause( 450 );
+		window.previewSaved = false;
 		post( "preview-" + name );
-		await pause( 600 );
+		await until( () => window.previewSaved, "截图未完成 " + name );
 	}
 	const serverSaved = () => {
 		const list = el( "server-list" );
@@ -41,16 +42,46 @@ window.addEventListener( "load", async () => {
 			check( el( "ctrl-enter" ).checked, "偏好未恢复" );
 			el( "nav-mcp" ).click();
 			await until( serverSaved, "重开后 MCP 配置仍停用" );
+			el( "return-chat" ).click();
+			// 使用真实的本地任务和草稿接口。外层同时检查全程没有新增模型请求。
+			const original = location.hash;
+			const job = "整理观测记录", draft = "分开记录拍摄时间、曝光与天空状况。";
+			el( "publish-task" ).click();
+			check( el( "publish-dialog" ).open, "从日常发布任务" );
+			type( "task-title", job );
+			type( "task-body", draft );
+			el( "publish-open" ).click();
+			await until( () => location.hash !== original && !el( "work-strip" ).hidden && input.value === draft, "任务独立草稿" );
+			const task = location.hash;
+			const details = el( "task-inspector" );
+			const heading = el( "welcome" ).querySelector( "h1" );
+			check( heading.textContent === job && heading.getClientRects().length, "未发送时应显示工作任务名称" );
+			if( details.hidden ) { el( "inspect-toggle" ).click(); }
+			check( el( "inspect-rows" ).textContent.includes( job ), "任务详情未显示当前任务" );
+			details.querySelector( '[aria-controls="inspect-context"]' ).click();
+			check( el( "inspect-fields" ).textContent.includes( "日常对话" ), "任务缺少来源" );
+			await preview( "workbench" );
+			if( details.hasAttribute( "aria-modal" ) ) { el( "files-close" ).click(); }
+			el( "task-origin" ).click();
+			await until( () => location.hash === original && answered() && input.value === "恢复草稿", "返回来源会话和草稿" );
+			check( !el( "task-links" ).hidden && el( "linked-title" ).textContent === job, "缺少关联任务" );
+			await preview( "linked" );
+			el( "linked-open" ).click();
+			await until( () => location.hash === task && !input.disabled && input.value === draft, "关联卡片打开原任务" );
 			post( "check:ok" );
 			return;
 		}
 		if( location.hash ) {
 			await until( () => input.value === "恢复草稿" && !el( "manage-session" ).disabled && answered(), "渲染进程恢复草稿与历史" );
-			el( "manage-session" ).click();
-			el( "rename-title" ).value = "桌面验收";
-			el( "rename-form" ).requestSubmit();
+			el( "current-actions" ).click();
+			const rename = [...document.querySelectorAll( ".session-popup button" )].find( item => item.textContent === "重命名" );
+			check( rename, "当前会话菜单缺少重命名" );
+			rename.click();
+			await until( () => el( "session-action" ).open && el( "action-body" ).querySelector( "input" ), "重命名表单" );
+			el( "action-body" ).querySelector( "input" ).value = "桌面验收";
+			el( "action-body" ).querySelector( ".primary-button" ).click();
 			await until( () => el( "session-title" ).textContent === "桌面验收" && el( "session-list" ).textContent.includes( "桌面验收" ), "重命名" );
-			el( "close-manage" ).click();
+			check( !el( "session-action" ).open, "重命名后操作窗口未关闭" );
 			post( "check:ok" );
 			return;
 		}
@@ -84,7 +115,11 @@ window.addEventListener( "load", async () => {
 		el( "model-list" ).querySelector( "button" ).click();
 		await preview( "models" );
 		el( "use-model" ).click();
-		await until( () => el( "management" ).hidden && el( "model-name" ).textContent === "fixture", "保存模型" );
+		// 保存档案默认后留在模型页，用户可以继续管理服务商。
+		await until( () => !el( "picker-close" ).disabled && el( "model-name" ).textContent === "fixture", "保存模型" );
+		check( !el( "model-picker" ).hidden, "保存后意外离开模型页" );
+		el( "return-chat" ).click();
+		check( el( "management" ).hidden, "模型页返回" );
 		check( !el( "send" ).disabled && input.value === "先写草稿，不发送", "配置后草稿或发送不可用" );
 		type( "prompt", "" );
 		await preview( "welcome" );
@@ -95,8 +130,8 @@ window.addEventListener( "load", async () => {
 		el( "personal-settings" ).click();
 		await preview( "settings" );
 		el( "ctrl-enter" ).click();
-		el( "save-preferences" ).click();
-		await until( () => el( "preferences-result" ).textContent === "已保存到当前档案", "保存偏好" );
+		await until( () => !el( "general-fields" ).inert && el( "ctrl-enter" ).checked, "保存全局发送偏好" );
+		check( document.querySelector( ".keyboard-hint" ).textContent.includes( "Ctrl + Enter" ), "快捷键提示未同步" );
 		el( "nav-mcp" ).click();
 		await until( () => el( "new-server" ).getClientRects().length > 0, "显示 MCP 页" );
 		el( "new-server" ).click();

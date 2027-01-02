@@ -114,6 +114,16 @@ async function runDesktop( binary, folder, port, name ) {
 	console.log( "通过", name );
 }
 
+// 仅保存隔离窗口返回的测试图，便于核对桌面程序真正渲染的页面。
+function savePreviews( folder, names ) {
+	for( const name of names ) {
+		const file = path.join( folder, "preview-" + name );
+		const image = Buffer.from( fs.readFileSync( file + ".b64", "utf8" ), "base64" );
+		assert.ok( image.subarray( 0, 8 ).equals( Buffer.from( "89504e470d0a1a0a", "hex" ) ), name + " 预览缺少 PNG 文件头" );
+		fs.writeFileSync( file + ".png", image );
+	}
+}
+
 async function checkLive( binary, port ) {
 	const folder = fs.mkdtempSync( path.join( os.tmpdir(), "aetherisle-desktop-live-" ) );
 	console.log( "桌面恢复测试目录", folder );
@@ -125,7 +135,9 @@ async function checkLive( binary, port ) {
 	assert.equal( requests.at( -1 ).model, "fixture" );
 	assert.equal( requests.at( -1 ).messages.at( -1 ).content, "只回复这四个字：星图回声" );
 	await runDesktop( binary, folder, port, "desktop_reopen" );
-	assert.equal( requests.length, before + 1, "重开不得重发消息" );
+	assert.equal( requests.length, before + 1, "重开、发布任务和往返面板不得重发消息" );
+	savePreviews( folder, [ "setup", "models", "welcome", "settings", "chat", "workbench", "linked" ] );
+	console.log( "通过：重开恢复会话、日常发布任务、关联卡片往返和草稿隔离，未追加模型请求" );
 }
 
 async function checkDesktop( binary, port ) {
@@ -166,10 +178,7 @@ async function checkDesktop( binary, port ) {
 	assert.ok( !files[0].text.includes( docx.data ) );
 	assert.equal( files.length, 2 );
 	assert.equal( files[1].image_url.url, "data:image/jpeg;base64," + fs.readFileSync( path.join( folder, "config/N90-FHD.jpg" ), "base64" ) );
-	for( const name of [ "settings", "effort", "mapping", "drop", "draft", "chat", "profiles" ] ) {
-		const file = path.join( folder, "preview-" + name );
-		fs.writeFileSync( file + ".png", Buffer.from( fs.readFileSync( file + ".b64", "utf8" ), "base64" ) );
-	}
+	savePreviews( folder, [ "settings", "effort", "mapping", "drop", "draft", "chat", "profiles" ] );
 	console.log( "通过：隐藏 WebView2 启用推理、切换并重载强度、模拟拖放、DOCX 与图片混合、坏文档重试、等待提示、档案菜单和切换" );
 }
 async function check() {
