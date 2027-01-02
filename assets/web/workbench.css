@@ -5,17 +5,17 @@ Created Time  ->  2026-10-26 10:15:00 Mon
 */
 #workbench-dialog { width: min( 1060px, 94vw ); max-width: 94vw; }
 .workbench-layout { display: grid; grid-template-columns: 172px minmax( 0, 1fr ); gap: 24px; min-height: 430px; }
-.workbench-tabs { display: flex; flex-direction: column; gap: 8px; border-right: 1px solid #343b35; padding-right: 16px; }
+.workbench-tabs { display: flex; flex-direction: column; gap: 8px; border-right: 1px solid var(--border); padding-right: 16px; }
 .workbench-tabs button { text-align: left; }
-.workbench-tabs button[aria-selected="true"] { color: #d5e5ab; background: #303a2b; border-color: #78865f; }
+.workbench-tabs button[aria-selected="true"] { color: var(--accent); background: var(--accent-soft); border-color: var(--accent); }
 .workbench-body { min-width: 0; max-height: 66vh; overflow: auto; padding-right: 8px; }
 .workbench-body h3 { margin-top: 0; }
-.workbench-body pre { white-space: pre-wrap; overflow-wrap: anywhere; background: #141818; border: 1px solid #303735; border-radius: 9px; padding: 14px; max-height: 46vh; overflow: auto; font-size: 13px; line-height: 1.6; }
+.workbench-body pre { white-space: pre-wrap; overflow-wrap: anywhere; background: var(--bg); border: 1px solid var(--border); border-radius: 9px; padding: 14px; max-height: 46vh; overflow: auto; font-size: 13px; line-height: 1.6; }
 .workbench-body textarea { min-height: 96px; resize: vertical; }
 .workbench-body input, .workbench-body select, .workbench-body textarea { width: 100%; box-sizing: border-box; margin: 6px 0 14px; }
 .workbench-body label { display: block; }
-.workbench-note { font-size: 13px; line-height: 1.7; color: #a6afa8; }
-.workbench-status { min-height: 24px; overflow-wrap: anywhere; color: #d5e5ab; }
+.workbench-note { font-size: 13px; line-height: 1.7; color: var(--muted); }
+.workbench-status { min-height: 24px; overflow-wrap: anywhere; color: var(--accent); }
 #interaction-dialog { width: min( 630px, 92vw ); }
 #interaction-details { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 35vh; overflow: auto; }
 .interaction-options { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0; }

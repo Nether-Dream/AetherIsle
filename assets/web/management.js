@@ -9,6 +9,7 @@ Created Time  ->  2026-12-20
 const management = ( () => {
 	const el = id => document.getElementById( id );
 	let info, statusInfo, page = "", pending = false, generation = 0, scroll = 0, profileLoad = 0;
+	let promptAnchor = false;
 	const labels = new Map();
 	const text = ( tag, value ) => {
 		const node = document.createElement( tag );
@@ -32,6 +33,7 @@ const management = ( () => {
 			( page === "preferences" && el( "save-preferences" ).disabled );
 	}
 	function exitPage() {
+		promptAnchor = false;
 		if( page === "mcp" ) { closeServerForm(); }
 		if( page === "library" ) { profileUsage( false ); }
 		if( page === "model-picker" ) {
@@ -69,10 +71,62 @@ const management = ( () => {
 		document.querySelector( ".shell" ).hidden = false;
 		elements.scroll.scrollTop = scroll;
 		resizePrompt();
-		elements.prompt.focus( { preventScroll: true } );
+		// 工作台总览没有可见的输入框，返回时把焦点留在顶栏。
+		const target = panels?.onBoard() ? el( "personal-settings" ) : elements.prompt;
+		target.focus( { preventScroll: true } );
 	}
+	function focusLink( item ) {
+		item.focus( { preventScroll: true } );
+		item.scrollIntoView?.( { block: "nearest", inline: "nearest" } );
+	}
+	// 插件异步挂载会改变后续入口的位置。只跟随仍在导航上的焦点，不打断表单编辑。
+	function markPage( focus = false ) {
+		const links = Array.from( el( "management" ).querySelectorAll( ".settings-nav [data-page], #nav-prompts" ) );
+		const current = promptAnchor ? el( "nav-prompts" ) : links.find( item => item.dataset.page === page && ( item.dataset.plugin || "" ) === currentPlugin )
+			|| ( page === "extension" ? el( "nav-plugins" ) : null );
+		for( const item of links ) {
+			if( item === current ) { item.setAttribute( "aria-current", promptAnchor ? "location" : "page" ); }
+			else { item.removeAttribute( "aria-current" ); }
+		}
+		if( current && ( focus || current === document.activeElement ) ) { focusLink( current ); }
+	}
+	// 方向键只移动焦点。用原生按钮确认切页，经过模型或插件时不会触发请求。
+	function navigationKey( event ) {
+		if( event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey ) { return; }
+		const { key } = event;
+		if( ![ "ArrowLeft", "ArrowUp", "ArrowRight", "ArrowDown", "Home", "End" ].includes( key ) ) { return; }
+		const items = Array.from( event.currentTarget.querySelectorAll( "button" ) ).filter( item => !item.disabled && !item.closest( "[hidden]" ) );
+		const index = items.indexOf( event.target );
+		if( index < 0 ) { return; }
+		event.preventDefault();
+		const step = key === "ArrowLeft" || key === "ArrowUp" ? -1 : 1;
+		const next = key === "Home" ? 0 : key === "End" ? items.length - 1 : ( index + step + items.length ) % items.length;
+		focusLink( items[next] );
+	}
+	// 编排与称呼共用一份档案草稿。已在档案页时只定位，不重新读取表单。
+	function openPrompts() {
+		const link = el( "nav-preferences" ), section = el( "prompt-settings" );
+		if( locked() || link.hidden || link.disabled || section.hidden ) { return; }
+		if( page !== "preferences" ) { link.click(); }
+		if( page !== "preferences" ) { return; }
+		promptAnchor = true;
+		markPage( true );
+		section.open = true;
+		section.querySelector( "summary" ).focus( { preventScroll: true } );
+		section.scrollIntoView?.( { block: "start", inline: "nearest" } );
+	}
+	// 会话列表加载后才知道是否支持任务。渠道配置还需要可校验的档案编号。
+	const canLink = () => Boolean( currentProfileId && panels?.available() );
 	function show( next, plugin = "" ) {
-		if( locked() || ( next === page && !plugin ) ) { return false; }
+		if( locked() ) { return false; }
+		if( next === page && !plugin ) {
+			if( page === "preferences" ) {
+				promptAnchor = false;
+				el( page ).scrollTop = 0;
+				markPage( true );
+			}
+			return false;
+		}
 		const first = !page;
 		if( first ) { scroll = elements.scroll.scrollTop; }
 		exitPage();
@@ -80,14 +134,10 @@ const management = ( () => {
 		currentPlugin = plugin;
 		document.querySelector( ".shell" ).hidden = true;
 		el( "management" ).hidden = false;
+		el( "nav-channels" ).hidden = !canLink();
 		el( next ).hidden = false;
 		el( next ).scrollTop = 0;
-		for( const item of el( "management" ).querySelectorAll( "[data-page]" ) ) {
-			if( item.dataset.page === next && ( item.dataset.plugin || "" ) === plugin ) {
-				item.setAttribute( "aria-current", "page" );
-				item.scrollIntoView?.( { block: "nearest", inline: "nearest" } );
-			} else { item.removeAttribute( "aria-current" ); }
-		}
+		markPage( true );
 		remember();
 		if( next === "profiles" ) { loadProfiles(); }
 		if( first || next === "plugins" || next === "mcp" ) { loading = loadExtensions(); }
@@ -133,6 +183,13 @@ const management = ( () => {
 		finally { pending = false; }
 	}
 	function profileTitle( name ) { return name === "default" ? "默认档案" : name; }
+	function welcome() {
+		const name = statusInfo?.profile;
+		const title = state.selected ? el( "session-title" ).textContent : "";
+		const task = document.documentElement.dataset.panel === "task";
+		document.querySelector( ".welcome h1" ).textContent = task ? title || "新任务" :
+			assistantName || ( name === "default" ? "" : name ) || title || "新会话";
+	}
 	function updateName( status, name ) {
 		status.profile = name;
 		const display = profileTitle( name );
@@ -141,7 +198,7 @@ const management = ( () => {
 		el( "profile-switcher" ).title = "切换档案，当前为" + display;
 		el( "profile-switcher" ).setAttribute( "aria-label", el( "profile-switcher" ).title );
 		document.querySelector( ".workspace-label" ).textContent = display;
-		document.querySelector( ".welcome h1" ).textContent = assistantName || ( name === "default" ? "新会话" : name );
+		welcome();
 	}
 
 	// 先编辑，再核对原名和新名。只有最后一步发请求，不重启当前会话。
@@ -381,11 +438,7 @@ const management = ( () => {
 				label.append( toggle() );
 				view.replaceChildren( text( "h2", title || name ), text( "small", name + " · " + detail ), label,
 					text( "h3", "插件提示词" ), text( "p", hint ),
-					button( "调整当前档案的注入顺序", () => {
-						el( "nav-preferences" ).click();
-						el( "prompt-settings" ).open = true;
-						el( "prompt-settings" ).scrollIntoView?.( { block: "start" } );
-					} ),
+					button( "调整当前档案的注入顺序", openPrompts ),
 					button( "管理插件", () => show( "plugins" ) ) );
 			}
 			function configure() {
@@ -397,14 +450,15 @@ const management = ( () => {
 			line.append( settings, toggle() );
 			if( enabled && title ) {
 				const link = button( title, configure );
+				link.title = title;
 				link.dataset.page = "extension";
 				link.dataset.icon = "plugin";
 				link.dataset.plugin = name;
-				if( page === "extension" && currentPlugin === name ) { link.setAttribute( "aria-current", "page" ); }
 				links.append( link );
 			}
 			if( page === "extension" && currentPlugin === name ) { detailPage(); }
 		}
+		markPage();
 	}
 	let serverNames = new Set();
 	function serverType() {
@@ -562,6 +616,7 @@ const management = ( () => {
 		if( Number.isInteger( total ) ) { labels.set( state.selected, total ); }
 		const count = labels.get( state.selected );
 		const tools = el( "session-tools" );
+		tools.dataset.count = Number.isInteger( count ) ? String( count ) : "";
 		tools.textContent = count ? "工具 · " + count : "工具";
 		tools.setAttribute( "aria-label", tools.textContent );
 		tools.title = tools.textContent;
@@ -571,7 +626,13 @@ const management = ( () => {
 		statusInfo = status;
 		updateName( status, status.profile );
 		initServerForm();
+		el( "management" ).querySelector( ".settings-nav nav" ).addEventListener( "keydown", navigationKey );
 		el( "return-chat" ).onclick = leave;
+		el( "nav-prompts" ).onclick = openPrompts;
+		el( "nav-channels" ).onclick = () => {
+			if( !page || locked() || !canLink() || el( "task-link" ).open ) { return; }
+			el( "link-open" ).click();
+		};
 		el( "nav-library" ).onclick = personalUI.library;
 		el( "manage-profiles" ).onclick = () => show( "profiles" );
 		profileSwitcher();
@@ -610,5 +671,5 @@ const management = ( () => {
 			if( page && !event.isComposing && !event.defaultPrevented && event.key === "Escape" && !document.querySelector( "dialog[open]" ) ) { leave(); }
 		} );
 	}
-	return { init, show, restore, leave, toolsLabel, pluginSettings };
+	return { init, show, restore, leave, toolsLabel, pluginSettings, welcome };
 } )();

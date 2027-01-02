@@ -35,7 +35,9 @@ Created Time  ->  2026-10-25 21:50:00 Sun
 </head>
 <body>
 	<div class="shell">
+		<div id="sidebar-shade" aria-hidden="true" hidden></div>
 		<aside class="sidebar" aria-label="会话导航">
+			<button id="sidebar-close" type="button" data-icon="close" aria-label="关闭侧栏" hidden></button>
 			<a class="brand" href="/" aria-label="AetherIsle 首页"><span class="brand-mark" aria-hidden="true" data-icon="star"></span><span>AetherIsle</span></a>
 			<button data-icon="new" class="new-session" id="new-session" type="button"><b id="new-label">新会话</b> <small id="new-draft" hidden>草稿</small><kbd>N</kbd></button>
 			<button data-icon="tools" class="secondary-button" id="open-workbench" type="button" aria-haspopup="dialog">工作台</button>
@@ -53,10 +55,20 @@ Created Time  ->  2026-10-25 21:50:00 Sun
 			</div>
 		</aside>
 		<main class="main-panel">
-			<header class="topbar"><nav id="panel-switch" hidden aria-label="切换面板">
+			<header class="topbar">
+				<nav id="panel-switch" hidden aria-label="切换面板">
 					<button type="button" id="open-daily" aria-pressed="true">日常</button>
 					<button type="button" id="open-work" aria-pressed="false">工作台 <span id="work-pending" hidden></span></button>
-				</nav><div class="breadcrumb"><span class="workspace-label">工作空间</span><span class="separator">/</span><strong id="session-title">新会话</strong></div><button id="publish-task" data-icon="plus" type="button" hidden>发布任务</button><div class="topbar-actions"><button data-icon="history" id="manage-session" class="secondary-button" type="button" aria-haspopup="dialog" disabled>会话管理</button><div class="model-pill" data-icon="down"><span class="model-dot"></span><span id="model-name">连接中</span></div><button data-icon="settings" id="personal-settings" class="secondary-button" type="button" aria-haspopup="dialog" hidden>设置</button></div></header>
+				</nav>
+				<div class="breadcrumb"><span class="workspace-label">工作空间</span><span class="separator">/</span><strong id="session-title">新会话</strong></div>
+				<button id="publish-task" data-icon="plus" type="button" hidden>发布任务</button>
+				<div class="topbar-actions">
+					<button data-icon="history" id="manage-session" class="secondary-button" type="button" aria-haspopup="dialog" disabled>会话管理</button>
+					<div class="model-pill" data-icon="down"><span class="model-dot"></span><span id="model-name">连接中</span></div>
+					<button data-icon="settings" id="personal-settings" class="secondary-button" type="button" hidden>设置</button>
+				</div>
+				<button id="inspect-toggle" type="button" data-icon="sidebar" aria-label="任务详情" title="任务详情" aria-controls="task-inspector" aria-expanded="false" hidden></button>
+			</header>
 			<div class="notice" id="notice" role="status" hidden></div>
 			<div id="work-sync" role="alert" hidden><span id="work-sync-error"></span><button type="button" id="work-retry">重试</button></div>
 			<section id="work-overview" hidden aria-label="工作台">
@@ -72,16 +84,19 @@ Created Time  ->  2026-10-25 21:50:00 Sun
 				<div class="work-summary"><span id="work-path"></span><span id="work-counts"></span></div>
 				<div id="work-rows"></div>
 			</section>
-			<button id="related-work" type="button" aria-haspopup="dialog" hidden>
-				<span data-icon="history" id="linked-count"></span><strong id="linked-title"></strong><span id="linked-state"></span>
-			</button>
+			<div id="task-links" hidden>
+				<button id="related-work" type="button" aria-haspopup="dialog" hidden>
+					<span data-icon="history" id="linked-count"></span><strong id="linked-title"></strong><span id="linked-state"></span>
+				</button>
+				<button id="linked-open" type="button" aria-label="在工作台打开"><span>在工作台</span>打开</button>
+			</div>
 			<div id="work-strip" hidden>
-				<button type="button" data-icon="back" id="work-all">全部任务</button>
+				<button type="button" data-icon="back" id="work-all" aria-label="全部任务" title="全部任务"><span>全部任务</span></button>
 				<button type="button" id="assign-folder" data-icon="folder" aria-haspopup="dialog" hidden>关联工作区</button>
-				<button id="task-folder" type="button" data-icon="folder" aria-controls="project-files" aria-expanded="false" hidden></button>
+				<button id="task-folder" type="button" data-icon="folder" aria-controls="project-files" aria-expanded="false" hidden><span></span></button>
 				<span id="task-route"></span><span id="task-progress"></span><strong id="task-phase"></strong>
 				<button type="button" id="task-update" aria-haspopup="dialog">更新进度</button>
-				<button type="button" id="task-origin" hidden>回到来源会话</button>
+				<button type="button" id="task-origin" aria-label="回到来源会话" hidden><span>回到</span>来源会话</button>
 			</div>
 			<div class="conversation-scroll" id="conversation-scroll">
 				<section class="welcome" id="welcome">
@@ -128,19 +143,39 @@ Created Time  ->  2026-10-25 21:50:00 Sun
 				<button data-icon="up" id="session-usage" type="button" aria-expanded="false" aria-controls="usage-dialog" hidden>会话用量</button>
 			</footer>
 		</main>
-		<aside id="project-files" aria-labelledby="project-label" hidden>
-			<header><h2 data-icon="folder" id="project-label">工作区文件</h2><button id="files-close" type="button" aria-label="关闭文件栏" data-icon="close"></button></header>
-			<div class="file-navigation"><button type="button" data-icon="up" id="files-up" aria-label="上一级目录"></button>
-				<nav aria-label="当前位置" id="file-crumbs"></nav><button id="files-refresh" type="button" data-icon="refresh" aria-label="刷新文件列表"></button>
-			</div>
-			<input type="search" id="files-filter" placeholder="筛选当前目录" aria-label="筛选当前目录">
-			<div id="files-status" role="status" hidden></div>
-			<div id="file-list"></div>
-			<pre id="file-text" tabindex="0" hidden></pre>
-			<footer id="file-actions" hidden>
-				<button type="button" id="insert-path" data-icon="file">引用路径</button>
-				<button type="button" id="insert-text" data-icon="plus">加入草稿</button>
-			</footer>
+		<div id="inspector-shade" aria-hidden="true" hidden></div>
+		<aside id="task-inspector" aria-label="任务详情" hidden>
+			<header>
+				<nav aria-label="任务详情视图">
+					<button type="button" aria-controls="inspect-tasks" aria-pressed="true">任务</button>
+					<button type="button" aria-controls="project-files" aria-pressed="false">文件</button>
+					<button type="button" aria-controls="inspect-context" aria-pressed="false">上下文</button>
+				</nav>
+				<button id="files-close" type="button" aria-label="关闭任务详情" data-icon="close"></button>
+			</header>
+			<section id="inspect-tasks" aria-labelledby="inspect-group" hidden>
+				<h2 id="inspect-group"></h2>
+				<div id="inspect-rows"></div>
+			</section>
+			<section id="inspect-context" aria-label="当前会话上下文" hidden>
+				<h2 id="inspect-title"></h2>
+				<dl id="inspect-fields"></dl>
+				<button type="button" class="secondary-button" data-icon="preferences" id="inspect-prompts">查看档案提示词</button>
+			</section>
+			<section id="project-files" aria-labelledby="project-label" hidden>
+				<h2 data-icon="folder" id="project-label">工作区文件</h2>
+				<div class="file-navigation"><button type="button" data-icon="up" id="files-up" aria-label="上一级目录"></button>
+					<nav aria-label="当前位置" id="file-crumbs"></nav><button id="files-refresh" type="button" data-icon="refresh" aria-label="刷新文件列表"></button>
+				</div>
+				<input type="search" id="files-filter" placeholder="筛选当前目录" aria-label="筛选当前目录">
+				<div id="files-status" role="status" hidden></div>
+				<div id="file-list"></div>
+				<pre id="file-text" tabindex="0" hidden></pre>
+				<footer id="file-actions" hidden>
+					<button type="button" id="insert-path" data-icon="file">引用路径</button>
+					<button type="button" id="insert-text" data-icon="plus">加入草稿</button>
+				</footer>
+			</section>
 		</aside>
 	</div>
 	<dialog id="assign-dialog" aria-labelledby="assign-heading">
@@ -231,6 +266,11 @@ Created Time  ->  2026-10-25 21:50:00 Sun
 			<span id="preview-mode">按来源查看</span>
 			<label for="prompt-raw">查看发送原文<input id="prompt-raw" type="checkbox" role="switch" class="switch"></label>
 		</div>
+		<details id="prompt-prefix">
+			<summary>前缀对比</summary>
+			<p id="prefix-result"></p>
+			<p>仅比较本页前后两次预览的提示词原文。实际缓存命中以服务商用量为准。</p>
+		</details>
 		<div id="prompt-sources"></div>
 		<pre id="prompt-preview-text" hidden></pre>
 	</dialog>
@@ -293,30 +333,50 @@ Created Time  ->  2026-10-25 21:50:00 Sun
 	<!-- ND-Astralan · 管理区与聊天区共用同一个应用状态，来回切换保留草稿和阅读位置。 -->
 	<div id="management" hidden>
 		<aside class="settings-nav">
-			<button data-icon="back" id="return-chat" type="button">返回聊天</button>
-			<button id="manage-profiles" data-page="profiles" type="button"><span data-icon="star" aria-hidden="true"></span><strong id="active-profile"></strong><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m8 9 4-4 4 4M8 15l4 4 4-4"/></svg></button>
-			<nav aria-label="管理页面">
-				<small>全局</small>
-				<button data-icon="settings" type="button" data-page="general" id="nav-general">通用设置</button>
-				<small>当前档案</small>
-				<button data-icon="preferences" type="button" data-page="preferences" id="nav-preferences">档案设置</button>
-				<button data-icon="history" type="button" data-page="library" id="nav-library">会话管理</button>
-				<button data-icon="model" type="button" data-page="model-picker" id="model-library">模型与服务商</button>
-				<small>扩展</small>
-				<button data-icon="plugin" type="button" data-page="plugins" id="nav-plugins">插件管理</button>
-				<button data-icon="mcp" type="button" data-page="mcp" id="nav-mcp">MCP 服务器</button>
-				<div id="extension-pages"></div>
+			<button data-icon="back" id="return-chat" type="button">返回主界面</button>
+			<button id="manage-profiles" data-page="profiles" type="button">
+				<span data-icon="star" aria-hidden="true"></span>
+				<span class="settings-profile"><span>档案管理</span><strong id="active-profile"></strong></span>
+				<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m8 9 4-4 4 4M8 15l4 4 4-4"/></svg>
+			</button>
+			<nav aria-label="设置分类">
+				<div class="settings-group" role="group" aria-labelledby="settings-agent">
+					<small id="settings-agent">智能体</small>
+					<div class="settings-links">
+						<button data-icon="preferences" type="button" data-page="preferences" id="nav-preferences">档案设置</button>
+						<button data-icon="model" type="button" data-page="model-picker" id="model-library">模型与服务商</button>
+						<button data-icon="plan" type="button" id="nav-prompts" aria-controls="prompt-settings">提示词编排</button>
+						<button data-icon="history" type="button" data-page="library" id="nav-library">会话管理</button>
+					</div>
+				</div>
+				<div class="settings-group" role="group" aria-labelledby="settings-capabilities">
+					<small id="settings-capabilities">渠道与能力</small>
+					<div class="settings-links">
+						<button data-icon="tools" type="button" id="nav-channels" aria-haspopup="dialog" aria-controls="task-link" hidden>渠道接入</button>
+						<button data-icon="plugin" type="button" data-page="plugins" id="nav-plugins">插件管理</button>
+						<button data-icon="mcp" type="button" data-page="mcp" id="nav-mcp">MCP 服务器</button>
+						<div id="extension-pages"></div>
+					</div>
+				</div>
+				<div class="settings-group" role="group" aria-labelledby="settings-system">
+					<small id="settings-system">系统</small>
+					<div class="settings-links">
+						<button data-icon="settings" type="button" data-page="general" id="nav-general">通用设置</button>
+					</div>
+				</div>
 			</nav>
 			<footer id="service-alert" hidden><button type="button" id="service-check" title="重新检查本机对话服务"><span class="connection-dot" aria-hidden="true"></span><span id="service-label" role="status"></span></button></footer>
 		</aside>
 		<main class="settings-main">
 			<div id="management-note" role="status" hidden></div>
 			<section class="settings-panel" hidden id="general" aria-labelledby="general-heading">
-				<div class="dialog-heading"><h2 id="general-heading">通用设置</h2></div>
+				<div class="dialog-heading"><h2 id="general-heading">通用设置</h2><small class="settings-scope">所有档案</small></div>
 				<div id="general-fields">
-					<label class="switch-line">切换档案后返回聊天<input id="return-to-chat" class="switch" type="checkbox" role="switch"></label>
-					<label class="switch-line">Ctrl + Enter 发送，Enter 换行<input id="ctrl-enter" class="switch" type="checkbox" role="switch"></label>
-					<label class="switch-line">使用背景图片<input id="sky" class="switch" type="checkbox" role="switch"></label>
+					<div class="settings-switches">
+						<label class="switch-line">切换档案后返回聊天<input id="return-to-chat" class="switch" type="checkbox" role="switch"></label>
+						<label class="switch-line">Ctrl + Enter 发送，Enter 换行<input id="ctrl-enter" class="switch" type="checkbox" role="switch"></label>
+						<label class="switch-line">使用背景图片<input id="sky" class="switch" type="checkbox" role="switch"></label>
+					</div>
 					<div class="prompt-heading">
 						<h3>聊天背景</h3>
 						<button type="button" id="add-background" data-icon="plus">自定义图片</button>
@@ -327,20 +387,20 @@ Created Time  ->  2026-10-25 21:50:00 Sun
 				<p id="general-result" role="status"></p>
 			</section>
 			<section class="settings-panel" hidden id="preferences" aria-labelledby="preferences-heading">
-				<div class="dialog-heading"><h2 id="preferences-heading">档案设置</h2></div>
+				<div class="dialog-heading"><h2 id="preferences-heading">档案设置</h2><small class="settings-scope">当前档案</small></div>
 				<div id="prompt-notice" role="status" hidden></div>
 				<form id="preferences-form">
 					<div id="preference-fields">
 						<details id="identity-settings"><summary>称呼与头像</summary>
 							<label>智能体称呼<input id="agent-name" maxlength="48" placeholder="留空不显示名称"></label>
-							<div class="identity-row"><span class="message-avatar" id="agent-preview"></span><label>选择头像<input id="agent-file" type="file" accept="image/jpeg,image/png,image/webp" hidden></label><button type="button" id="agent-clear" class="secondary-button">清除头像</button></div>
+							<div class="identity-row"><span class="message-avatar" id="agent-preview"></span><label>选择头像<input id="agent-file" type="file" accept="image/jpeg,image/png,image/webp" class="sr-only" aria-label="选择智能体头像"></label><button type="button" id="agent-clear" class="secondary-button" aria-label="清除智能体头像">清除头像</button></div>
 							<label>我的称呼<input id="user-name" maxlength="48" placeholder="留空显示「我」"></label>
-							<div class="identity-row"><span class="message-avatar" id="user-preview"></span><label>选择头像<input id="user-file" type="file" accept="image/jpeg,image/png,image/webp" hidden></label><button type="button" id="user-clear" class="secondary-button">清除头像</button></div>
+							<div class="identity-row"><span class="message-avatar" id="user-preview"></span><label>选择头像<input id="user-file" type="file" accept="image/jpeg,image/png,image/webp" class="sr-only" aria-label="选择我的头像"></label><button type="button" id="user-clear" class="secondary-button" aria-label="清除我的头像">清除头像</button></div>
 							<label class="switch-line">把填入的称呼告诉模型<input type="checkbox" id="share-names" class="switch" role="switch"></label>
 							<small>默认只在本地显示。打开后，称呼会随档案后续请求发给所选服务。头像始终留在本机。</small>
 						</details>
 						<details id="prompt-settings">
-							<summary>提示词 · 注入顺序</summary>
+							<summary>提示词编排 · 注入顺序</summary>
 							<div class="prompt-heading">
 								<small>按住 Shift 点上移或下移可置顶或置底</small>
 								<button type="button" id="add-prompt" data-icon="plus">添加段落</button>
@@ -427,7 +487,7 @@ Created Time  ->  2026-10-25 21:50:00 Sun
 							<label>最大输出 token 数<input id="max-output" type="number" min="1" max="1000000" placeholder="沿用运行时默认值"></label>
 							<label>图片输入<select id="model-images"><option value="">跟随后端能力</option><option value="yes">支持图片（包括工具返回的图片）</option><option value="no">不支持图片</option></select></label>
 							<div id="reasoning-settings">
-								<label><input type="checkbox" id="reasoning">在输入框旁调节推理强度</label>
+								<label><input type="checkbox" id="reasoning">在会话中调节推理强度</label>
 								<small id="reasoning-note"></small>
 								<div id="reasoning-custom" hidden>
 									<label id="deepseek-format"><input type="checkbox" id="reasoning-deepseek">使用 DeepSeek 思考开关</label>

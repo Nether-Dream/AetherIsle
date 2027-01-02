@@ -47,11 +47,11 @@ const personalUI = ( () => {
 		head.children[1].textContent = profile[key] || ( key === "user" ? "我" : "" );
 		head.children[1].hidden = !head.children[1].textContent;
 	}
-	function identity( next, folder ) {
+	function identity( next ) {
 		profile = next;
 		assistantName = profile.agent || "";
 		avatar( document.querySelector( ".workspace-icon" ), "agent", profile.agent_avatar );
-		document.querySelector( ".welcome h1" ).textContent = assistantName || ( folder === "default" ? "新会话" : folder );
+		management.welcome();
 		for( const article of elements.messages.querySelectorAll( ".user,.assistant" ) ) {
 			const title = article.querySelector( ".message-heading" );
 			if( title ) { heading( title, article.classList.contains( "user" ) ? "user" : "assistant" ); }
@@ -254,7 +254,7 @@ const personalUI = ( () => {
 			!state.attachmentLoading && !state.closing && !submitting && !queuePosting;
 	}
 	function chatReady() {
-		return available() && el( "management" ).hidden &&
+		return available() && conversationVisible() &&
 			![ ...document.querySelectorAll( "dialog" ) ].some( dialog => dialog.open || dialog.hasAttribute( "open" ) );
 	}
 	// 输入区只能操作当前会话。归档和恢复必须从绑定具体会话的菜单选择。

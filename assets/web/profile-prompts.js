@@ -190,6 +190,22 @@ function bindProfilePrompts( info, apply ) {
 		sources.hidden = raw.checked;
 		el( "preview-mode" ).textContent = raw.checked ? "发送原文" : "按来源查看";
 	};
+	// 对比后端返回的原文，不从卡片反推。按完整字符计数，避免把半个汉字算成相同前缀。
+	function comparePrefix( next ) {
+		const encoder = new TextEncoder();
+		let summary = "当前全文 " + encoder.encode( next ).length + " B";
+		if( rendered.hasAttribute( "data-previewed" ) ) {
+			const previous = rendered.textContent;
+			let end = 0;
+			for( const character of next ) {
+				if( !previous.startsWith( character, end ) ) { break; }
+				end += character.length;
+			}
+			summary += " · 相同开头 " + encoder.encode( next.slice( 0, end ) ).length + " B";
+		} else { summary += " · 再次预览即可对比"; }
+		el( "prefix-result" ).textContent = summary;
+		rendered.setAttribute( "data-previewed", "" );
+	}
 	function showSources( data ) {
 		sources.replaceChildren();
 		for( const [ index, row ] of data.rows.entries() ) {
@@ -209,6 +225,7 @@ function bindProfilePrompts( info, apply ) {
 			sources.append( card );
 		}
 		if( !sources.childElementCount ) { sources.append( node( "p", "当前没有启用的提示词" ) ); }
+		comparePrefix( data.text );
 		rendered.textContent = data.text;
 		raw.disabled = !data.text;
 		if( raw.disabled ) { raw.checked = false; }
@@ -244,6 +261,10 @@ function bindProfilePrompts( info, apply ) {
 	const defaultCore = info.default_core_prompt ?? "";
 	function open() {
 		notice.hidden = true;
+		el( "prompt-prefix" ).open = false;
+		rendered.removeAttribute( "data-previewed" );
+		rendered.textContent = "";
+		sources.replaceChildren();
 		if( !draft ) {
 			personalUI.editIdentity();
 			core.value = info.preferences.core_prompt ?? defaultCore;

@@ -55,7 +55,7 @@
 [data-icon="export"] { --icon-mask: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'><path fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round' d='M10 2v11m-4-4 4 4 4-4M3 13v4h14v-4'/></svg>"); }
 [data-icon="queue"] { --icon-mask: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'><path fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round' d='M7 5h10M7 10h10M7 15h10M3 5h.2M3 10h.2M3 15h.2'/></svg>"); }
 
-.brand-mark { --icon-size: 29px; }
+.brand-mark { --icon-size: 20px; }
 .workspace-icon, .welcome-emblem { --icon-size: 20px; }
 .message-avatar { --icon-size: 16px; }
 :is(.workspace-icon,.message-avatar).portrait::before { display: none; }
@@ -83,7 +83,7 @@ button.remove-attachment { --icon-size: 13px; }
 }
 :is(#session-usage,#quick-effort,.model-pill)[data-icon]::before { order: 2; --icon-size: 13px; }
 :is(#session-usage,.model-pill,#quick-effort)[aria-expanded="true"]::before { transform: rotate(180deg); }
-.chat-stage .model-dot[data-icon="warning"] { flex: none; width: 15px; height: 15px; --icon-size: 15px; color: #ffca84; background: none; }
+[data-mode="personal"] .model-dot[data-icon="warning"] { flex: none; width: 15px; height: 15px; --icon-size: 15px; color: var(--amber); background: none; }
 .picker-list button[data-icon="check"] { position: relative; padding-right: 33px; }
 .picker-list button[data-icon="check"]::before { position: absolute; right: 11px; top: 50%; transform: translateY(-50%); color: #b5d8ff; }
 .picker-list button[aria-pressed="false"]::before { display: none; }

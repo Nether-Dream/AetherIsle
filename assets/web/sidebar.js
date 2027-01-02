@@ -41,7 +41,27 @@ async function bindSidebar() {
 	toggle.dataset.icon = "sidebar";
 	toggle.type = "button";
 	toggle.setAttribute( "aria-controls", sidebar.id );
-	crumb.before( toggle );
+	shell.querySelector( ".topbar" ).prepend( toggle );
+	const close = document.getElementById( "sidebar-close" ), shade = document.getElementById( "sidebar-shade" );
+	const main = shell.querySelector( ".main-panel" );
+	// 手机临时打开同一份会话列表，关闭时不改桌面的折叠偏好。
+	function drawer( show ) {
+		shade.hidden = close.hidden = !show;
+		main.inert = show;
+		shell.dataset.sidebar = show ? "drawer" : "narrow";
+		toggle.setAttribute( "aria-expanded", String( show ) );
+		if( show ) { close.focus(); } else { toggle.focus( { preventScroll: true } ); }
+	}
+	close.onclick = shade.onclick = () => drawer( false );
+	sidebar.addEventListener( "keydown", event => {
+		if( !shade.hidden && !event.defaultPrevented && !event.isComposing && event.key === "Escape" ) {
+			event.preventDefault();
+			drawer( false );
+		}
+	} );
+	sidebar.addEventListener( "click", event => {
+		if( !shade.hidden && event.target.closest( ".session-item,#new-session,#profile-switcher,#personal-nav button" ) ) { drawer( false ); }
+	}, true );
 
 	const handle = document.createElement( "div" );
 	handle.id = "sidebar-resize";
@@ -73,21 +93,23 @@ async function bindSidebar() {
 		const narrow = viewport <= 650;
 		const compact = narrow || collapsed;
 		limit = Math.max( minimum, Math.min( maximum, Math.floor( viewport - mainMinimum ) ) );
-		defaultWidth = viewport <= 900 ? 215 : 264;
+		defaultWidth = viewport <= 900 ? 215 : 256;
 		const focus = document.activeElement;
 		const sessions = document.getElementById( "open-sessions" );
 		const inList = focus?.closest?.( ".search-box, .session-list, .archive-filter" );
-		shell.dataset.sidebar = narrow ? "narrow" : collapsed ? "collapsed" : "expanded";
-		toggle.hidden = narrow;
+		if( !narrow && !shade.hidden ) { drawer( false ); }
+		shell.dataset.sidebar = narrow ? ( shade.hidden ? "narrow" : "drawer" ) : collapsed ? "collapsed" : "expanded";
 		toggle.title = compact ? "展开侧栏" : "折叠侧栏";
 		toggle.setAttribute( "aria-label", toggle.title );
-		toggle.setAttribute( "aria-expanded", String( !compact ) );
+		toggle.setAttribute( "aria-expanded", String( !compact || !shade.hidden ) );
 		handle.hidden = compact;
 		handle.setAttribute( "aria-valuemax", String( limit ) );
 		setWidth( clamp( preferred ?? defaultWidth ) );
 
 		// 等目标按钮显示后再转移焦点，只处理即将隐藏的控件。
-		if( compact && ( focus === handle || ( narrow && focus === toggle ) || ( inList && sidebar.contains( inList ) ) ) ) {
+		if( narrow && shade.hidden && ( sidebar.contains( focus ) || focus === handle ) ) {
+			toggle.focus();
+		} else if( compact && !narrow && ( focus === handle || ( inList && sidebar.contains( inList ) ) ) ) {
 			sessions?.focus?.();
 		} else if( !compact && sessions && focus === sessions ) {
 			toggle.focus?.();
@@ -107,6 +129,7 @@ async function bindSidebar() {
 	} );
 	toggle.addEventListener( "click", () => {
 		if( toggle.hidden || drag ) { return; }
+		if( shell.dataset.sidebar === "narrow" ) { drawer( true ); return; }
 		collapsed = !collapsed;
 		layout();
 		save();

@@ -42,11 +42,10 @@ function createWorkspaces( { label, task, create, locked } ) {
 		folder.hidden = !row;
 		attach.hidden = !item || Boolean( row || item.archived );
 		folder.disabled = Boolean( row?.archived );
-		folder.textContent = title( row );
+		folder.firstElementChild.textContent = title( row );
 		folder.title = row ? ( row.archived ? "已归档 · " : "浏览文件 · " ) + display( row.path ) : "";
 		if( !item || !row || row.archived || !files.matches( item.id, row.id ) ) { files.close(); }
 		else { files.rename( row ); }
-		folder.onclick = row ? () => files.open( item.id, row ) : null;
 		const scope = roots.get( filter.value );
 		edit.hidden = !scope;
 		byId( "work-path" ).textContent = scope ? display( scope.path ) : "";
@@ -212,7 +211,7 @@ function createWorkspaces( { label, task, create, locked } ) {
 		options( target, preferred );
 		return !preferred || Boolean( target.value );
 	}
-	return { set, paint, title, get, display, groups, matches, visible, prepare, target,
+	return { set, paint, title, get, display, groups, matches, visible, prepare, target, files,
 		selected: () => roots.get( filter.value )?.id || "",
 		reset: () => { filter.value = ""; },
 		disable: value => { target.disabled = add.disabled = value; } };
@@ -230,7 +229,10 @@ function createProjectFiles( button, label ) {
 		request?.abort();
 		request = session = project = null;
 		parts = entries = [];
-		text.textContent = "";
+		search.value = text.textContent = "";
+		byId( "project-label" ).textContent = "";
+		byId( "project-label" ).title = "";
+		showStatus( "" );
 		crumbs.replaceChildren();
 		list.replaceChildren();
 		panel.hidden = true;
@@ -301,7 +303,7 @@ function createProjectFiles( button, label ) {
 		location();
 	}
 	function open( id, row ) {
-		if( matches( id, row.id ) ) { close(); return; }
+		if( matches( id, row.id ) ) { return; }
 		close();
 		session = id;
 		panel.hidden = false;
@@ -332,16 +334,14 @@ function createProjectFiles( button, label ) {
 		prompt.value = next;
 		prompt.dispatchEvent( new Event( "input", { bubbles: true } ) );
 		showStatus( "已加入当前任务草稿" );
-		if( window.matchMedia?.( "(max-width: 960px)" ).matches ) { close(); }
+		if( byId( "task-inspector" ).getAttribute( "aria-modal" ) === "true" ) { byId( "files-close" ).click(); }
 		prompt.focus();
 	}
 	up.onclick = () => visit( parts.slice( 0, -1 ) );
 	search.oninput = draw;
-	byId( "files-close" ).onclick = close;
 	byId( "files-refresh" ).onclick = () => visit( parts );
 	byId( "insert-path" ).onclick = () => insert( false );
 	byId( "insert-text" ).onmousedown = event => event.preventDefault();
 	byId( "insert-text" ).onclick = () => insert( true );
-	panel.addEventListener( "keydown", event => { if( event.key === "Escape" ) { close(); button.focus(); } } );
 	return { open, close, matches, rename };
 }

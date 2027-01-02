@@ -249,11 +249,22 @@ function quickModels( info, onChange, strengthOnly = false, session = null ) {
 	status.textContent = activeModel.problem || "";
 	render();
 	dialog.showModal();
-	const anchor = strengthOnly ? byId( "quick-effort" ) : document.querySelector( ".model-pill" );
+	positionQuickModels();
+	if( strengthOnly ) { list.querySelector( '[aria-pressed="true"]' )?.focus(); } else { search.focus(); }
+}
+
+// 顶栏优先向下展开，输入框内向上展开，避免跨屏缩放后菜单留在原来的位置。
+function positionQuickModels() {
+	const dialog = byId( "quick-models" );
+	if( !dialog.open ) { return; }
+	const anchor = dialog.classList.contains( "effort-list" ) ? byId( "quick-effort" ) : document.querySelector( ".model-pill" );
 	const box = anchor.getBoundingClientRect();
 	dialog.style.left = Math.max( 8, Math.min( window.innerWidth - dialog.offsetWidth - 8, box.right - dialog.offsetWidth ) ) + "px";
-	dialog.style.bottom = Math.max( 8, Math.min( window.innerHeight - dialog.offsetHeight - 8, window.innerHeight - box.top + 6 ) ) + "px";
-	if( strengthOnly ) { list.querySelector( '[aria-pressed="true"]' )?.focus(); } else { search.focus(); }
+	const below = window.innerHeight - box.bottom > box.top;
+	const gap = below ? box.bottom + 6 : window.innerHeight - box.top + 6;
+	const inset = Math.max( 8, Math.min( window.innerHeight - dialog.offsetHeight - 8, gap ) ) + "px";
+	dialog.style.top = below ? inset : "auto";
+	dialog.style.bottom = below ? "auto" : inset;
 }
 
 async function openModelPicker( info, onChange, initial = info.services?.[0] ) {

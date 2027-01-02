@@ -53,6 +53,185 @@ function application( fetch, FileReader = class {} ) {
 
 function usage() { return json( { requests_with_usage: 1, usage: { input_tokens: null, output_tokens: 17 }, scope: "仅供应商已回报部分" } ); }
 
+// 独立装配个人设置，沿用真实的档案编辑器、扩展渲染和工作台渠道对话框。
+function settingsPage( { profile = "first", tasks = false, plugins = [] } = {} ) {
+	const load = file => fs.readFileSync( path.resolve( __dirname, "../../../assets/web", file ), "utf8" );
+	const { document, window } = parseHTML( load( "index.html" ) );
+	document.documentElement.dataset.mode = "personal";
+	const id = name => document.getElementById( name );
+	const calls = [], dialog = id( "task-link" );
+	dialog.showModal = () => { dialog.open = true; dialog.setAttribute( "open", "" ); };
+	dialog.close = () => { dialog.open = false; dialog.removeAttribute( "open" ); };
+	const history = { replaceState( next ) { this.state = next; } };
+	const panels = { available: () => tasks, onBoard: () => !id( "work-overview" ).hidden };
+	const api = async ( url, options = {} ) => {
+		calls.push( url );
+		if( url === "/api/personal/integrations" ) { return json( { plugins, servers: [] } ); }
+		if( url === "/api/personal/tasks/connection" ) { return json( { profile, enabled: false } ); }
+		if( url === "/api/personal/prompt-preview" ) {
+			const { prompt_order } = JSON.parse( options.body );
+			return json( { rows: prompt_order.map( item => ( { item, state: "active" } ) ) } );
+		}
+		throw Error( url );
+	};
+	const context = vm.createContext( {
+		document, byId: id, api, history, panels, location: { pathname: "/", search: "", hash: "", port: "1234" },
+		currentProfileId: profile, assistantName: "", ctrlEnter: false, elements: { scroll: id( "conversation-scroll" ), prompt: id( "prompt" ) },
+		state: { selected: null, sessions: [], archived: new Set() }, resizePrompt() {},
+		status: { profile: "当前", personal: { general: { images: [] }, preferences: { core_prompt: "已保存" } } },
+	} );
+	for( const file of [ "personal-ui.js", "profile-import.js", "general.js", "profile-prompts.js", "task-panels.js", "management.js" ] ) {
+		vm.runInContext( load( file ), context );
+	}
+	vm.runInContext( "bindTaskLink(); management.init( status ); bindGeneral( status.personal ); bindProfilePrompts( status.personal, () => {} );", context );
+	return { id, document, window, history, calls, panels };
+}
+
+test( "设置分类保留档案卡和每个真实页面，方向键跳过不可用入口并能到达插件", async () => {
+	const plugin = { enabled: true, manifest: { name: "notes", page: "便签", context_hint: "摘要" } };
+	const { document, id, window, calls } = settingsPage( { plugins: [ plugin ] } );
+	const nav = document.querySelector( ".settings-nav nav" );
+	const groups = Array.from( nav.querySelectorAll( "[role=group]" ) );
+	assert.deepEqual( groups.map( group => id( group.getAttribute( "aria-labelledby" ) ).textContent ), [ "智能体", "渠道与能力", "系统" ] );
+	assert.deepEqual( groups.map( group => Array.from( group.querySelectorAll( "button" ), item => item.id ) ), [
+		[ "nav-preferences", "model-library", "nav-prompts", "nav-library" ],
+		[ "nav-channels", "nav-plugins", "nav-mcp" ], [ "nav-general" ],
+	] );
+	assert.ok( id( "manage-profiles" ).contains( id( "active-profile" ) ) );
+	assert.ok( groups[1].contains( id( "extension-pages" ) ) );
+	for( const item of id( "management" ).querySelectorAll( "[data-page]" ) ) {
+		assert.ok( id( item.dataset.page ).classList.contains( "settings-panel" ) );
+	}
+	// 通用设置位于扩展入口之后，加载完插件仍应能看到当前按钮。
+	let positions = 0;
+	const general = id( "nav-general" );
+	Object.defineProperty( document, "activeElement", { value: general } );
+	general.scrollIntoView = () => positions++;
+	general.click();
+	await until( () => id( "extension-pages" ).firstElementChild, "已启用的扩展进入导航" );
+	assert.equal( positions, 2 );
+	const extension = id( "extension-pages" ).firstElementChild;
+	const focused = [];
+	for( const item of nav.querySelectorAll( "button" ) ) { item.focus = () => focused.push( item ); }
+	function press( item, key, options = {} ) {
+		const event = Object.assign( new window.Event( "keydown", { bubbles: true, cancelable: true } ), { key, ...options } );
+		item.dispatchEvent( event );
+		return event.defaultPrevented;
+	}
+	assert.ok( press( id( "nav-general" ), "Home" ) );
+	assert.ok( press( id( "nav-library" ), "ArrowRight" ) );
+	assert.ok( press( id( "nav-mcp" ), "ArrowDown" ) );
+	assert.ok( press( extension, "End" ) );
+	assert.equal( press( extension, "ArrowUp", { shiftKey: true } ), false );
+	assert.equal( press( extension, "ArrowLeft", { isComposing: true } ), false );
+	assert.deepEqual( focused, [ id( "nav-preferences" ), id( "nav-plugins" ), extension, id( "nav-general" ) ] );
+	assert.deepEqual( calls, [ "/api/personal/integrations" ] );
+	assert.equal( nav.querySelector( "[aria-current]" ), id( "nav-general" ) );
+	extension.click();
+	assert.equal( id( "extension" ).hidden, false );
+	assert.equal( nav.querySelector( "[aria-current]" ), extension );
+	id( "extension" ).querySelector( "button" ).click();
+	assert.ok( id( "prompt-settings" ).open );
+	assert.equal( nav.querySelector( "[aria-current]" ), id( "nav-prompts" ) );
+	id( "nav-preferences" ).click();
+	assert.equal( nav.querySelector( "[aria-current]" ), id( "nav-preferences" ) );
+} );
+
+test( "主区可直接定位编排，返回工作台总览时焦点落在设置入口", () => {
+	const { id, document } = settingsPage( { tasks: true } );
+	const shell = document.querySelector( ".shell" );
+	id( "work-overview" ).hidden = false;
+	let returned = false;
+	id( "personal-settings" ).focus = () => { returned = true; };
+	id( "nav-prompts" ).click();
+	assert.ok( shell.hidden );
+	assert.ok( id( "prompt-settings" ).open );
+	assert.equal( id( "preferences" ).hidden, false );
+	id( "return-chat" ).click();
+	assert.equal( shell.hidden, false );
+	assert.equal( id( "work-overview" ).hidden, false );
+	assert.ok( returned );
+} );
+
+test( "提示词快捷入口沿用档案编辑器，定位不覆盖草稿或绕过保存锁", () => {
+	const { id, calls, history } = settingsPage();
+	const section = id( "prompt-settings" ), jump = id( "nav-prompts" ), editor = id( "core-prompt" );
+	let focused = 0, scrolled = 0;
+	section.querySelector( "summary" ).focus = () => focused++;
+	section.scrollIntoView = () => scrolled++;
+	id( "nav-general" ).click();
+	id( "general-fields" ).inert = true;
+	jump.click();
+	assert.equal( id( "preferences" ).hidden, true );
+	assert.ok( !section.open );
+	id( "general-fields" ).inert = false;
+	jump.click();
+	assert.equal( history.state.settings.page, "preferences" );
+	assert.equal( editor.value, "已保存" );
+	assert.ok( section.open );
+	editor.value = "未保存的草稿";
+	editor.oninput();
+	section.open = false;
+	id( "save-preferences" ).disabled = true;
+	jump.click();
+	assert.ok( !section.open );
+	id( "save-preferences" ).disabled = false;
+	jump.click();
+	assert.ok( section.open );
+	assert.equal( focused, 2 );
+	assert.equal( scrolled, 2 );
+	assert.equal( calls.filter( url => url.endsWith( "prompt-preview" ) ).length, 1 );
+	id( "nav-general" ).click();
+	jump.click();
+	assert.equal( editor.value, "未保存的草稿" );
+	assert.equal( id( "preferences-form" ).dataset.dirty, "true" );
+	assert.doesNotMatch( JSON.stringify( history.state ), /草稿/ );
+	assert.ok( !calls.includes( "/api/personal/preferences" ) );
+} );
+
+test( "渠道接入要求任务能力和档案编号，复用工作台对话框并保留当前页面", async () => {
+	const standalone = settingsPage( { profile: null, tasks: true } );
+	standalone.id( "nav-general" ).click();
+	assert.ok( standalone.id( "nav-channels" ).hidden );
+	assert.ok( standalone.id( "profile-create" ).hidden );
+	assert.ok( standalone.id( "open-profile-import" ).hidden );
+	const { id, calls, panels, history, window } = settingsPage();
+	const shortcut = id( "nav-channels" ), dialog = id( "task-link" ), original = id( "link-open" );
+	id( "nav-general" ).click();
+	assert.ok( shortcut.hidden );
+	shortcut.click();
+	assert.ok( !dialog.open );
+	panels.available = () => true;
+	id( "nav-preferences" ).click();
+	assert.equal( shortcut.hidden, false );
+	assert.ok( id( "work-overview" ).contains( original ) );
+	let opens = 0;
+	original.addEventListener( "click", () => opens++ );
+	id( "save-preferences" ).disabled = true;
+	shortcut.click();
+	assert.equal( opens, 0 );
+	id( "save-preferences" ).disabled = false;
+	shortcut.click();
+	shortcut.click();
+	await until( () => id( "link-config" ).value, "渠道配置由原对话框读取" );
+	assert.ok( dialog.open );
+	assert.equal( opens, 1 );
+	assert.equal( JSON.parse( id( "link-config" ).value ).profile, "first" );
+	assert.equal( calls.filter( url => url.endsWith( "/tasks/connection" ) ).length, 1 );
+	dialog.dispatchEvent( Object.assign( new window.Event( "keydown", { bubbles: true } ), { key: "Escape" } ) );
+	id( "link-close" ).click();
+	assert.equal( history.state.settings.page, "preferences" );
+	assert.equal( id( "preferences" ).hidden, false );
+	panels.available = () => false;
+	shortcut.click();
+	assert.equal( opens, 1 );
+	id( "return-chat" ).click();
+	assert.ok( id( "management" ).hidden );
+	original.click();
+	assert.ok( dialog.open );
+	assert.equal( opens, 2 );
+} );
+
 test( "加号和 Ctrl+U 直接选文件，读取期间不能重入或发送，取消选择不清草稿", async () => {
 	const readers = [];
 	const requests = [];

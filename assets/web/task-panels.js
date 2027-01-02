@@ -38,17 +38,34 @@ function createTaskPanels() {
 	bindTaskLink();
 	const progress = createTaskProgress( open, source, label );
 	const related = byId( "related-work" ), update = byId( "task-update" );
-	const linked = () => state.selected ? [...tasks.values()].filter( item => item.origin === state.selected ) : [];
+	function linked() {
+		if( !state.selected ) { return []; }
+		// 归档记录仍可查进度。快捷入口优先继续尚未归档的任务，组内沿用服务端顺序。
+		const current = [], archived = [];
+		for( const item of tasks.values() ) {
+			if( item.origin !== state.selected ) { continue; }
+			const list = item.archived || folders.get( item )?.archived ? archived : current;
+			list.push( item );
+		}
+		return current.concat( archived );
+	}
+	const jump = byId( "linked-open" );
+	const inspector = createTaskInspector( { folders, open, source, status, label, locked } );
 	update.onclick = () => {
 		const item = tasks.get( state.selected );
 		if( item ) { progress.show( [ item ], true ); }
 	};
 	related.onclick = () => progress.show( linked(), false );
+	// 只跳转到已建立的任务关系。普通聊天中提到文件夹名称不会触发任务。
+	jump.onclick = () => {
+		if( !working() && linked().some( item => item.id === jump.dataset.task ) ) { open( jump.dataset.task ); }
+	};
 
 	function controlsChanged() {
 		if( !enabled ) { return; }
 		const blocked = Boolean( locked() );
-		for( const button of [ daily, work, related, update, publish, byId( "work-all" ), byId( "board-create" ), byId( "task-origin" ) ] ) { button.disabled = blocked; }
+		for( const button of [ daily, work, related, jump, update, publish, byId( "work-all" ), byId( "board-create" ), byId( "task-origin" ) ] ) { button.disabled = blocked; }
+		inspector.refresh();
 		if( working() ) { elements.newButton.disabled = blocked; }
 		if( board.hidden && tasks.has( state.selected ) ) {
 			const item = tasks.get( state.selected );
@@ -97,14 +114,17 @@ function createTaskPanels() {
 		elements.search.placeholder = mode ? "搜索工作区或任务" : "搜索会话    Ctrl + K";
 		publish.hidden = mode;
 		const links = mode ? [] : linked();
-		related.hidden = !links.length;
+		related.hidden = byId( "task-links" ).hidden = !links.length;
+		jump.dataset.task = links[0]?.id || "";
 		if( links.length ) {
-			const latest = links[0];
+			const target = links[0];
 			byId( "linked-count" ).textContent = links.length + " 项关联任务";
-			byId( "linked-title" ).textContent = state.sessions.find( row => row.id === latest.id )?.title || "任务";
-			byId( "linked-state" ).textContent = status( latest ) + " · 查看进度";
+			byId( "linked-title" ).textContent = state.sessions.find( row => row.id === target.id )?.title || "任务";
+			byId( "linked-state" ).textContent = status( target ) + " · 查看进度";
+			jump.title = "打开「" + byId( "linked-title" ).textContent + "」";
 		}
 		strip.hidden = !board.hidden || !item;
+		inspector.paint( strip.hidden ? null : item, tasks );
 		if( !strip.hidden ) {
 			byId( "task-route" ).textContent = source( item );
 			byId( "task-phase" ).textContent = taskPhases[item.phase] || "";
@@ -119,6 +139,7 @@ function createTaskPanels() {
 		if( !enabled ) {
 			enabled = true;
 			nav.hidden = false;
+			nav.append( byId( "personal-settings" ) );
 			document.addEventListener( "visibilitychange", schedule );
 			schedule();
 		}
@@ -294,8 +315,172 @@ function createTaskPanels() {
 		inPanel: id => !enabled || ( tasks.has( id ) === working() && ( !working() || folders.visible( tasks.get( id ), false ) ) ),
 		groups: ( list, needle ) => working() ? folders.groups( list, needle ) : null,
 		matches: ( id, needle ) => working() && folders.matches( tasks.get( id ), needle ),
-		subtitle: id => tasks.has( id ) ? status( tasks.get( id ) ) + " · " : "",
+		subtitle: id => {
+			const item = tasks.get( id );
+			if( !item ) { return ""; }
+			const via = item.origin ? "来自日常 · " : [ "qq", "telegram" ].includes( item.channel ) ? source( item ) + " · " : "";
+			return via + status( item ) + " · ";
+		},
 	};
+}
+
+// 详情栏只观察已经选中的任务。宽度不足时改成按需打开的抽屉，避免挤压消息和编辑区。
+function createTaskInspector( { folders, open, source, status, label, locked } ) {
+	const panel = byId( "task-inspector" ), toggle = byId( "inspect-toggle" ), shade = byId( "inspector-shade" );
+	const main = document.querySelector( ".main-panel" ), sidebar = document.querySelector( ".sidebar" );
+	const tabs = Array.from( panel.querySelectorAll( "nav[aria-label] > button[aria-controls]" ) );
+	const folder = byId( "task-folder" ), rows = byId( "inspect-rows" ), fields = byId( "inspect-fields" );
+	const list = byId( "inspect-tasks" ), context = byId( "inspect-context" );
+	let current, tasks, wide = false, collapsed = false, drawer = false, tab = list.id;
+	let opener, lastDetails = "", lastList = "";
+
+	function layout() {
+		// 实际空余宽度还会随左侧栏拖动变化，不能只看显示器宽度。
+		const width = document.documentElement.clientWidth || window.innerWidth;
+		const next = width > 860 && width - sidebar.getBoundingClientRect().width >= 880;
+		if( next === wide || sidebar.hidden || sidebar.parentElement.hidden ) { return; }
+		const moveFocus = !next && panel.contains( document.activeElement );
+		// 被收起的文件页不随窗口再次变宽而重新读盘。
+		if( !next || !drawer ) { tab = list.id; }
+		wide = next;
+		drawer = false;
+		render();
+		if( moveFocus ) { toggle.focus( { preventScroll: true } ); }
+	}
+	if( typeof ResizeObserver === "function" ) { new ResizeObserver( layout ).observe( sidebar ); }
+	window.addEventListener( "resize", layout );
+	layout();
+
+	function refresh() {
+		if( !current || panel.hidden || context.hidden ) { return; }
+		const row = folders.get( current );
+		const details = [
+			[ "工作区", folders.title( row ) ],
+			[ "来源", source( current ) ],
+			[ "模型", byId( "model-name" ).dataset.label ],
+			[ "推理强度", byId( "quick-effort" ).hidden ? "" : byId( "quick-effort" ).dataset.level ],
+			[ "可用工具", byId( "session-tools" ).dataset.count ],
+			[ "已载入消息", String( state.messages.length ) ],
+		];
+		const signature = JSON.stringify( details );
+		if( lastDetails === signature ) { return; }
+		lastDetails = signature;
+		fields.replaceChildren();
+		for( const [ name, value ] of details ) {
+			if( value ) { fields.append( label( "dt", name ), label( "dd", value ) ); }
+		}
+	}
+
+	function siblings( workspace ) {
+		const names = new Map( state.sessions.map( row => [ row.id, row.title ] ) );
+		const visible = [...tasks.values()].filter( item =>
+			( item.workspace_id || null ) === ( current.workspace_id || null ) &&
+			( !item.archived || elements.showArchived.checked || item.id === current.id ) );
+		const entries = visible.map( item => [ item.id, names.get( item.id ) || "任务", status( item ), item.id === current.id ] );
+		byId( "inspect-group" ).textContent = folders.title( workspace ) + " · " + entries.length;
+		const signature = JSON.stringify( entries );
+		if( lastList === signature ) { return; }
+		lastList = signature;
+		rows.replaceChildren();
+		for( const [ id, name, phase, selected ] of entries ) {
+			const button = label( "button", "" );
+			button.type = "button";
+			button.append( label( "strong", name ), label( "small", phase ) );
+			if( selected ) { button.setAttribute( "aria-current", "page" ); }
+			button.onclick = () => {
+				if( locked() ) { return; }
+				if( drawer ) { close(); }
+				if( id !== current.id ) { open( id ); }
+			};
+			rows.append( button );
+		}
+	}
+
+	function render() {
+		const show = Boolean( current ) && ( wide ? !collapsed : drawer );
+		const overlay = show && !wide;
+		const row = folders.get( current );
+		const readable = row && !row.archived;
+		if( !readable && tab === "project-files" ) { tab = list.id; }
+		toggle.hidden = !current;
+		toggle.setAttribute( "aria-expanded", String( show ) );
+		panel.hidden = !show;
+		if( panel.hasAttribute( "aria-modal" ) !== overlay ) {
+			shade.hidden = !overlay;
+			main.inert = sidebar.inert = overlay;
+			const handle = byId( "sidebar-resize" );
+			if( handle ) { handle.inert = overlay; }
+			if( overlay ) {
+				panel.setAttribute( "role", "dialog" );
+				panel.setAttribute( "aria-modal", "true" );
+			} else {
+				panel.removeAttribute( "role" );
+				panel.removeAttribute( "aria-modal" );
+			}
+		}
+		for( const button of tabs ) {
+			const key = button.getAttribute( "aria-controls" );
+			button.setAttribute( "aria-pressed", String( tab === key ) );
+			button.disabled = key === "project-files" && !readable;
+			button.title = button.disabled ? "需关联可用的工作区" : "";
+		}
+		list.hidden = !show || tab !== list.id;
+		context.hidden = !show || tab !== context.id;
+		// 切换标签时取消在途读取。只有明确打开文件标签才会访问工作区。
+		if( show && tab === "project-files" ) { folders.files.open( current.id, row ); }
+		else { folders.files.close(); }
+		if( !list.hidden ) { siblings( row ); }
+		if( !context.hidden ) {
+			byId( "inspect-title" ).textContent = state.sessions.find( item => item.id === current.id )?.title || "当前任务";
+			refresh();
+		}
+	}
+
+	function close() {
+		if( wide ) { collapsed = true; }
+		drawer = false;
+		render();
+		( opener && !opener.hidden ? opener : toggle ).focus( { preventScroll: true } );
+	}
+	function reveal( anchor, next ) {
+		if( !current ) { return; }
+		if( !panel.hidden && tab === next ) { close(); return; }
+		opener = anchor;
+		tab = next;
+		if( wide ) { collapsed = false; } else { drawer = true; }
+		render();
+		panel.querySelector( '[aria-pressed="true"]' )?.focus( { preventScroll: true } );
+	}
+	for( const button of tabs ) {
+		button.onclick = () => { tab = button.getAttribute( "aria-controls" ); render(); };
+	}
+	toggle.onclick = () => reveal( toggle, tab );
+	folder.onclick = () => reveal( folder, "project-files" );
+	shade.onclick = byId( "files-close" ).onclick = close;
+	panel.addEventListener( "keydown", event => {
+		if( event.key === "Escape" && !event.isComposing ) { event.preventDefault(); close(); }
+	} );
+	byId( "inspect-prompts" ).onclick = () => {
+		if( drawer ) { close(); }
+		byId( "nav-prompts" ).click();
+	};
+
+	function paint( item, all ) {
+		if( current?.id !== item?.id ) {
+			tab = list.id;
+			drawer = false;
+			opener = null;
+			// 归档、返回日常或切换任务时，不保留上一条会话的明细。
+			rows.replaceChildren();
+			fields.replaceChildren();
+			byId( "inspect-title" ).textContent = byId( "inspect-group" ).textContent = "";
+			lastDetails = lastList = "";
+		}
+		current = item;
+		tasks = all;
+		render();
+	}
+	return { paint, refresh };
 }
 
 // 进度只存在任务记录里。来源会话共用同一个查看入口，不往消息历史或输入框写入说明。

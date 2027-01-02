@@ -307,7 +307,14 @@ test( "侧栏键盘调宽有边界，折叠再展开保留宽度，复位不影�
 	}
 	resize( 650 );
 	assert.equal( shell.dataset.sidebar, "narrow" );
-	assert.ok( toggle.hidden && handle.hidden );
+	assert.ok( !toggle.hidden && handle.hidden );
+	toggle.click();
+	assert.equal( shell.dataset.sidebar, "drawer" );
+	assert.equal( toggle.getAttribute( "aria-expanded" ), "true" );
+	assert.ok( shell.querySelector( ".main-panel" ).inert );
+	page.id( "sidebar-close" ).click();
+	assert.equal( shell.dataset.sidebar, "narrow" );
+	assert.equal( shell.querySelector( ".main-panel" ).inert, false );
 	resize( 651 );
 	assert.equal( shell.dataset.sidebar, "expanded" );
 	assert.equal( toggle.hidden, false );
@@ -1565,6 +1572,34 @@ test( "提示预览按真实来源区分重复正文，发送原文保留运行�
 	assert.equal( id( "prompt-preview-text" ).textContent, text );
 } );
 
+test( "前缀只比较同次编辑的两份预览原文，按完整字符计字节，不会改设置或调模型", async () => {
+	const previews = [ "星🌠甲", "星🌠乙", "", "第三次" ];
+	let explicitPreview = false;
+	const writes = [];
+	const { id } = await startPage( {}, ( url, body ) => {
+		if( body ) { writes.push( url ); }
+		if( url === "/api/personal/prompt-preview" ) {
+			return json( { rows: [], text: explicitPreview ? previews.shift() : "自动刷新" } );
+		}
+	} );
+	await id( "nav-preferences" ).onclick();
+	const preview = async () => {
+		explicitPreview = true;
+		await id( "preview-prompt" ).onclick();
+		id( "prompt-preview-close" ).click();
+		explicitPreview = false;
+		return id( "prefix-result" ).textContent;
+	};
+	assert.match( await preview(), /10 B.*再次预览/ );
+	assert.ok( !id( "prompt-prefix" ).open );
+	assert.match( await preview(), /10 B.*相同开头 7 B/ );
+	assert.match( await preview(), /当前全文 0 B.*相同开头 0 B/ );
+	id( "return-chat" ).click();
+	await id( "nav-preferences" ).onclick();
+	assert.match( await preview(), /再次预览/ );
+	assert.ok( writes.every( url => url === "/api/personal/prompt-preview" ) );
+} );
+
 // 不调用模型。让第一个窗口的事件和“停止”回执迟到，确认它们不会污染第二个窗口。
 test( "工作回合切回日常后继续接收事件，失败和停止回执都归原任务", async () => {
 	const service = { provider: "local", endpoint: "http://127.0.0.1:32101/v1", protocol: "chat_completions" };
@@ -1708,6 +1743,169 @@ test( "工作区只给任务分组，可按目录搜索，归档后不泄漏上�
 	page.id( "workspace-filter" ).value = projectA.id;
 	page.id( "workspace-filter" ).onchange();
 	assert.equal( page.id( "work-rows" ).querySelectorAll( "button" ).length, 1 );
+} );
+
+test( "日常与任务按实际来源往返，同名工作区不会串任务或自动读取文件", async () => {
+	const sessions = [ ...projectPage.sessions,
+		{ id: "peer", title: "同组任务" }, { id: "other", title: "同名目录的任务" }, { id: "past", title: "旧任务" } ];
+	const tasks = [ ...projectPage.tasks,
+		{ id: "peer", workspace_id: projectA.id, channel: "work", phase: "working" },
+		{ id: "other", workspace_id: "root-2", channel: "work" },
+		{ id: "past", workspace_id: projectA.id, channel: "work", archived: true } ];
+	const workspaces = [ projectA, { ...projectA, id: "root-2", path: "D:\\other" } ];
+	const page = await startPage( {}, path => path === "/api/sessions" ? json( { sessions, tasks, workspaces } ) : undefined );
+	const { id, elements, state, calls } = page;
+	await page.selectSession( "chat" );
+	typePrompt( page, "观测记录，同名不自动派发" );
+	assert.equal( id( "linked-title" ).textContent, "工作" );
+	id( "linked-open" ).click();
+	await tick();
+	assert.equal( state.selected, "work" );
+	assert.equal( id( "task-links" ).hidden, true );
+	assert.equal( elements.prompt.value, "" );
+	typePrompt( page, "工作草稿" );
+	id( "inspect-toggle" ).click();
+	const list = id( "inspect-rows" );
+	assert.equal( list.querySelector( "[aria-current]" ).querySelector( "strong" ).textContent, "工作" );
+	assert.deepEqual( [...list.querySelectorAll( "strong" )].map( item => item.textContent ), [ "工作", "同组任务" ] );
+	list.lastElementChild.click();
+	await tick();
+	assert.equal( state.selected, "peer" );
+	assert.ok( id( "task-inspector" ).hidden && id( "task-origin" ).hidden );
+	await page.selectSession( "work" );
+	assert.equal( elements.prompt.value, "工作草稿" );
+	id( "task-origin" ).click();
+	await tick();
+	assert.equal( state.selected, "chat" );
+	assert.equal( elements.prompt.value, "观测记录，同名不自动派发" );
+	assert.equal( id( "inspect-rows" ).childElementCount, 0 );
+	assert.ok( !calls.some( path => /\/(files|turns|tasks)$/.test( path ) ) );
+} );
+
+test( "关联任务仍能查归档记录，快捷打开优先选择可继续的任务", async () => {
+	const data = {
+		sessions: [ ...projectPage.sessions, { id: "past", title: "已归档任务" } ],
+		tasks: [ { ...projectPage.tasks[0], id: "past", archived: true }, ...projectPage.tasks ],
+		workspaces: [ projectA ],
+	};
+	const page = await startPage( {}, path => path === "/api/sessions" ? json( data ) : undefined );
+	await page.selectSession( "chat" );
+	assert.equal( page.id( "linked-count" ).textContent, "2 项关联任务" );
+	assert.equal( page.id( "linked-title" ).textContent, "工作" );
+	page.id( "linked-open" ).click();
+	await tick();
+	assert.equal( page.state.selected, "work" );
+} );
+
+test( "两侧抽屉和总览不把文件或会话快捷键交给背后的草稿", async () => {
+	const page = await startPage( {}, path => path === "/api/sessions" ? json( projectPage ) : undefined );
+	const { id, document, window, elements } = page;
+	Object.defineProperty( document.documentElement, "clientWidth", { configurable: true, value: 360 } );
+	window.dispatchEvent( new window.Event( "resize" ) );
+	await page.selectSession( "work" );
+	typePrompt( page, "只属于当前任务" );
+	let picks = 0;
+	id( "attachment-files" ).click = () => { picks++; };
+	function check( target ) {
+		press( page, "u", { ctrlKey: true }, target );
+		press( page, "g", { ctrlKey: true, altKey: true }, target );
+		press( page, "n", { ctrlKey: true, altKey: true }, target );
+		const dataTransfer = { types: [ "Files" ], files: [ { name: "图.png", type: "image/png", size: 1 } ] };
+		for( const name of [ "dragover", "drop" ] ) {
+			const event = new window.Event( name, { bubbles: true, cancelable: true } );
+			target.dispatchEvent( Object.assign( event, { dataTransfer } ) );
+			assert.ok( event.defaultPrevented && id( "file-drop" ).hidden );
+		}
+		assert.equal( dataTransfer.dropEffect, "none" );
+		assert.equal( picks, 0 );
+		assert.ok( !id( "session-action" ).open && !id( "publish-dialog" ).open );
+		assert.equal( page.state.attachments.length, 0 );
+		assert.equal( elements.prompt.value, "只属于当前任务" );
+	}
+	id( "inspect-toggle" ).click();
+	check( id( "files-close" ) );
+	id( "files-close" ).click();
+	id( "sidebar-toggle" ).click();
+	check( id( "sidebar-close" ) );
+	id( "sidebar-close" ).click();
+	id( "work-all" ).click();
+	await tick();
+	assert.ok( !id( "work-overview" ).hidden );
+	check( id( "board-create" ) );
+	await page.selectSession( "work" );
+	assert.ok( press( page, "u", { ctrlKey: true } ) );
+	assert.equal( picks, 1 );
+} );
+
+test( "详情抽屉的标签互斥，离开文件页不接收迟到的原文，Esc 与提示词入口都释放主区", async () => {
+	let release;
+	const page = await startPage( {}, path => {
+		if( path === "/api/sessions" ) { return json( projectPage ); }
+		if( path.endsWith( "/select" ) ) { return json( { messages: [], tool_count: 3 } ); }
+		if( path.endsWith( "/files" ) ) { return new Promise( resolve => { release = resolve; } ); }
+	} );
+	const { id, document } = page;
+	const drawer = id( "task-inspector" ), main = document.querySelector( ".main-panel" );
+	const tab = name => drawer.querySelector( '[aria-controls="' + name + '"]' );
+	await page.selectSession( "work" );
+	id( "inspect-toggle" ).click();
+	assert.equal( drawer.getAttribute( "aria-modal" ), "true" );
+	assert.ok( main.inert && document.querySelector( ".sidebar" ).inert );
+	tab( "project-files" ).click();
+	assert.equal( id( "task-folder" ).getAttribute( "aria-expanded" ), "true" );
+	tab( "inspect-context" ).click();
+	assert.equal( tab( "inspect-context" ).getAttribute( "aria-pressed" ), "true" );
+	assert.equal( tab( "project-files" ).getAttribute( "aria-pressed" ), "false" );
+	assert.ok( id( "project-files" ).hidden );
+	release( json( { text: "过时的文件内容" } ) );
+	await tick();
+	assert.equal( id( "file-text" ).textContent, "" );
+	assert.match( id( "inspect-fields" ).textContent, /观测记录.*日常对话.*模型未选择.*可用工具3.*已载入消息0/ );
+	assert.ok( press( page, "Escape", {}, tab( "inspect-context" ) ) );
+	assert.ok( drawer.hidden && id( "inspector-shade" ).hidden && !main.inert );
+	id( "inspect-toggle" ).click();
+	id( "inspect-prompts" ).click();
+	await tick();
+	assert.ok( id( "prompt-settings" ).open && !id( "preferences" ).hidden );
+	assert.ok( drawer.hidden && !main.inert );
+	id( "return-chat" ).click();
+	assert.equal( page.state.selected, "work" );
+	assert.equal( page.calls.filter( path => path.endsWith( "/files" ) ).length, 1 );
+} );
+
+test( "左右栏改变可用宽度时只移动原模型和推理按钮，缩放不会重读目录", async () => {
+	const page = await startPage( {}, path => {
+		if( path === "/api/sessions" ) { return json( projectPage ); }
+		if( path.endsWith( "/files" ) ) { return json( { entries: [] } ); }
+	} );
+	const { id, document, window } = page;
+	const header = document.querySelector( ".topbar" ), sidebar = document.querySelector( ".sidebar" );
+	const toolbar = document.querySelector( ".composer-toolbar" ), pill = document.querySelector( ".model-pill" );
+	function resize( width, left, center ) {
+		Object.defineProperty( document.documentElement, "clientWidth", { configurable: true, value: width } );
+		Object.defineProperty( header, "clientWidth", { configurable: true, value: center } );
+		sidebar.getBoundingClientRect = () => ( { width: left } );
+		window.dispatchEvent( new window.Event( "resize" ) );
+	}
+	await page.selectSession( "work" );
+	resize( 1280, 256, 728 );
+	assert.ok( !id( "task-inspector" ).hidden && !id( "task-inspector" ).hasAttribute( "aria-modal" ) );
+	assert.ok( header.contains( pill ) && header.contains( id( "quick-effort" ) ) );
+	id( "task-folder" ).click();
+	await tick();
+	assert.equal( id( "project-files" ).hidden, false );
+	resize( 1280, 420, 860 );
+	assert.ok( id( "task-inspector" ).hidden );
+	resize( 860, 70, 790 );
+	assert.ok( toolbar.contains( pill ) && toolbar.contains( id( "quick-effort" ) ) );
+	resize( 1280, 256, 728 );
+	assert.equal( id( "inspect-tasks" ).hidden, false );
+	assert.equal( page.calls.filter( path => path.endsWith( "/files" ) ).length, 1 );
+	id( "inspect-toggle" ).click();
+	resize( 360, 0, 360 );
+	resize( 1440, 256, 1184 );
+	assert.equal( document.querySelectorAll( ".model-pill" ).length, 1 );
+	assert.ok( id( "task-inspector" ).hidden && header.contains( pill ) );
 } );
 
 test( "任务切回日常，迟到的文件结果和草稿引用不能跟着过来", async () => {

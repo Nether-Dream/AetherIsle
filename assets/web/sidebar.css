@@ -6,20 +6,22 @@ Created Time  ->  2026-12-30
 
 /* 保持面包屑靠左，让长标题先省略，右侧的会话操作仍然可点。 */
 [data-mode="personal"] .shell[data-sidebar] .breadcrumb { flex: 1; min-width: 0; }
-#sidebar-toggle {
+#sidebar-toggle, #sidebar-close, #inspect-toggle {
 	flex: none;
 	display: grid;
 	place-items: center;
 	width: 30px;
 	height: 30px;
-	margin-inline: -6px -8px;
+	margin-inline: -3px;
 	padding: 0;
 	border: 0;
 	border-radius: 7px;
 	background: transparent;
-	color: #c2d1f2;
+	color: var(--secondary);
 }
-#sidebar-toggle:hover { color: white; background: #9ab2ff1c; }
+#sidebar-toggle:hover, #sidebar-close:hover, #inspect-toggle:hover { color: white; background: var(--hover); }
+#inspect-toggle::before { transform: scaleX(-1); }
+#inspect-toggle[aria-expanded="true"] { color: var(--accent); background: var(--accent-soft); }
 
 /* 命中区跨在原边线上，两侧负边距抵消宽度，不挤占聊天区。 */
 #sidebar-resize {
@@ -39,7 +41,7 @@ Created Time  ->  2026-12-30
 .sidebar-resizing #sidebar-resize::before { background: var(--accent); }
 .shell.sidebar-resizing, .shell.sidebar-resizing * { cursor: col-resize; user-select: none; }
 
-/* 手机直接使用 app.css 的窄栏，桌面手动折叠时复用同一批按钮。 */
+/* 桌面折叠后仍能从图标进入会话、档案和管理页。 */
 [data-mode="personal"] .shell[data-sidebar="expanded"] > .sidebar { width: var(--sidebar-width); }
 .shell[data-sidebar="collapsed"] > .sidebar { width: 70px; padding-inline: 10px; }
 .shell[data-sidebar="collapsed"] .brand { margin-inline: auto; }
@@ -69,8 +71,8 @@ Created Time  ->  2026-12-30
 .shell[data-sidebar="collapsed"] #profile-switcher svg { display: none; }
 
 /* 短按钮放不下“草稿”两字时保留提示点，显隐仍由原有草稿逻辑控制。 */
-.shell:is([data-sidebar="collapsed"],[data-sidebar="narrow"]) .new-session { position: relative; }
-.shell:is([data-sidebar="collapsed"],[data-sidebar="narrow"]) #new-draft {
+.shell[data-sidebar="collapsed"] .new-session { position: relative; }
+.shell[data-sidebar="collapsed"] #new-draft {
 	position: absolute;
 	top: 5px;
 	right: 5px;
@@ -82,6 +84,14 @@ Created Time  ->  2026-12-30
 	background: #c6d9ff;
 }
 
-@media (max-width: 650px) {
-	#sidebar-toggle, #sidebar-resize { display: none; }
+#sidebar-shade, #inspector-shade { position: fixed; inset: 0; z-index: 30; background: #02071399; }
+.shell[data-sidebar="narrow"] > .sidebar { display: none; }
+.shell[data-sidebar="drawer"] > .sidebar {
+	position: fixed;
+	inset: 0 auto 0 0;
+	z-index: 35;
+	width: min(312px, 88vw);
+	box-shadow: 18px 0 50px #03071b60;
 }
+#sidebar-close { position: absolute; right: 15px; top: 20px; }
+.shell[data-sidebar="drawer"] .brand { margin-right: 35px; }

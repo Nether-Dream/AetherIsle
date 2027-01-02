@@ -29,6 +29,7 @@ let desktop = false;
 let assistantName = "";
 const byId = ( id ) => document.getElementById( id );
 const elements = {
+	main: document.querySelector( ".main-panel" ),
 	list: byId( "session-list" ), count: byId( "session-count" ), search: byId( "search-sessions" ), title: byId( "session-title" ),
 	welcome: byId( "welcome" ), messages: byId( "messages" ), scroll: byId( "conversation-scroll" ), form: byId( "composer" ),
 	prompt: byId( "prompt" ), send: byId( "send" ), stop: byId( "stop" ), status: byId( "turn-status" ), notice: byId( "notice" ),
@@ -45,6 +46,11 @@ let queueInFlight = Promise.resolve();
 const panels = personal ? createTaskPanels() : null;
 
 function busy() { return state.controller !== null || state.remoteRunning; }
+
+// 切到总览或拉开抽屉后，之前的会话仍在后台。文档级快捷键和文件拖放也要遵守这一层边界。
+function conversationVisible() {
+	return !personal || ( byId( "management" ).hidden && !elements.main.inert && !panels.onBoard() );
+}
 
 function notice( text, informational = false ) {
 	elements.notice.textContent = text;
@@ -360,6 +366,7 @@ function displayDate( milliseconds ) {
 
 function renderSessions() {
 	panels?.paint();
+	if( personal && !elements.welcome.hidden ) { management.welcome(); }
 	const filter = elements.search.value.trim().toLocaleLowerCase();
 	elements.count.textContent = String( state.sessions.length );
 	for( const list of [ elements.list, elements.mobileList ] ) {
@@ -984,7 +991,7 @@ for( const button of document.querySelectorAll( "[data-prompt]" ) ) {
 	} );
 }
 document.addEventListener( "keydown", ( event ) => {
-	if( personal && !byId( "management" ).hidden ) { return; }
+	if( event.defaultPrevented || event.isComposing || elements.main.inert || ( personal && !byId( "management" ).hidden ) ) { return; }
 	const target = event.target;
 	if( event.key.toLowerCase() === "n" && !event.ctrlKey && !event.metaKey && !event.altKey && target instanceof HTMLElement && ![ "INPUT", "TEXTAREA", "SELECT" ].includes( target.tagName ) && !document.querySelector( "dialog[open]" ) && !elements.newButton.disabled ) {
 		event.preventDefault();
@@ -1140,7 +1147,7 @@ function personalPage() {
 	// 搜索只过滤导航列表，不会离开正在阅读的消息。Esc 清除过滤并回到草稿。
 	elements.search.placeholder = "搜索会话    Ctrl + K";
 	document.addEventListener( "keydown", event => {
-		if( event.isComposing || !byId( "management" ).hidden ) { return; }
+		if( event.defaultPrevented || event.isComposing || !byId( "management" ).hidden || !byId( "inspector-shade" ).hidden ) { return; }
 		if( event.key === "Escape" && ( event.target === elements.search || event.target === elements.mobileSearch ) ) {
 			event.preventDefault();
 			elements.search.value = elements.mobileSearch.value = "";
@@ -1235,6 +1242,26 @@ function connectionSettings( status ) {
 	pill.onclick = () => quick( false );
 	const strength = byId( "quick-effort" );
 	pill.after( strength );
+	// 始终只有一套模型和强度控件。左右面板变化也会改变实际可用宽度。
+	const actions = document.querySelector( ".topbar-actions" );
+	const hint = document.querySelector( ".keyboard-hint" );
+	const header = document.querySelector( ".topbar" );
+	function placeModel() {
+		const width = header.clientWidth;
+		if( !width ) { return; }
+		const atTop = width >= 720 && ( document.documentElement.clientWidth || window.innerWidth ) > 860;
+		if( atTop !== actions.contains( pill ) ) {
+			const focused = document.activeElement;
+			if( atTop ) { actions.append( pill, strength ); }
+			else { hint.after( pill, strength ); }
+			actions.hidden = !atTop;
+			if( focused === pill || focused === strength ) { focused.focus( { preventScroll: true } ); }
+		}
+		positionQuickModels();
+	}
+	if( typeof ResizeObserver === "function" ) { new ResizeObserver( placeModel ).observe( header ); }
+	window.addEventListener( "resize", placeModel );
+	placeModel();
 	strength.onclick = () => { if( !strength.hidden && !strength.disabled ) { quick( true ); } };
 	pill.onkeydown = ( event ) => {
 		if( event.key === "Enter" || event.key === " " ) { event.preventDefault(); pill.click(); }
@@ -1243,7 +1270,7 @@ function connectionSettings( status ) {
 	const result = byId( "probe-result" );
 	const apply = ( next ) => {
 		info.preferences = next;
-		personalUI.identity( next.identity || {}, status.profile );
+		personalUI.identity( next.identity || {} );
 	};
 	apply( info.preferences );
 	bindGeneral( info );
@@ -1253,9 +1280,12 @@ function connectionSettings( status ) {
 		modelSelected = Boolean( id && !problem );
 		const scope = state.selection ? "本会话固定" : state.selected ? "跟随档案默认" : "档案默认";
 		strength.hidden = !modelSelected || !rule?.enabled;
-		strength.textContent = "推理 · " + ( effortNames[effort] || "默认" );
+		strength.dataset.level = effortNames[effort] || "默认";
+		strength.textContent = "推理 · " + strength.dataset.level;
 		strength.title = ( state.selected ? "仅本会话" : "档案默认" ) + " · 调整 " + label + " 的推理强度";
-		byId( "model-name" ).textContent = label || ( problem ? "检查模型设置" : "选择模型" );
+		const name = byId( "model-name" );
+		name.textContent = label || ( problem ? "检查模型设置" : "选择模型" );
+		name.dataset.label = label || ( problem ? "配置异常" : "未选择" );
 		if( problem ) { dot.dataset.icon = "warning"; } else { delete dot.dataset.icon; }
 		pill.title = [ scope, endpoint, id, problem ].filter( Boolean ).join( " · " );
 		byId( "model-name" ).title = pill.title;

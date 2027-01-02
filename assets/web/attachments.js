@@ -10,7 +10,7 @@ function bindAttachmentInput() {
 	const picker = byId( "attachment-files" );
 	const overlay = byId( "file-drop" );
 	const maxBytes = 3 * 1024 * 1024;
-	const chatVisible = () => !document.querySelector( "dialog[open]" ) && ( !personal || byId( "management" ).hidden );
+	const chatVisible = () => conversationVisible() && !document.querySelector( "dialog[open]" );
 	const canAdd = () => chatVisible() && !elements.attach.disabled;
 
 	function readFile( file ) {
